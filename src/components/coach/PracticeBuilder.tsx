@@ -9,7 +9,7 @@
 // Any segment can hold multiple simultaneous drills (stations) — their
 // durations auto-split evenly across the block's time when added.
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { supabase } from "../../lib/supabase";
 import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAttendance, getCurrentSeason, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
@@ -17,6 +17,7 @@ import VideoField from "../shared/VideoField";
 import TagChipPicker from "./TagChipPicker";
 import { gradeFromGradYear } from "../../lib/teamDesigner";
 import GroupingEditor from "./GroupingEditor";
+import { restorePractice, sameSnapshot, snapshotPractice, type PracticeSnapshot } from "../../lib/practiceUndo";
 import StationsEditor from "./StationsEditor";
 import CopyDrillPicker from "./CopyDrillPicker";
 import SaveTemplateModal from "./SaveTemplateModal";
@@ -354,9 +355,86 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     alert("Duplicated. Open it from the week list to keep editing the copy.");
   }
 
+  // ── Undo ─────────────────────────────────────────────────────
+  // Every change saves at once, so undo works from snapshots of the whole
+  // practice (lib/practiceUndo). After each change we take a new one; if
+  // it differs from the last, the last goes on the stack. Undo writes it
+  // back. The stack is for this visit to the practice only.
+  const [undoStack, setUndoStack] = useState<{ label: string; snap: PracticeSnapshot }[]>([]);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const lastSnap = useRef<PracticeSnapshot | null>(null);
+  const snapChain = useRef<Promise<void>>(Promise.resolve());
+  const snapFor = useRef<string | null>(null);
+
+  function noteChange(label: string) {
+    const id = practice?.id;
+    if (!id) return;
+    snapChain.current = snapChain.current.then(async () => {
+      if (snapFor.current !== id) { snapFor.current = id; lastSnap.current = null; setUndoStack([]); }
+      const now = await snapshotPractice(id);
+      const before = lastSnap.current;
+      if (before && !sameSnapshot(before, now)) setUndoStack(st => [...st.slice(-29), { label, snap: before }]);
+      lastSnap.current = now;
+    }).catch(() => { /* undo is best-effort */ });
+  }
+  async function tracked<T>(label: string, fn: () => Promise<T>): Promise<T> {
+    try { return await fn(); } finally { noteChange(label); }
+  }
+  // First snapshot when a practice opens (or is first saved).
+  useEffect(() => {
+    if (practice?.id && snapFor.current !== practice.id) noteChange("open");
+  }, [practice?.id]);
+
+  async function undo() {
+    const id = practice?.id;
+    if (!id || undoBusy || !undoStack.length) return;
+    setUndoBusy(true);
+    try {
+      await snapChain.current;
+      const entry = undoStack[undoStack.length - 1];
+      await restorePractice(id, entry.snap);
+      lastSnap.current = entry.snap;
+      setUndoStack(st => st.slice(0, -1));
+    } catch (e: any) {
+      alert("Couldn't undo all of that: " + (e?.message ?? e) + ". The practice was reloaded so you can see where it stands.");
+      lastSnap.current = null; snapFor.current = id; noteChange("reload");
+    } finally {
+      await reloadStructure(id);
+      setUndoBusy(false);
+    }
+  }
+  // Ctrl+Z / Cmd+Z, unless you're typing in a box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      e.preventDefault();
+      void undo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function handleAddBlock(...a: Parameters<typeof handleAddBlock__raw>) { return tracked("Add block", () => handleAddBlock__raw(...a)); }
+  function handleBlockDuration(...a: Parameters<typeof handleBlockDuration__raw>) { return tracked("Block length", () => handleBlockDuration__raw(...a)); }
+  function toggleWater(...a: Parameters<typeof toggleWater__raw>) { return tracked("Water break", () => toggleWater__raw(...a)); }
+  function toggleFilm(...a: Parameters<typeof toggleFilm__raw>) { return tracked("Film marker", () => toggleFilm__raw(...a)); }
+  function handleDeleteBlock(...a: Parameters<typeof handleDeleteBlock__raw>) { return tracked("Delete block", () => handleDeleteBlock__raw(...a)); }
+  function handleBlockDragEnd(...a: Parameters<typeof handleBlockDragEnd__raw>) { return tracked("Move block", () => handleBlockDragEnd__raw(...a)); }
+  function toggleSplitByTeam(...a: Parameters<typeof toggleSplitByTeam__raw>) { return tracked(a[1] ? "Combine" : "Split", () => toggleSplitByTeam__raw(...a)); }
+  function handlePickDrill(...a: Parameters<typeof handlePickDrill__raw>) { return tracked("Add drill", () => handlePickDrill__raw(...a)); }
+  function handleAddOutline(...a: Parameters<typeof handleAddOutline__raw>) { return tracked("Add outline", () => handleAddOutline__raw(...a)); }
+  function handleEditDrillDuration(...a: Parameters<typeof handleEditDrillDuration__raw>) { return tracked("Drill length", () => handleEditDrillDuration__raw(...a)); }
+  function handleEditNotes(...a: Parameters<typeof handleEditNotes__raw>) { return tracked("Drill notes", () => handleEditNotes__raw(...a)); }
+  function handleDeleteDrill(...a: Parameters<typeof handleDeleteDrill__raw>) { return tracked("Delete drill", () => handleDeleteDrill__raw(...a)); }
+  function handleMoveDrill(...a: Parameters<typeof handleMoveDrill__raw>) { return tracked("Move drill", () => handleMoveDrill__raw(...a)); }
+  function saveDrillDetails(...a: Parameters<typeof saveDrillDetails__raw>) { return tracked("Drill details", () => saveDrillDetails__raw(...a)); }
+  function saveCoachPicker(...a: Parameters<typeof saveCoachPicker__raw>) { return tracked("Coaches", () => saveCoachPicker__raw(...a)); }
+
   // ── Blocks ───────────────────────────────────────────────────
 
-  async function handleAddBlock() {
+  async function handleAddBlock__raw() {
     const id = await ensurePracticeSaved();
     if (!id) return;
     const { id: blockId, error: blockErr } = await createBlock(id, 10);
@@ -374,7 +452,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     setDrillsBySeg(prev => ({ ...prev, [segId]: [] }));
   }
 
-  async function handleBlockDuration(block: PracticeBlock, minutes: number) {
+  async function handleBlockDuration__raw(block: PracticeBlock, minutes: number) {
     const { error } = await updateBlock(block.id, { duration_minutes: minutes });
     if (error) { alert("Couldn't save duration: " + error); return; }
     setBlocks(prev => prev.map(b => b.id === block.id ? { ...b, duration_minutes: minutes } : b));
@@ -393,7 +471,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   }
 
   // 💧 A water break after this block. A marker only: no minutes.
-  async function toggleWater(block: PracticeBlock) {
+  async function toggleWater__raw(block: PracticeBlock) {
     const next = !block.water_break;
     setBlocks(prev => prev.map(b => b.id === block.id ? { ...b, water_break: next } : b));
     const { error } = await updateBlock(block.id, { water_break: next });
@@ -401,14 +479,14 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   }
 
   // 🎥 Film this drill. A marker only.
-  async function toggleFilm(drill: SegmentDrill) {
+  async function toggleFilm__raw(drill: SegmentDrill) {
     const next = !drill.film;
     patchLocalDrill(drill.segment_id, drill.id, { film: next });
     const { error } = await updateSegmentDrill(drill.id, { film: next });
     if (error) { alert("Couldn't save: " + error); patchLocalDrill(drill.segment_id, drill.id, { film: !next }); }
   }
 
-  async function handleDeleteBlock(blockId: string) {
+  async function handleDeleteBlock__raw(blockId: string) {
     if (!window.confirm("Delete this block and everything scheduled inside it?")) return;
     await deleteBlock(blockId);
     setBlocks(prev => prev.filter(b => b.id !== blockId).map((b, i) => ({ ...b, order_index: i })));
@@ -428,21 +506,58 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
       return next;
     });
   }
-  async function handleBlockDragEnd() {
+  async function handleBlockDragEnd__raw() {
     setDragBlockId(null);
     await reorderBlocks(blocks.map(b => b.id));
   }
 
   // ── Segments (team split vs combined) ───────────────────────
 
-  async function toggleSplitByTeam(block: PracticeBlock, currentlySplit: boolean) {
+  // Split and Combine never delete drills.
+  //  * Split, empty block: the block becomes one column per team.
+  //  * Split, block has drills: those stay put, and a new team-split block
+  //    (10 min) goes right underneath it. The water break, if any, moves
+  //    down so it still comes after both.
+  //  * Combine: every team's drills move into one list (team order), and
+  //    their times are re-spread across the block.
+  async function toggleSplitByTeam__raw(block: PracticeBlock, currentlySplit: boolean) {
     const segs = segByBlock[block.id] ?? [];
-    for (const s of segs) await deleteSegment(s.id);
-    if (currentlySplit) {
-      await createSegment(block.id, "combined", null);
-    } else {
-      for (const rid of rosterIds) await createSegment(block.id, "roster", rid);
+    const drillCount = segs.reduce((n, s) => n + (drillsBySeg[s.id] ?? []).length, 0);
+
+    if (!currentlySplit) {
+      if (drillCount === 0) {
+        for (const s of segs) await deleteSegment(s.id);
+        for (const rid of rosterIds) await createSegment(block.id, "roster", rid);
+        await refreshBlock(block.id);
+        return;
+      }
+      if (!practice?.id) return;
+      const at = blocks.findIndex(b => b.id === block.id);
+      const { id: newId, error } = await createBlock(practice.id, 10, at + 1);
+      if (!newId) { alert("Couldn't add the split block: " + (error ?? "unknown error")); return; }
+      for (const rid of rosterIds) await createSegment(newId, "roster", rid);
+      const order = [...blocks.slice(0, at + 1).map(b => b.id), newId, ...blocks.slice(at + 1).map(b => b.id)];
+      await reorderBlocks(order);
+      if (block.water_break) {
+        await updateBlock(block.id, { water_break: false });
+        await updateBlock(newId, { water_break: true });
+      }
+      await reloadStructure(practice.id);
+      return;
     }
+
+    // Combine
+    if (drillCount > 0 && !window.confirm("Combine the teams? Every team's drills move into one list, and their times get spread across the block. (You can Undo.)")) return;
+    const { id: combinedId, error } = await createSegment(block.id, "combined", null);
+    if (!combinedId) { alert("Couldn't combine: " + (error ?? "unknown error")); return; }
+    const ordered = [...segs].sort((a, b) => rosterIds.indexOf(a.roster_id ?? "") - rosterIds.indexOf(b.roster_id ?? ""));
+    const moving = ordered.flatMap(s => (drillsBySeg[s.id] ?? []).slice().sort((a, b) => a.order_index - b.order_index));
+    for (let i = 0; i < moving.length; i++) {
+      const { error: mErr } = await supabase.from("segment_drills").update({ segment_id: combinedId, order_index: i }).eq("id", moving[i].id);
+      if (mErr) { alert("Couldn't move a drill: " + mErr.message + ". Nothing was deleted."); await refreshBlock(block.id); return; }
+    }
+    for (const s of segs) await deleteSegment(s.id);
+    if (moving.length) await autoSplitSegmentDrillDurations(combinedId, block.duration_minutes);
     await refreshBlock(block.id);
   }
 
@@ -452,7 +567,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     setDrillPickerTarget({ segment, block });
   }
 
-  async function handlePickDrill(drill: PracticeDrillLibraryDrill) {
+  async function handlePickDrill__raw(drill: PracticeDrillLibraryDrill) {
     if (!drillPickerTarget) return;
     const { segment, block, replacing } = drillPickerTarget;
     setDrillsById(prev => ({ ...prev, [drill.id]: drill }));
@@ -514,7 +629,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
    * on its own, an even share alongside stations. Tapping the words picks
    * the drill, which replaces them.
    */
-  async function handleAddOutline(segment: BlockSegment, block: PracticeBlock) {
+  async function handleAddOutline__raw(segment: BlockSegment, block: PracticeBlock) {
     const words = outlineText.trim().replace(/\s+/g, " ");
     if (!words) { setOutlineTarget(null); return; }
     const existing = drillsBySeg[segment.id] ?? [];
@@ -540,13 +655,13 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     setOutlineTarget(null); setOutlineText("");
   }
 
-  async function handleEditDrillDuration(drill: SegmentDrill, blockId: string, minutes: number) {
+  async function handleEditDrillDuration__raw(drill: SegmentDrill, blockId: string, minutes: number) {
     const { error } = await updateSegmentDrill(drill.id, { duration_minutes: minutes });
     if (error) { alert("Couldn't save duration: " + error); return; }
     patchLocalDrill(drill.segment_id, drill.id, { duration_minutes: minutes });
   }
 
-  async function handleEditNotes(drill: SegmentDrill, blockId: string, text: string) {
+  async function handleEditNotes__raw(drill: SegmentDrill, blockId: string, text: string) {
     // One point per line. A left-over empty "4) " or "-" at the end isn't a point.
     const lines = text.split("\n").map(l => l.replace(/\s+$/, ""));
     while (lines.length && /^\s*(\d+[.)]|[-•*])?\s*$/.test(lines[lines.length - 1])) lines.pop();
@@ -557,7 +672,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     patchLocalDrill(drill.segment_id, drill.id, { goal_text: clean });
   }
 
-  async function handleDeleteDrill(drill: SegmentDrill, blockId: string) {
+  async function handleDeleteDrill__raw(drill: SegmentDrill, blockId: string) {
     const { error } = await deleteSegmentDrill(drill.id);
     if (error) { alert("Couldn't delete: " + error); return; }
     const remaining = (drillsBySeg[drill.segment_id] ?? []).filter(d => d.id !== drill.id);
@@ -575,7 +690,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   // Swaps a drill with its neighbor above/below within the same segment
   // (multi-drill "stations" only — order otherwise has no effect on how
   // the practice actually runs, just how it reads on the plan/printout).
-  async function handleMoveDrill(segmentId: string, drillId: string, direction: "up" | "down") {
+  async function handleMoveDrill__raw(segmentId: string, drillId: string, direction: "up" | "down") {
     const current = drillsBySeg[segmentId] ?? [];
     const idx = current.findIndex(d => d.id === drillId);
     const swapWith = direction === "up" ? idx - 1 : idx + 1;
@@ -625,7 +740,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     }
   }
 
-  async function saveDrillDetails() {
+  async function saveDrillDetails__raw() {
     if (!editingDrillDetails) return;
     const { drill } = editingDrillDetails;
     // The drill itself, only if something in its box changed.
@@ -662,7 +777,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     }))).catch(() => setCoachGroups([]));
   }
 
-  async function saveCoachPicker() {
+  async function saveCoachPicker__raw() {
     if (!coachPickerTarget) return;
     const { drill } = coachPickerTarget;
     for (const g of coachGroups ?? []) {
@@ -867,7 +982,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                           const { error } = await applyTemplateToPractice(t.id, practice.id, "add");
                           setTplBusy(false);
                           if (error) { alert(error); return; }
-                          setTplMenu(false); await reloadStructure(practice.id);
+                          setTplMenu(false); await reloadStructure(practice.id); noteChange("Template");
                         }}
                         style={{ display: "flex", justifyContent: "space-between", gap: 8, width: "100%", textAlign: "left", fontSize: 13, padding: "8px 9px", borderRadius: 8,
                           border: "none", background: tplAsk?.id === t.id ? "var(--surface2)" : "transparent", color: "var(--text)", cursor: t.blockCount ? "pointer" : "default",
@@ -888,7 +1003,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                 const { error } = await applyTemplateToPractice(tplAsk.id, practice.id, mode);
                                 setTplBusy(false);
                                 if (error) { alert(error); return; }
-                                setTplAsk(null); setTplMenu(false); await reloadStructure(practice.id);
+                                setTplAsk(null); setTplMenu(false); await reloadStructure(practice.id); noteChange("Template");
                               }}
                               style={{ ...secondaryBtn, fontSize: 12, padding: "5px 10px", ...(mode === "replace" ? { color: "var(--danger-text)" } : {}) }}>
                               {tplBusy ? "Working…" : mode === "add" ? "Add after mine" : "Replace mine"}
@@ -1603,7 +1718,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           orderIndex={copyTarget.orderIndex}
           attendeeIds={effectiveAttendees.map(p => p.id)}
           onClose={() => setCopyTarget(null)}
-          onCopied={(msg: string) => { alert(msg); void refreshBlock(copyTarget.block.id); }}
+          onCopied={(msg: string) => { alert(msg); void refreshBlock(copyTarget.block.id); noteChange("Copy drill"); }}
         />
       )}
 
@@ -1620,9 +1735,24 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           rosters={rosters.map(r => ({ id: r.id, name: r.name }))}
           tryoutTeams={Object.fromEntries(tryoutPool.map(t => [t.id, t.roster_ids ?? []]))}
           tryoutProfile={Object.fromEntries(tryoutPool.filter(t => t.linked_profile_id).map(t => [t.id, t.linked_profile_id!]))}
-          onClose={() => { setStationsTarget(null); void loadStationGroupFlags(blocks.map(b => b.id)); }}
+          onClose={() => { setStationsTarget(null); void loadStationGroupFlags(blocks.map(b => b.id)); noteChange("Stations"); }}
           onChanged={() => { void refreshBlock(stationsTarget.segment.block_id); void loadStationGroupFlags(blocks.map(b => b.id)); }}
         />
+      )}
+
+      {/* Undo: floats so it's always in reach while you work. */}
+      {practice && (undoStack.length > 0 || undoBusy) && (
+        <button onClick={() => void undo()} disabled={undoBusy}
+          title="Undo your last change (Ctrl+Z / ⌘Z)"
+          aria-label={undoStack.length ? `Undo: ${undoStack[undoStack.length - 1].label}` : "Undoing"}
+          style={{ position: "fixed", left: 16, bottom: 18, zIndex: 60, display: "flex", alignItems: "center", gap: 8,
+                   background: "#1c2742", color: "#eef2ff", border: "1px solid rgba(147,180,255,0.45)", borderRadius: 999,
+                   padding: "9px 16px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: undoBusy ? "wait" : "pointer",
+                   boxShadow: "0 8px 24px rgba(0,0,0,0.45)" }}>
+          <span style={{ fontSize: 16 }}>↶</span>
+          {undoBusy ? "Undoing…" : <>Undo <span style={{ fontWeight: 400, opacity: 0.8 }}>{undoStack[undoStack.length - 1]?.label.toLowerCase()}</span>
+            {undoStack.length > 1 && <span style={{ fontSize: 11, background: "rgba(255,255,255,0.15)", borderRadius: 999, padding: "1px 7px" }}>{undoStack.length}</span>}</>}
+        </button>
       )}
 
       {groupingTarget && (
@@ -1658,7 +1788,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
               ? savedGroupingsCache[groupingTarget.segment.roster_id] ?? []
               : rosterIds.flatMap(id => savedGroupingsCache[id] ?? [])
           }
-          onClose={() => setGroupingTarget(null)}
+          onClose={() => { setGroupingTarget(null); noteChange("Groups"); }}
           onChanged={() => {
             getGroupCountsForDrills([groupingTarget.drill.id]).then(counts => {
               setGroupCounts(prev => ({ ...prev, [groupingTarget.drill.id]: counts[groupingTarget.drill.id] ?? 0 }));
