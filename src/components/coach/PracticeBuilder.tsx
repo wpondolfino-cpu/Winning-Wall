@@ -514,10 +514,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   // ── Segments (team split vs combined) ───────────────────────
 
   // Split and Combine never delete drills.
-  //  * Split, empty block: the block becomes one column per team.
-  //  * Split, block has drills: those stay put, and a new team-split block
-  //    (10 min) goes right underneath it. The water break, if any, moves
-  //    down so it still comes after both.
+  //  * Split: same block, one section per team. Drills already there go
+  //    to the first team (Varsity); the other teams start empty.
   //  * Combine: every team's drills move into one list (team order), and
   //    their times are re-spread across the block.
   async function toggleSplitByTeam__raw(block: PracticeBlock, currentlySplit: boolean) {
@@ -525,24 +523,16 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     const drillCount = segs.reduce((n, s) => n + (drillsBySeg[s.id] ?? []).length, 0);
 
     if (!currentlySplit) {
-      if (drillCount === 0) {
-        for (const s of segs) await deleteSegment(s.id);
-        for (const rid of rosterIds) await createSegment(block.id, "roster", rid);
-        await refreshBlock(block.id);
-        return;
+      if (!rosterIds.length) return;
+      // The section holding the drills becomes the first team's.
+      const keep = segs.find(s => (drillsBySeg[s.id] ?? []).length > 0) ?? segs[0];
+      if (keep) {
+        const { error } = await supabase.from("block_segments").update({ scope_type: "roster", roster_id: rosterIds[0] }).eq("id", keep.id);
+        if (error) { alert("Couldn't split: " + error.message); return; }
+        for (const s of segs) if (s.id !== keep.id && !(drillsBySeg[s.id] ?? []).length) await deleteSegment(s.id);
       }
-      if (!practice?.id) return;
-      const at = blocks.findIndex(b => b.id === block.id);
-      const { id: newId, error } = await createBlock(practice.id, 10, at + 1);
-      if (!newId) { alert("Couldn't add the split block: " + (error ?? "unknown error")); return; }
-      for (const rid of rosterIds) await createSegment(newId, "roster", rid);
-      const order = [...blocks.slice(0, at + 1).map(b => b.id), newId, ...blocks.slice(at + 1).map(b => b.id)];
-      await reorderBlocks(order);
-      if (block.water_break) {
-        await updateBlock(block.id, { water_break: false });
-        await updateBlock(newId, { water_break: true });
-      }
-      await reloadStructure(practice.id);
+      for (const rid of (keep ? rosterIds.slice(1) : rosterIds)) await createSegment(block.id, "roster", rid);
+      await refreshBlock(block.id);
       return;
     }
 
@@ -901,6 +891,17 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const colValues = Object.values(colTotals);
   const columnsUnbalanced = rosterIds.length > 1 && colValues.length > 0 && Math.max(...colValues) - Math.min(...colValues) > 0;
 
+  const lastUndo = undoStack[undoStack.length - 1];
+  const undoButton = (
+    <button onClick={() => void undo()} disabled={undoBusy || !lastUndo}
+      title={lastUndo ? `Undo: ${lastUndo.label} (Ctrl+Z / ⌘Z)` : "Nothing to undo yet"}
+      aria-label={lastUndo ? `Undo: ${lastUndo.label}` : "Undo (nothing to undo)"}
+      style={{ ...smallBtn, display: "inline-flex", alignItems: "center", gap: 6, opacity: lastUndo || undoBusy ? 1 : 0.5, cursor: lastUndo && !undoBusy ? "pointer" : "default" }}>
+      <span aria-hidden>↶</span>
+      {undoBusy ? "Undoing…" : "Undo"}
+    </button>
+  );
+
   if (loading) return <div style={{ padding: 20, color: "var(--muted)", fontSize: 13 }}>Loading…</div>;
 
   if (showPrint && practice) {
@@ -1173,11 +1174,15 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
         </div>
       )}
 
+      {practice && (isTemplate || rosterIds.length === 0) && <div style={{ marginBottom: 14 }}>{undoButton}</div>}
       {practice && !isTemplate && rosterIds.length > 0 && (
         <div style={{ marginBottom: 14 }}>
-          <button onClick={() => setShowAttendance(s => !s)} style={smallBtn}>
-            {showAttendance ? "Hide" : "Show"} attendance ({effectiveAttendees.length} attending)
-          </button>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <button onClick={() => setShowAttendance(s => !s)} style={smallBtn}>
+              {showAttendance ? "Hide" : "Show"} attendance ({effectiveAttendees.length} attending)
+            </button>
+            {undoButton}
+          </div>
           {showAttendance && (
             <div style={{ marginTop: 8, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, padding: 12 }}>
               <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>Uncheck a player to mark them out for this practice only, then say whether you knew about it. Use "Call up" to pull in a player from another roster.</div>
@@ -1266,7 +1271,9 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
               </thead>
               <tbody>
                 {timedBlocks.flatMap((block, blockIndex) => {
-                  const segs = segByBlock[block.id] ?? [];
+                  // Team sections in the practice's team order (Varsity, then JV).
+                  const teamPos = (x: BlockSegment) => x.scope_type === "combined" ? -1 : rosterIds.indexOf(x.roster_id ?? "");
+                  const segs = [...(segByBlock[block.id] ?? [])].sort((a, b) => teamPos(a) - teamPos(b));
                   const isSplit = segs.length > 1 || (segs.length === 1 && segs[0].scope_type === "roster");
                   const dataRowCount = segs.reduce((sum, s) => sum + (drillsBySeg[s.id] ?? []).length, 0);
                   const totalRows = Math.max(1, dataRowCount + segs.length);
@@ -1738,21 +1745,6 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           onClose={() => { setStationsTarget(null); void loadStationGroupFlags(blocks.map(b => b.id)); noteChange("Stations"); }}
           onChanged={() => { void refreshBlock(stationsTarget.segment.block_id); void loadStationGroupFlags(blocks.map(b => b.id)); }}
         />
-      )}
-
-      {/* Undo: floats so it's always in reach while you work. */}
-      {practice && (undoStack.length > 0 || undoBusy) && (
-        <button onClick={() => void undo()} disabled={undoBusy}
-          title="Undo your last change (Ctrl+Z / ⌘Z)"
-          aria-label={undoStack.length ? `Undo: ${undoStack[undoStack.length - 1].label}` : "Undoing"}
-          style={{ position: "fixed", left: 16, bottom: 18, zIndex: 60, display: "flex", alignItems: "center", gap: 8,
-                   background: "#1c2742", color: "#eef2ff", border: "1px solid rgba(147,180,255,0.45)", borderRadius: 999,
-                   padding: "9px 16px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: undoBusy ? "wait" : "pointer",
-                   boxShadow: "0 8px 24px rgba(0,0,0,0.45)" }}>
-          <span style={{ fontSize: 16 }}>↶</span>
-          {undoBusy ? "Undoing…" : <>Undo <span style={{ fontWeight: 400, opacity: 0.8 }}>{undoStack[undoStack.length - 1]?.label.toLowerCase()}</span>
-            {undoStack.length > 1 && <span style={{ fontSize: 11, background: "rgba(255,255,255,0.15)", borderRadius: 999, padding: "1px 7px" }}>{undoStack.length}</span>}</>}
-        </button>
       )}
 
       {groupingTarget && (
