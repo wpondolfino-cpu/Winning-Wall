@@ -195,17 +195,38 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
     }
   }
 
-  const chip = (id: string) => (
-    <div key={id} draggable onDragStart={() => setDragId(id)}
-      style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 7, padding: "5px 8px", fontSize: 11.5, color: "var(--text)", cursor: "grab", marginBottom: 4, overflowWrap: "anywhere", minWidth: 0 }}>
-      {nameOf(id)}
-    </div>
-  );
+  // A player can be dragged (computer) or tapped, then the group tapped
+  // (phone: phone browsers don't drag inside a page). Tapping the same name
+  // again lets go of it.
+  const chip = (id: string) => {
+    const picked = dragId === id;
+    return (
+      <div key={id} draggable onDragStart={() => setDragId(id)} onDragEnd={() => setDragId(null)}
+        role="button" tabIndex={0} aria-pressed={picked}
+        onClick={e => { e.stopPropagation(); setDragId(cur => (cur === id ? null : id)); }}
+        onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); setDragId(cur => (cur === id ? null : id)); } }}
+        style={{ background: picked ? "rgba(26,63,168,0.35)" : "var(--surface2)", border: `1px solid ${picked ? "var(--royal-light, #93b4ff)" : "var(--border)"}`,
+                 borderRadius: 7, padding: "5px 8px", fontSize: 11.5, color: "var(--text)", cursor: "grab", marginBottom: 4, overflowWrap: "anywhere", minWidth: 0,
+                 fontWeight: picked ? 700 : 400 }}>
+        {nameOf(id)}
+      </div>
+    );
+  };
 
   const dropOn = (fn: () => void) => ({
     onDragOver: (e: React.DragEvent) => e.preventDefault(),
     onDrop: () => { fn(); setDragId(null); },
+    onClick: () => { if (!dragId) return; fn(); setDragId(null); },
   });
+
+  // Same idea for "Who's on which team": tap a player, then a team.
+  function dropSplit(drillId: string, gi: number, pi: number, parts: string[][]) {
+    if (!splitDrag || splitDrag.drillId !== drillId || splitDrag.gi !== gi) return;
+    const moved = parts.map(p2 => p2.filter(id => id !== splitDrag.playerId));
+    moved[pi] = [...moved[pi], splitDrag.playerId];
+    setOverrides(p => ({ ...p, [drillId]: { ...(p[drillId] ?? {}), [String(gi)]: moved.filter(x => x.length > 0) } }));
+    setSplitDrag(null);
+  }
 
   const tab = (value: "fixed" | "rotating", label: string) => (
     <button onClick={() => setMode(value)}
@@ -309,13 +330,8 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
                           {parts.map((part, pi) => (
                             <div key={pi}
                               onDragOver={e => e.preventDefault()}
-                              onDrop={() => {
-                                if (!splitDrag || splitDrag.drillId !== d.id || splitDrag.gi !== gi) return;
-                                const moved = parts.map(p2 => p2.filter(id => id !== splitDrag.playerId));
-                                moved[pi] = [...moved[pi], splitDrag.playerId];
-                                setOverrides(p => ({ ...p, [d.id]: { ...(p[d.id] ?? {}), [String(gi)]: moved.filter(x => x.length > 0) } }));
-                                setSplitDrag(null);
-                              }}
+                              onDrop={() => dropSplit(d.id, gi, pi, parts)}
+                              onClick={() => dropSplit(d.id, gi, pi, parts)}
                               style={{ flex: 1, minWidth: 110, border: "1px dashed var(--border)", borderRadius: 6, padding: 5 }}>
                               <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 3 }}>
                                 {r.rule === "size_exact" && pi === parts.length - 1 && parts[pi].length < r.n
@@ -324,7 +340,17 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
                               {part.map(id => (
                                 <div key={id} draggable
                                   onDragStart={() => setSplitDrag({ drillId: d.id, gi, playerId: id })}
-                                  style={{ fontSize: 11, color: "var(--text)", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 5, padding: "3px 6px", marginBottom: 3, cursor: "grab" }}>
+                                  role="button" tabIndex={0}
+                                  aria-pressed={splitDrag?.playerId === id && splitDrag.drillId === d.id && splitDrag.gi === gi}
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    const same = splitDrag?.playerId === id && splitDrag.drillId === d.id && splitDrag.gi === gi;
+                                    setSplitDrag(same ? null : { drillId: d.id, gi, playerId: id });
+                                  }}
+                                  style={{ fontSize: 11, color: "var(--text)", borderRadius: 5, padding: "3px 6px", marginBottom: 3, cursor: "grab",
+                                    ...(splitDrag?.playerId === id && splitDrag.drillId === d.id && splitDrag.gi === gi
+                                      ? { background: "rgba(26,63,168,0.35)", border: "1px solid var(--royal-light, #93b4ff)", fontWeight: 700 }
+                                      : { background: "var(--surface)", border: "1px solid var(--border)" }) }}>
                                   {nameOf(id)}
                                 </div>
                               ))}
@@ -368,6 +394,21 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
             : "People are assigned to a station and stay there — bigs at one, guards at another."}
           <br /><span style={{ color: "var(--gold-text)" }}>Nothing is saved until you press Save stations.</span>
         </div>
+
+        {/* While a player is picked: what to tap next. Sticks to the top so
+            it's still there after scrolling to the right group. */}
+        {(dragId || splitDrag) && (
+          <div role="status" style={{ position: "sticky", top: -22, zIndex: 2, display: "flex", alignItems: "center", gap: 8, background: "#1c2742", color: "#eef2ff",
+                                       border: "1px solid rgba(147,180,255,0.45)", borderRadius: 9, padding: "8px 12px", marginBottom: 10, fontSize: 12.5 }}>
+            <span style={{ flex: 1 }}>
+              Moving <b>{nameOf((dragId ?? splitDrag?.playerId)!)}</b>. Tap the {dragId ? (mode === "rotating" ? "group" : "station") : "team"} to put them in.
+            </span>
+            <button onClick={() => { setDragId(null); setSplitDrag(null); }}
+              style={{ background: "none", border: "1px solid rgba(147,180,255,0.45)", color: "#eef2ff", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, cursor: "pointer", fontFamily: "inherit" }}>
+              Cancel
+            </button>
+          </div>
+        )}
 
         {mode === "fixed" ? (
           <>
