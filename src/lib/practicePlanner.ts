@@ -2408,6 +2408,32 @@ export async function getPracticeAttentionCounts(practiceIds: string[]): Promise
   return counts;
 }
 
+/**
+ * How many groups in this practice have this person in them: drill groups,
+ * a station's people when it has no groups, and rotation groups. Practice
+ * Day uses it to say "Owen is in 2 groups" when someone's marked absent.
+ */
+export async function countGroupsHolding(practiceId: string, personId: string): Promise<number> {
+  const blocks = await selectIn<any>("practice_blocks", "id", "practice_id", [practiceId]);
+  const blockIds = blocks.map(b => b.id);
+  const [segs, rots] = await Promise.all([
+    selectIn<any>("block_segments", "id", "block_id", blockIds),
+    selectIn<any>("block_rotation_groups", "member_ids", "block_id", blockIds),
+  ]);
+  const drills = await selectIn<any>("segment_drills", "id, station_member_ids, station_tryout_member_ids", "segment_id", segs.map(sg => sg.id));
+  const groups = await selectIn<any>("segment_drill_groups", "id, segment_drill_id", "segment_drill_id", drills.map(d => d.id));
+  const members = await selectIn<any>("segment_drill_group_members", "group_id, player_id, tryout_player_id", "group_id", groups.map(g => g.id));
+  const inGroup = new Set(members.filter(m => (m.player_id ?? m.tryout_player_id) === personId).map(m => m.group_id));
+  const withGroups = new Set(groups.map(g => g.segment_drill_id));
+  let n = inGroup.size;
+  for (const d of drills) {
+    if (withGroups.has(d.id)) continue;
+    if ([...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])].includes(personId)) n += 1;
+  }
+  n += rots.filter(r => (r.member_ids ?? []).includes(personId)).length;
+  return n;
+}
+
 export async function getPracticeAttentionCount(practiceId: string): Promise<number> {
   const [overrides, tryoutOut] = await Promise.all([getAttendanceOverrides(practiceId), getTryoutAbsent(practiceId)]);
   const excused = new Set([...overrides.filter(o => o.override_type === "absent").map(o => o.player_id), ...tryoutOut]);

@@ -61,10 +61,16 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   // Blocks whose station groups (rotation groups) have been made -- what
   // the tick on "Station Groups" means.
   const [blocksWithStationGroups, setBlocksWithStationGroups] = useState<Set<string>>(new Set());
+  // Who's in each block's rotation groups, to flag one holding an absent player.
+  const [rotMembersByBlock, setRotMembersByBlock] = useState<Record<string, string[][]>>({});
   async function loadStationGroupFlags(blockIds: string[]) {
-    if (!blockIds.length) { setBlocksWithStationGroups(new Set()); return; }
-    const { data } = await supabase.from("block_rotation_groups").select("block_id").in("block_id", blockIds);
-    setBlocksWithStationGroups(new Set(((data ?? []) as { block_id: string }[]).map(r => r.block_id)));
+    if (!blockIds.length) { setBlocksWithStationGroups(new Set()); setRotMembersByBlock({}); return; }
+    const { data } = await supabase.from("block_rotation_groups").select("block_id, group_index, member_ids").in("block_id", blockIds).order("group_index");
+    const rows = (data ?? []) as { block_id: string; member_ids: string[] | null }[];
+    setBlocksWithStationGroups(new Set(rows.map(r => r.block_id)));
+    const byBlock: Record<string, string[][]> = {};
+    rows.forEach(r => { (byBlock[r.block_id] ??= []).push(r.member_ids ?? []); });
+    setRotMembersByBlock(byBlock);
   }
   const [segByBlock, setSegByBlock]     = useState<Record<string, BlockSegment[]>>({});
   const [drillsBySeg, setDrillsBySeg]   = useState<Record<string, SegmentDrill[]>>({});
@@ -150,14 +156,29 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const [groupCounts, setGroupCounts] = useState<Record<string, number>>({});
   // Each drill's groups' coaches, for the Coach column ("Houle (A)").
   const [groupCoachesByDrill, setGroupCoachesByDrill] = useState<Record<string, { label: string; coach_ids: string[] }[]>>({});
+  // Each drill's groups and who's in them, to flag groups holding someone absent.
+  const [groupMembersByDrill, setGroupMembersByDrill] = useState<Record<string, string[][]>>({});
   async function loadGroupCoaches(drillIds: string[]) {
     if (!drillIds.length) return;
     const { data, error } = await supabase.from("segment_drill_groups")
-      .select("segment_drill_id, group_label, order_index, coach_ids").in("segment_drill_id", drillIds).order("order_index");
+      .select("id, segment_drill_id, group_label, order_index, coach_ids").in("segment_drill_id", drillIds).order("order_index");
     if (error) return;                                   // before 208 is run: nothing to show
     const next: Record<string, { label: string; coach_ids: string[] }[]> = Object.fromEntries(drillIds.map(id => [id, []]));
     ((data ?? []) as any[]).forEach(g => next[g.segment_drill_id]?.push({ label: g.group_label ?? "Group", coach_ids: g.coach_ids ?? [] }));
     setGroupCoachesByDrill(prev => ({ ...prev, ...next }));
+    // Members, in a request or two however many groups there are.
+    const groups = (data ?? []) as any[];
+    const ids = groups.map(g => g.id);
+    const members: any[] = [];
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data: ms } = await supabase.from("segment_drill_group_members").select("group_id, player_id, tryout_player_id").in("group_id", ids.slice(i, i + 150));
+      members.push(...((ms ?? []) as any[]));
+    }
+    const byGroup = new Map<string, string[]>();
+    members.forEach(m => { const pid = m.player_id ?? m.tryout_player_id; if (pid) byGroup.set(m.group_id, [...(byGroup.get(m.group_id) ?? []), pid]); });
+    const nextMembers: Record<string, string[][]> = Object.fromEntries(drillIds.map(id => [id, []]));
+    groups.forEach(g => nextMembers[g.segment_drill_id]?.push(byGroup.get(g.id) ?? []));
+    setGroupMembersByDrill(prev => ({ ...prev, ...nextMembers }));
   }
   // The Coach window's group rows, when the drill has groups.
   const [coachGroups, setCoachGroups] = useState<{ id: string; label: string; location: string; coach_ids: string[]; size: number; orig: string }[] | null>(null);
@@ -866,6 +887,41 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     const { error } = await setTryoutAbsent(practice.id, id, out);
     if (error) { alert("Couldn't save: " + error); setTryoutAbsentIds(await getTryoutAbsent(practice.id)); }
   }
+  // ── Groups that need changing ───────────────────────────────
+  // A drill is flagged when one of its groups (or, with no groups, its
+  // station) holds someone who's out. A rotating block's Station Groups are
+  // flagged the same way. Clears itself once they're swapped out or back in.
+  const poolNameById = new Map(tryoutPool.map(t => [t.id, poolName(t)]));
+  const outName = (id: string) => accountName.get(id) ?? poolNameById.get(id) ?? "Someone";
+  const drillFlags: Record<string, { groupsOut: number; groupsTotal: number; out: string[] }> = {};
+  const rotFlags: Record<string, { groupsOut: number; out: string[] }> = {};
+  const flaggedOrder: string[] = [];                      // drill ids, top to bottom, for "Show me"
+  if (practice && !isTemplate && absentIds.size > 0) {
+    for (const b of [...blocks].sort((x, y) => x.order_index - y.order_index)) {
+      const rot = rotMembersByBlock[b.id] ?? [];
+      const rotOut = rot.filter(g => g.some(id => absentIds.has(id)));
+      if (rotOut.length) rotFlags[b.id] = { groupsOut: rotOut.length, out: [...new Set(rotOut.flat().filter(id => absentIds.has(id)))].map(outName) };
+      for (const sg of segByBlock[b.id] ?? []) {
+        for (const d of [...(drillsBySeg[sg.id] ?? [])].sort((x, y) => x.order_index - y.order_index)) {
+          const gs = groupMembersByDrill[d.id] ?? [];
+          const station = [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
+          const inIt = gs.length ? gs.flat() : station;
+          const outIds = [...new Set(inIt.filter(id => absentIds.has(id)))];
+          if (!outIds.length) continue;
+          drillFlags[d.id] = { groupsOut: gs.length ? gs.filter(g => g.some(id => absentIds.has(id))).length : 1, groupsTotal: gs.length, out: outIds.map(outName) };
+          flaggedOrder.push(d.id);
+        }
+      }
+    }
+  }
+  const flaggedCount = flaggedOrder.length + Object.keys(rotFlags).length;
+  function showFirstFlag() {
+    const first = flaggedOrder[0] ? `pb-drill-${flaggedOrder[0]}` : Object.keys(rotFlags)[0] ? `pb-stations-${Object.keys(rotFlags)[0]}` : null;
+    if (first) document.getElementById(first)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  const warnBg = "rgba(232,163,61,0.13)";
+  const warnLine = "rgba(232,163,61,0.75)";
+
   const excusedFlag = new Map(overrides.filter(o => o.override_type === "absent").map(o => [o.player_id, o.excused]));
   const calledUpIds = new Set(overrides.filter(o => o.override_type === "call_up").map(o => o.player_id));
 
@@ -1288,6 +1344,15 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
 
       {practice && (
         <>
+          {flaggedCount > 0 && (
+            <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: warnBg, border: `1px solid ${warnLine}`, borderRadius: 9, padding: "9px 12px", marginBottom: 10, fontSize: 12.5, color: "var(--amber-text, #f0c96a)" }}>
+              <span style={{ flex: 1, minWidth: 200 }}>
+                ⚠ {flaggedCount === 1 ? "1 drill has" : `${flaggedCount} drills have`} someone absent in {flaggedCount === 1 ? "its" : "their"} groups. Swap them out, or mark them present if they made it.
+              </span>
+              <button onClick={showFirstFlag} style={{ ...smallBtn, borderColor: warnLine, color: "var(--amber-text, #f0c96a)" }}>Show me</button>
+            </div>
+          )}
+
           {/* ── Schedule table ── */}
           {/* On a phone (global.css, .pb-table) each drill becomes a card:
               the block's time on top, then the drill, notes, and Group and
@@ -1359,9 +1424,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                       rowsRenderedSoFar++;
                       const gCount = groupCounts[d.id] ?? 0;
                       blockRows.push(
-                        <tr key={d.id} className="pb-row" style={{ background: rowBg, borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : `1px solid ${rowBorder}` }}>
+                        <tr key={d.id} id={`pb-drill-${d.id}`} className="pb-row" style={{
+                          background: rowBg,
+                          borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : `1px solid ${rowBorder}` }}>
                           {isVeryFirstRow && timeCell}
-                          <td className="pb-drill" style={{ padding: "10px" }}>
+                          <td className="pb-drill" style={{ padding: "10px", ...(drillFlags[d.id] ? { background: warnBg, boxShadow: `inset 4px 0 0 ${warnLine}` } : {}) }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                               {drills.length > 1 && (
                                 <span style={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -1391,6 +1458,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                 style={{ cursor: "pointer", fontSize: 12, opacity: d.film ? 1 : 0.3, filter: d.film ? "none" : "grayscale(1)" }}>🎥</span>
                               <span onClick={() => handleDeleteDrill(d, block.id)} title="Remove" style={{ cursor: "pointer", color: "var(--danger-text)", fontSize: 12, marginLeft: "auto" }}>✕</span>
                             </div>
+                            {drillFlags[d.id] && (
+                              <div style={{ fontSize: 11, fontWeight: 600, color: "var(--amber-text, #f0c96a)", marginTop: 3 }}>
+                                ⚠ Out: {drillFlags[d.id].out.join(", ")}
+                              </div>
+                            )}
                             {(roster || (d.drill_id && d.label)) && (
                               <div style={{ fontSize: 10, color: roster ? roster.color : "var(--muted)", marginTop: 2, fontWeight: roster ? 700 : 400 }}>
                                 {roster ? roster.name : d.label}
@@ -1409,7 +1481,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                               <span style={{ fontSize: 9, color: "var(--muted)" }}>min</span>
                             </div>
                           </td>
-                          <td className="pb-notes" style={{ padding: "10px", minWidth: 220 }}>
+                          <td className="pb-notes" style={{ padding: "10px", minWidth: 220, ...(drillFlags[d.id] ? { background: warnBg } : {}) }}>
                             <NotesBox
                               value={notesDrafts[d.id] ?? (d.goal_text ?? "")}
                               onChange={v => setNotesDrafts(prev => ({ ...prev, [d.id]: v }))}
@@ -1419,7 +1491,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                               }}
                             />
                           </td>
-                          <td className="pb-group" data-label="Group" style={{ padding: "10px" }}>
+                          <td className="pb-group" data-label="Group" style={{ padding: "10px", ...(drillFlags[d.id] ? { background: warnBg } : {}) }}>
                             {/* On a rotating block the station's rule IS the
                                 grouping — whoever arrives gets split by it.
                                 Offering a Groups button as well would be two
@@ -1451,7 +1523,10 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                   : "whole group"}
                               </span>
                             ) : (
-                            <button onClick={() => openGroupingEditor(d, seg)} style={smallBtn}>
+                            <button onClick={() => openGroupingEditor(d, seg)}
+                              style={drillFlags[d.id] ? { ...smallBtn, borderColor: warnLine, color: "var(--amber-text, #f0c96a)", background: warnBg } : smallBtn}>
+                              {drillFlags[d.id] && drillFlags[d.id].groupsTotal > 0 ? `⚠ ${drillFlags[d.id].groupsOut} of ${drillFlags[d.id].groupsTotal} group${drillFlags[d.id].groupsTotal === 1 ? "" : "s"}` : drillFlags[d.id] ? "⚠ " : null}
+                              {drillFlags[d.id] && drillFlags[d.id].groupsTotal > 0 ? null : <>
                               {/* With a station set but no groups yet, the
                                   station's headcount is the useful thing to
                                   show — otherwise the row gives no hint that
@@ -1463,10 +1538,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                 : (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0
                                   ? `${(d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length} at station`
                                   : "+ Groups"}
+                              </>}
                             </button>
                             )}
                           </td>
-                          <td className="pb-coach" data-label="Coach" style={{ padding: "10px" }}>
+                          <td className="pb-coach" data-label="Coach" style={{ padding: "10px", ...(drillFlags[d.id] ? { background: warnBg } : {}) }}>
                             <button onClick={() => openCoachPicker(d, block)} style={smallBtn}>
                               {(() => {
                                 const nameOf = (id: string) => coaches.find(c => c.id === id)?.name;
@@ -1522,8 +1598,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             what makes them stations. */}
                         <td className="pb-stations" style={{ padding: "6px 10px" }}>
                           {drills.length > 1 && (
-                            <button onClick={() => setStationsTarget({ segment: seg, drills, block })}
-                              style={{ background: "var(--gold)", color: "#1a1a1a", border: "none", borderRadius: 7, padding: "6px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>
+                            <button id={`pb-stations-${block.id}`} onClick={() => setStationsTarget({ segment: seg, drills, block })}
+                              title={rotFlags[block.id] ? `Out: ${rotFlags[block.id].out.join(", ")}` : undefined}
+                              style={{ background: "var(--gold)", color: "#1a1a1a", border: "none", borderRadius: 7, padding: "6px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
+                                       ...(rotFlags[block.id] ? { boxShadow: `0 0 0 2px ${warnLine}` } : {}) }}>
+                              {rotFlags[block.id] && <>⚠ {rotFlags[block.id].groupsOut} group{rotFlags[block.id].groupsOut === 1 ? "" : "s"} · </>}
                               {/* Like a drill's "+ Groups": a + until it's set
                                   up, then a tick. */}
                               {(blocksWithStationGroups.has(block.id) || drills.some(d => (d.station_member_ids ?? []).length > 0))

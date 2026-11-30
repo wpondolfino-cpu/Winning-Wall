@@ -22,7 +22,7 @@ import {
   Roster, Practice, AttendanceOverride,
   getRosters, getPractice, getAttendanceOverrides, setAttendanceOverride,
   clearAttendanceOverride, markAttendanceTaken, lastNameKey,
-  setAbsenceExcused, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer,
+  setAbsenceExcused, countGroupsHolding, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer,
 } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; }
@@ -68,7 +68,13 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
 
   useEffect(() => { load(); }, [load]);
 
-  function showToast(msg: string) { setToast(msg); setTimeout(() => setToast(""), 3000); }
+  function showToast(msg: string, ms = 3000) { setToast(msg); setTimeout(() => setToast(t => (t === msg ? "" : t)), ms); }
+
+  /** After marking someone out: are they in any groups that now need changing? */
+  async function warnIfGrouped(id: string, name: string) {
+    const n = await countGroupsHolding(practiceId, id).catch(() => 0);
+    if (n > 0) showToast(`⚠ ${name.split(" ")[0]} is in ${n} group${n === 1 ? "" : "s"} in this practice. They're highlighted in the practice so you can swap them.`, 6000);
+  }
 
   const absentIds = new Set(overrides.filter(o => o.override_type === "absent").map(o => o.player_id));
   // true / false / null — null means the coach hasn't said yet.
@@ -76,9 +82,11 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
   const callUps = overrides.filter(o => o.override_type === "call_up");
 
   async function toggleAbsent(playerId: string) {
-    if (absentIds.has(playerId)) await clearAttendanceOverride(practiceId, playerId);
+    const goingOut = !absentIds.has(playerId);
+    if (!goingOut) await clearAttendanceOverride(practiceId, playerId);
     else await setAttendanceOverride(practiceId, playerId, "absent");
     setOverrides(await getAttendanceOverrides(practiceId));
+    if (goingOut) void warnIfGrouped(playerId, players.find(p => p.id === playerId)?.name ?? "They");
   }
 
   /** Excused / unexcused on an absence. Tapping the selected one clears it
@@ -103,7 +111,8 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
     const out = !poolOut.has(id);
     setPoolOut(prev => { const n = new Set(prev); out ? n.add(id) : n.delete(id); return n; });
     const { error } = await setTryoutAbsent(practiceId, id, out);
-    if (error) { showToast("Error: " + error); setPoolOut(await getTryoutAbsent(practiceId)); }
+    if (error) { showToast("Error: " + error); setPoolOut(await getTryoutAbsent(practiceId)); return; }
+    if (out) void warnIfGrouped(id, pool.find(t => t.id === id)?.name ?? "They");
   }
 
   async function addCallUp(playerId: string, rosterId: string) {
@@ -321,7 +330,14 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
         {completing ? "Saving…" : "✔ Complete attendance"}
       </button>
 
-      {toast && <p style={{ fontSize: 13, color: "var(--gold-text)", marginTop: 10, textAlign: "center" }}>{toast}</p>}
+      {/* Pinned to the bottom of the screen so it's seen wherever you tapped. */}
+      {toast && (
+        <div role="status" style={{ position: "fixed", left: "50%", bottom: 20, transform: "translateX(-50%)", width: "min(440px, calc(100vw - 32px))", boxSizing: "border-box",
+                                     background: "#1c2742", color: "#eef2ff", border: "1px solid rgba(147,180,255,0.45)", borderRadius: 10, padding: "10px 14px",
+                                     fontSize: 13, lineHeight: 1.45, zIndex: 80, boxShadow: "0 8px 24px rgba(0,0,0,0.45)", textAlign: "center" }}>
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
