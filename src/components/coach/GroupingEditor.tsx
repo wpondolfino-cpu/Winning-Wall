@@ -317,6 +317,25 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
   }
 
   function handleDragStart(playerId: string, from: string | null) { setDragPlayer({ id: playerId, from }); }
+
+  // Phones can't drag inside a web page, so the same moves work by tapping:
+  // tap a player to pick them up, then tap a group, a team, the bench, or
+  // another player (lands just above them). Tap them again to let go.
+  const tappedControl = (e: React.MouseEvent) => !!(e.target as HTMLElement).closest("input, select, textarea, button");
+  function tapPlayer(e: React.MouseEvent, pid: string, from: string | null, team: { groupIndex: number; teamIndex: number } | null, placeHere: () => void) {
+    if (tappedControl(e)) return;
+    e.stopPropagation();
+    if (!dragPlayer) { handleDragStart(pid, from); if (team) setDragTeam({ id: pid, ...team }); return; }
+    if (dragPlayer.id === pid) { setDragPlayer(null); setDragTeam(null); return; }
+    placeHere();
+  }
+  const tapZone = (fn: () => void) => (e: React.MouseEvent) => {
+    if (!dragPlayer || tappedControl(e)) return;
+    e.stopPropagation();
+    fn();
+  };
+  const picked = (pid: string) => dragPlayer?.id === pid;
+  const pickedStyle = { outline: "2px solid var(--royal-light, #93b4ff)", outlineOffset: -1, fontWeight: 700 } as const;
   // Where a dragged player would land: above this player (shown as a line).
   const [dropAt, setDropAt] = useState<string | null>(null);
   /** The list with `id` put just above `beforeId` (or at the end). */
@@ -406,7 +425,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
             <button onClick={onClose} style={smallBtn}>Done</button>
           </span>
         </div>
-        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 14 }}>Drag a player chip to move them between groups or the bench. Generate replaces the current split; manual moves stick until you generate again. Everything saves as you go — there’s nothing to submit.</div>
+        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 14 }}>Drag a player (or tap them, then tap where they go) to move them between groups or the bench. Generate replaces the current split; manual moves stick until you generate again. Everything saves as you go — there’s nothing to submit.</div>
 
         {/* How Generate splits everyone up. */}
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
@@ -559,6 +578,16 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
           </div>
         )}
 
+        {dragPlayer && (
+          <div role="status" style={{ position: "sticky", top: 0, zIndex: 3, display: "flex", alignItems: "center", gap: 8, background: "#1c2742", color: "#eef2ff",
+                                       border: "1px solid rgba(147,180,255,0.45)", borderRadius: 9, padding: "8px 12px", marginBottom: 10, fontSize: 12.5 }}>
+            <span style={{ flex: 1 }}>Moving <b>{nameOf(dragPlayer.id)}</b>. Tap a group{teamRule !== "none" ? ", a team" : ""}, the bench, or a player to put them above.</span>
+            <button onClick={() => { setDragPlayer(null); setDragTeam(null); setDropAt(null); }}
+              style={{ background: "none", border: "1px solid rgba(147,180,255,0.45)", color: "#eef2ff", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, cursor: "pointer", fontFamily: "inherit" }}>
+              Cancel
+            </button>
+          </div>
+        )}
         {loading ? (
           <div style={{ color: "var(--muted)", fontSize: 13, padding: "20px 0" }}>Loading…</div>
         ) : (
@@ -575,7 +604,9 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
                   <div key={g.id}
                     onDragOver={e => e.preventDefault()}
                     onDrop={() => handleDrop(g.id)}
+                    onClick={tapZone(() => handleDrop(g.id))}
                     style={{
+                      cursor: dragPlayer ? "pointer" : undefined,
                       background: hasExcused ? "rgba(240,192,64,0.1)" : "var(--surface2)",
                       border: hasExcused ? "1px solid rgba(240,192,64,0.5)" : "1px solid var(--border)",
                       borderRadius: 10, padding: 10, minHeight: 90,
@@ -607,12 +638,13 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
                             if (dragTeam && dragTeam.groupIndex === gi) moveToTeam(gi, ti);
                             else handleDrop(g.id, ti);
                           }}
+                          onClick={tapZone(() => { if (dragTeam && dragTeam.groupIndex === gi) moveToTeam(gi, ti); else handleDrop(g.id, ti); })}
                           style={{ borderTop: "1px solid var(--border)", paddingTop: 4, marginTop: 4 }}>
                           <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 2 }}>Team {ti + 1}</div>
                           {team.map(pid => (
                             <div key={pid} draggable
                               onDragStart={() => { handleDragStart(pid, g.id); setDragTeam({ id: pid, groupIndex: gi, teamIndex: ti }); }}
-                              onDragEnd={() => { setDragTeam(null); setDropAt(null); }}
+                              onDragEnd={() => { setDragTeam(null); setDropAt(null); setDragPlayer(null); }}
                               // Drop on a player to put the dragged one just above them.
                               onDragOver={e => { e.preventDefault(); if (dropAt !== pid) setDropAt(pid); }}
                               onDrop={e => {
@@ -620,7 +652,9 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
                                 if (dragTeam && dragTeam.groupIndex === gi) moveToTeam(gi, ti, pid);
                                 else handleDrop(g.id, ti, pid);
                               }}
-                              style={{ fontSize: 12, padding: "3px 6px", marginBottom: 2, borderRadius: 6, cursor: "grab",
+                              onClick={e => tapPlayer(e, pid, g.id, { groupIndex: gi, teamIndex: ti },
+                                () => { if (dragTeam && dragTeam.groupIndex === gi) moveToTeam(gi, ti, pid); else handleDrop(g.id, ti, pid); })}
+                              style={{ fontSize: 12, padding: "3px 6px", marginBottom: 2, borderRadius: 6, cursor: "grab", ...(picked(pid) ? pickedStyle : {}),
                                 boxShadow: dropAt === pid && dragPlayer?.id !== pid ? "0 -2px 0 0 var(--royal)" : "none",
                                 background: excusedIds.has(pid) ? "rgba(226,75,74,0.12)" : "var(--surface)",
                                 color: excusedIds.has(pid) ? "var(--tx-ff9b9b)" : "var(--text)" }}>
@@ -640,8 +674,9 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
                               if (dragTeam && dragTeam.groupIndex === gi) moveToTeam(gi, count);
                               else handleDrop(g.id, count);
                             }}
+                            onClick={tapZone(() => { if (dragTeam && dragTeam.groupIndex === gi) moveToTeam(gi, count); else handleDrop(g.id, count); })}
                             style={{ marginTop: 6, border: "1px dashed var(--border)", borderRadius: 6, padding: "5px 6px", fontSize: 11, color: "var(--muted)", textAlign: "center" }}>
-                            + New team <span style={{ opacity: 0.8 }}>· drag a player here</span>
+                            + New team <span style={{ opacity: 0.8 }}>· drag or tap a player here</span>
                           </div>
                         );
                       })()}
@@ -653,11 +688,13 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
                       const excused = excusedIds.has(pid);
                       return (
                         <div key={pid} draggable onDragStart={() => handleDragStart(pid, g.id)}
-                          onDragEnd={() => setDropAt(null)}
+                          onDragEnd={() => { setDropAt(null); setDragPlayer(null); }}
                           // Drop on a player to put the dragged one just above them.
                           onDragOver={e => { e.preventDefault(); if (dropAt !== pid) setDropAt(pid); }}
                           onDrop={e => { e.stopPropagation(); dropInGroup(g.id, pid); }}
+                          onClick={e => tapPlayer(e, pid, g.id, null, () => dropInGroup(g.id, pid))}
                           style={{
+                            ...(picked(pid) ? pickedStyle : {}),
                             boxShadow: dropAt === pid && dragPlayer?.id !== pid ? "0 -2px 0 0 var(--royal)" : "none",
                             fontSize: 12, padding: "4px 6px", marginBottom: 3, borderRadius: 6, cursor: "grab",
                             background: excused ? "rgba(226,75,74,0.12)" : "var(--surface)",
@@ -680,13 +717,14 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
               })}
             </div>
 
-            <div onDragOver={e => e.preventDefault()} onDrop={() => handleDrop(null)}
-              style={{ background: "var(--surface2)", border: "1px dashed var(--border)", borderRadius: 10, padding: 10 }}>
+            <div onDragOver={e => e.preventDefault()} onDrop={() => handleDrop(null)} onClick={tapZone(() => handleDrop(null))}
+              style={{ background: "var(--surface2)", border: "1px dashed var(--border)", borderRadius: 10, padding: 10, cursor: dragPlayer ? "pointer" : undefined }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 6 }}>Bench / unassigned ({bench.length})</div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {bench.map(p => (
-                  <div key={p.id} draggable onDragStart={() => handleDragStart(p.id, null)}
-                    style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6, background: "var(--surface)", cursor: "grab", color: excusedIds.has(p.id) ? "var(--muted)" : "var(--text)" }}>
+                  <div key={p.id} draggable onDragStart={() => handleDragStart(p.id, null)} onDragEnd={() => setDragPlayer(null)}
+                    onClick={e => tapPlayer(e, p.id, null, null, () => handleDrop(null))}
+                    style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6, background: "var(--surface)", cursor: "grab", ...(picked(p.id) ? pickedStyle : {}), color: excusedIds.has(p.id) ? "var(--muted)" : "var(--text)" }}>
                     {p.name}
                   </div>
                 ))}
