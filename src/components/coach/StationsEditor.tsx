@@ -197,7 +197,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
 
   const chip = (id: string) => (
     <div key={id} draggable onDragStart={() => setDragId(id)}
-      style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 7, padding: "5px 8px", fontSize: 11.5, color: "var(--text)", cursor: "grab", marginBottom: 4 }}>
+      style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 7, padding: "5px 8px", fontSize: 11.5, color: "var(--text)", cursor: "grab", marginBottom: 4, overflowWrap: "anywhere", minWidth: 0 }}>
       {nameOf(id)}
     </div>
   );
@@ -237,13 +237,13 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
             const groupsHere = groupsAtStation(d);
             return (
               <div key={d.id}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px" }}>
-                <span style={{ flex: 1, fontSize: 12.5, color: "var(--text)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px" }}>
+                <span style={{ flex: "1 1 200px", minWidth: 0, fontSize: 12.5, color: "var(--text)" }}>
                   {labelOf(d, i)}
                   {subLabelOf(d) && <span style={{ color: "var(--muted)", fontSize: 11 }}> · {subLabelOf(d)}</span>}
                 </span>
                 <select value={r.rule} onChange={e => setRules(p => ({ ...p, [d.id]: { ...r, rule: e.target.value as Rule } }))}
-                  style={{ ...inputStyle, padding: "5px 8px", fontSize: 11.5 }}>
+                  style={{ ...inputStyle, padding: "5px 8px", fontSize: 11.5, flex: "1 1 auto", minWidth: 0, maxWidth: "100%" }}>
                   <option value="none">Keep together</option>
                   <option value="teams">Split into … teams</option>
                   <option value="size">Groups of … (spare joins a group)</option>
@@ -380,7 +380,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
                 onCancel={() => setChooser(null)}
                 onApply={gs => { setAssigned(Object.fromEntries(drills.map((d, i) => [d.id, gs[i] ?? []]))); setChooser(null); }} />
             )}
-            <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(drills.length, 4)}, minmax(0,1fr))`, gap: 10, marginBottom: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(130px, 1fr))`, gap: 10, marginBottom: 14 }}>
               {drills.map((d, i) => (
                 <div key={d.id} {...dropOn(() => dragId && moveFixed(dragId, d.id))}
                   style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 10, padding: 10, minHeight: 130 }}>
@@ -422,7 +422,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
             )}
 
             {groups.length > 0 && (
-              <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(groups.length, 4)}, minmax(0,1fr))`, gap: 8, marginBottom: 14 }}>
+              <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(130px, 1fr))`, gap: 8, marginBottom: 14 }}>
                 {groups.map((g, gi) => (
                   <div key={gi} {...dropOn(() => dragId && moveRot(dragId, gi))}
                     style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 10, padding: 9, minHeight: 110 }}>
