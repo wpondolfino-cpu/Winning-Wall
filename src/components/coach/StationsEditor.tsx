@@ -32,6 +32,8 @@ interface Props {
   drills: SegmentDrill[];
   attendees: PlayerLite[];
   tryoutIds?: Set<string>;
+  /** Names of people out today, so a station or group they're still in shows them crossed out. */
+  outNames?: Record<string, string>;
   /** For "split by team": the program's teams, and a tryout kid's team tags. */
   rosters?: { id: string; name: string }[];
   tryoutTeams?: Record<string, string[]>;
@@ -41,7 +43,7 @@ interface Props {
   onChanged: () => void;
 }
 
-export default function StationsEditor({ block, drills, attendees, tryoutIds, rosters = [], tryoutTeams = {}, tryoutProfile = {}, onClose, onChanged }: Props) {
+export default function StationsEditor({ block, drills, attendees, tryoutIds, outNames = {}, rosters = [], tryoutTeams = {}, tryoutProfile = {}, onClose, onChanged }: Props) {
   const hasFixedAssignments = drills.some(d => (d.station_member_ids ?? []).length > 0);
   const [mode, setMode] = useState<"fixed" | "rotating">(
     block.station_mode === "fixed" && !hasFixedAssignments ? "rotating" : (block.station_mode ?? "rotating")
@@ -110,7 +112,12 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
     }).catch(console.error);
   }, [drills, block.id]);
 
-  const nameOf = (id: string) => attendees.find(p => p.id === id)?.name ?? "Unknown";
+  const nameOf = (id: string) => attendees.find(p => p.id === id)?.name ?? outNames[id] ?? "Unknown";
+  // Out today: still shown where they were put, crossed out, and left off
+  // the printout.
+  const isOut = (id: string) => !attendees.some(p => p.id === id) && id in outNames;
+  const outStyle = (id: string) => isOut(id)
+    ? { textDecoration: "line-through", textDecorationThickness: 2, opacity: 0.75, background: "rgba(226,75,74,0.12)", color: "var(--tx-ff9b9b)" } : {};
   // The drill title names the station. A hand-typed sub-label is free
   // text — two drills can easily both say "Station 3" — so it's shown
   // alongside rather than instead of.
@@ -207,7 +214,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
         onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); setDragId(cur => (cur === id ? null : id)); } }}
         style={{ background: picked ? "rgba(26,63,168,0.35)" : "var(--surface2)", border: `1px solid ${picked ? "var(--royal-light, #93b4ff)" : "var(--border)"}`,
                  borderRadius: 7, padding: "5px 8px", fontSize: 11.5, color: "var(--text)", cursor: "grab", marginBottom: 4, overflowWrap: "anywhere", minWidth: 0,
-                 fontWeight: picked ? 700 : 400 }}>
+                 fontWeight: picked ? 700 : 400, ...outStyle(id) }}>
         {nameOf(id)}
       </div>
     );
@@ -350,7 +357,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ro
                                   style={{ fontSize: 11, color: "var(--text)", borderRadius: 5, padding: "3px 6px", marginBottom: 3, cursor: "grab",
                                     ...(splitDrag?.playerId === id && splitDrag.drillId === d.id && splitDrag.gi === gi
                                       ? { background: "rgba(26,63,168,0.35)", border: "1px solid var(--royal-light, #93b4ff)", fontWeight: 700 }
-                                      : { background: "var(--surface)", border: "1px solid var(--border)" }) }}>
+                                      : { background: "var(--surface)", border: "1px solid var(--border)" }), ...outStyle(id) }}>
                                   {nameOf(id)}
                                 </div>
                               ))}

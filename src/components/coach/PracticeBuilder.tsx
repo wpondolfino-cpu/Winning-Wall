@@ -1864,6 +1864,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
               : effectiveAttendees
           }
           tryoutIds={isTryout ? tryoutIds : undefined}
+          outNames={Object.fromEntries([...absentIds].map(id => [id, outName(id)]))}
           rosters={rosters.map(r => ({ id: r.id, name: r.name }))}
           tryoutTeams={Object.fromEntries(tryoutPool.map(t => [t.id, t.roster_ids ?? []]))}
           tryoutProfile={Object.fromEntries(tryoutPool.filter(t => t.linked_profile_id).map(t => [t.id, t.linked_profile_id!]))}
@@ -1889,6 +1890,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             return station.length ? base.filter(p => station.includes(p.id)) : base;
           })()}
           excusedIds={absentIds}
+          outNames={Object.fromEntries([...absentIds].map(id => [id, outName(id)]))}
           rosterId={
             groupingTarget.segment.scope_type === "roster" && groupingTarget.segment.roster_id
               ? groupingTarget.segment.roster_id

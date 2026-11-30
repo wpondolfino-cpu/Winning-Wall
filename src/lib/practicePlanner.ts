@@ -2989,10 +2989,15 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
   // Players print by short name too ("Ben", "Chris J."), settled across
   // everyone on this practice so a player reads the same all down the
   // sheet. A pool kid linked to an account uses the account's nickname.
-  const [memberProfiles, memberTryouts] = await Promise.all([
+  const [memberProfiles, memberTryouts, absentRows, tryoutOut] = await Promise.all([
     selectIn<any>("profiles", "*", "id", Array.from(allMemberIds)),
     selectIn<any>("tryout_players", "*", "id", Array.from(allMemberIds)),
+    supabase.from("practice_attendance_overrides").select("player_id").eq("practice_id", practiceId).eq("override_type", "absent"),
+    getTryoutAbsent(practiceId),
   ]);
+  // Out today: left off the sheet. They stay in their groups in the app
+  // (crossed out), so a coach who doesn't re-balance still prints clean.
+  const outToday = new Set<string>([...((absentRows.data ?? []) as any[]).map(r => r.player_id), ...tryoutOut]);
   const linkedIds = memberTryouts.map((t: any) => t.linked_profile_id).filter((id: string | null) => id && !memberProfiles.some((p: any) => p.id === id));
   const linkedProfiles = linkedIds.length ? await selectIn<any>("profiles", "*", "id", linkedIds) : [];
   const nickByProfile = Object.fromEntries([...memberProfiles, ...linkedProfiles].map((p: any) => [p.id, p.nickname ?? null]));
@@ -3006,6 +3011,7 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
     }),
     ...memberProfiles.map((p: any) => ({ id: p.id, name: p.name ?? "", nickname: p.nickname })),
   ]);
+  outToday.forEach(id => { delete nameById[id]; });
 
   blockPrintData.forEach(b => {
     if (!b.rotation) return;

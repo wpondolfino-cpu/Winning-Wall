@@ -21,6 +21,8 @@ interface Props {
   // — only the writes do, because they go to a different column.
   tryoutIds?: Set<string>;
   excusedIds: Set<string>;       // excused for this practice — drives the yellow flag
+  /** Names of people out today, so a group they're still in shows them crossed out. */
+  outNames?: Record<string, string>;
   rosterId: string | null;       // where a newly saved arrangement is filed
   onGroupingsChanged?: () => void; // the saved list changed — parent refetches
   savedGroupings: SavedGrouping[]; // relevant to the roster(s) in this segment
@@ -28,7 +30,7 @@ interface Props {
   onChanged: () => void;
 }
 
-export default function GroupingEditor({ drill, attendees, excusedIds, rosterId, tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged }: Props) {
+export default function GroupingEditor({ drill, attendees, excusedIds, outNames = {}, rosterId, tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged }: Props) {
   const [groups, setGroups]     = useState<SegmentDrillGroup[]>([]);
   const [loading, setLoading]   = useState(true);
   const [groupSize, setGroupSize] = useState(drill.group_size ?? 5);
@@ -196,7 +198,10 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
   // who left the team -- the cause doesn't change what the coach does next,
   // so one count covers both.
   const unavailableCount = [...assignedIds].filter(id => !attendees.some(p => p.id === id)).length;
-  const nameOf = (id: string) => attendees.find(p => p.id === id)?.name ?? "Unknown";
+  const nameOf = (id: string) => attendees.find(p => p.id === id)?.name ?? outNames[id] ?? "Unknown";
+  // Out today: still shown where they were put (so you can see how the
+  // groups were balanced), crossed out, and left off the printout.
+  const outStyle = (id: string) => excusedIds.has(id) ? { textDecoration: "line-through", textDecorationThickness: 2, opacity: 0.75 } : {};
 
   // Generate / Clear are off while one is saving, so a double tap can't
   // start a second save on top of the first.
@@ -574,7 +579,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
 
         {unavailableCount > 0 && (
           <div style={{ fontSize: 12, color: "var(--tx-c9a227)", marginBottom: 10 }}>
-            ⚠ {unavailableCount} assigned {unavailableCount === 1 ? "player isn't" : "players aren't"} available today — swap or move them to the bench.
+            ⚠ {unavailableCount} assigned {unavailableCount === 1 ? "player isn't" : "players aren't"} here today (crossed out). They won't print. Swap them out if the groups need evening up.
           </div>
         )}
 
@@ -658,7 +663,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
                                 boxShadow: dropAt === pid && dragPlayer?.id !== pid ? "0 -2px 0 0 var(--royal)" : "none",
                                 background: excusedIds.has(pid) ? "rgba(226,75,74,0.12)" : "var(--surface)",
                                 color: excusedIds.has(pid) ? "var(--tx-ff9b9b)" : "var(--text)" }}>
-                              {excusedIds.has(pid) ? "⚠ " : ""}{nameOf(pid)}
+                              <span style={outStyle(pid)}>{nameOf(pid)}</span>
                             </div>
                           ))}
                         </div>
@@ -701,7 +706,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, rosterId,
                             color: excused ? "var(--tx-ff9b9b)" : "var(--text)",
                             display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6,
                           }}>
-                          <span>{excused ? "⚠ " : ""}{nameOf(pid)}</span>
+                          <span style={outStyle(pid)}>{nameOf(pid)}</span>
                           {excused && bench.length > 0 && (
                             <select onChange={e => { if (e.target.value) handleQuickSwap(g.id, pid, e.target.value); e.target.value = ""; }} defaultValue=""
                               style={{ fontSize: 10, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 4, color: "var(--text)" }}>
