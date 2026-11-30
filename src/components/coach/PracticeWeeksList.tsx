@@ -616,8 +616,9 @@ export default function PracticeWeeksList(props: Props) {
             return (
               <div key={week.id} style={{ border: "1px solid var(--border)", borderRadius: 12, overflow: "hidden" }}>
                 <div onClick={() => setOpenWeekId(open ? null : week.id)}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", cursor: "pointer", background: open ? "rgba(26,63,168,0.06)" : "var(--surface2)", userSelect: "none" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "12px 16px", cursor: "pointer", background: open ? "rgba(26,63,168,0.06)" : "var(--surface2)", userSelect: "none" }}>
+                  {/* Name, then its badges; on a phone the badges drop under the name. */}
+                  <div style={{ display: "flex", alignItems: "center", gap: "4px 10px", flex: 1, minWidth: 0, flexWrap: "wrap" }}>
                     {editingWeekId === week.id ? (
                       <input
                         autoFocus
@@ -635,7 +636,7 @@ export default function PracticeWeeksList(props: Props) {
                       // thing from the group warning sitting beside it.
                       const waiting = practices.filter(needsAttendance).length;
                       return waiting > 0 ? (
-                        <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5, background: "rgba(232,163,61,0.14)", color: "var(--amber-text)" }}>
+                        <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5, background: "rgba(232,163,61,0.14)", color: "var(--amber-text)", whiteSpace: "nowrap" }}>
                           {waiting} need attendance
                         </span>
                       ) : null;
@@ -646,8 +647,8 @@ export default function PracticeWeeksList(props: Props) {
                       </span>
                     )}
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span style={{ fontSize: 11, color: "var(--muted)" }}>{practices.length} practice{practices.length === 1 ? "" : "s"}</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+                    <span style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap" }}>{practices.length} practice{practices.length === 1 ? "" : "s"}</span>
                     {editingWeekId === week.id ? (
                       <>
                         <button onClick={e => { e.stopPropagation(); saveWeekRename(); }} style={iconBtn} title="Save">✔️</button>
@@ -667,26 +668,31 @@ export default function PracticeWeeksList(props: Props) {
                     {practices.map(p => {
                       const flags = attention[p.id] ?? 0;
                       return (
+                        // Date and status on top; the buttons sit beside them on
+                        // a wide screen and wrap to their own line on a phone.
                         <div key={p.id} onClick={() => setOpenPracticeId(p.id)}
-                          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", background: "var(--surface2)", borderRadius: 8, cursor: "pointer", border: "1px solid var(--border)" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px 10px", padding: "10px 12px", background: "var(--surface2)", borderRadius: 8, cursor: "pointer", border: "1px solid var(--border)" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 10, flex: "1 1 220px", minWidth: 0 }}>
                             <input type="checkbox" checked={selectedForPrint.has(p.id)}
                               onClick={e => e.stopPropagation()}
                               onChange={() => toggleSelectForPrint(p.id)} />
-                            <div style={{ fontSize: 13, fontWeight: 600 }}>{formatDate(p.practice_date)} @ {time12(p.start_time)}</div>
-                          </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <button onClick={e => { e.stopPropagation(); setPrintIds([p.id]); }} style={iconBtn} title="Print this practice">🖨️</button>
-                            <button onClick={e => handleDeletePractice(p.id, formatDate(p.practice_date), e)} style={iconBtn} title="Delete this practice">🗑️</button>
+                            <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>{formatDate(p.practice_date)} @ {time12(p.start_time)}</div>
+                            <span style={{
+                              fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5, whiteSpace: "nowrap",
+                              background: p.status === "published" ? "rgba(40,180,80,0.15)" : "rgba(240,192,64,0.12)",
+                              color: p.status === "published" ? "var(--success-text)" : "var(--gold-text)",
+                            }}>{p.status === "published" ? "Published" : "Draft"}</span>
                             {flags > 0 && (
-                              <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 5, background: "rgba(240,192,64,0.15)", color: "var(--gold-text)" }}>⚠ {flags}</span>
+                              <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 5, background: "rgba(240,192,64,0.15)", color: "var(--gold-text)", whiteSpace: "nowrap" }}>⚠ {flags}</span>
                             )}
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                             <button
                               onClick={e => { e.stopPropagation(); if (p.status === "published") setAttendanceForId(p.id); }}
                               disabled={p.status !== "published"}
                               title={p.status !== "published" ? "Publish this practice to take attendance" : p.attendance_taken_at ? "View or edit attendance" : "Take attendance"}
                               style={{
-                                fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 6, border: "none", fontFamily: "inherit",
+                                fontSize: 11, fontWeight: 700, padding: "5px 10px", borderRadius: 6, border: "none", fontFamily: "inherit", whiteSpace: "nowrap",
                                 cursor: p.status === "published" ? "pointer" : "not-allowed",
                                 opacity: p.status === "published" ? 1 : 0.35,
                                 background: needsAttendance(p) ? "rgba(232,163,61,0.14)" : p.status === "published" ? "var(--royal)" : "var(--surface)",
@@ -702,7 +708,7 @@ export default function PracticeWeeksList(props: Props) {
                               disabled={p.status !== "published"}
                               title={p.status !== "published" ? "Publish this practice to log wins" : "Log practice wins"}
                               style={{
-                                fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--border)", fontFamily: "inherit",
+                                fontSize: 11, fontWeight: 700, padding: "5px 10px", borderRadius: 6, border: "1px solid var(--border)", fontFamily: "inherit", whiteSpace: "nowrap",
                                 cursor: p.status === "published" ? "pointer" : "not-allowed",
                                 opacity: p.status === "published" ? 1 : 0.35,
                                 background: "var(--surface2)",
@@ -710,17 +716,14 @@ export default function PracticeWeeksList(props: Props) {
                               }}>
                               🏆 Wins
                             </button>
+                            <button onClick={e => { e.stopPropagation(); setPrintIds([p.id]); }} style={iconBtn} title="Print this practice" aria-label="Print this practice">🖨️</button>
                             <button
                               onClick={e => { e.stopPropagation(); handleExportPractice(p.id); }}
-                              title="Export (re-importable)"
-                              style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 6, border: "1px solid var(--border)", fontFamily: "inherit", cursor: "pointer", background: "var(--surface2)", color: "var(--text)" }}>
+                              title="Export (re-importable)" aria-label="Export this practice"
+                              style={iconBtn}>
                               💾
                             </button>
-                            <span style={{
-                              fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5,
-                              background: p.status === "published" ? "rgba(40,180,80,0.15)" : "rgba(240,192,64,0.12)",
-                              color: p.status === "published" ? "var(--success-text)" : "var(--gold-text)",
-                            }}>{p.status === "published" ? "Published" : "Draft"}</span>
+                            <button onClick={e => handleDeletePractice(p.id, formatDate(p.practice_date), e)} style={iconBtn} title="Delete this practice" aria-label="Delete this practice">🗑️</button>
                           </div>
                         </div>
                       );
