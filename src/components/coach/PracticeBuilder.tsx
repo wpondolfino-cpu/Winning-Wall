@@ -944,7 +944,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           )}
         </div>
         {isTemplate ? (
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {onUseTemplate && practice && (
               <button onClick={() => onUseTemplate({ id: practice.id, name: tplName.trim() || "Untitled template" })} style={primaryBtn}>
                 Use for a new practice
@@ -954,7 +954,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             <button onClick={onClose} style={secondaryBtn}>Done</button>
           </div>
         ) : (
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {practice?.status === "published" && <button onClick={handleUnpublish} style={secondaryBtn}>Revert to draft</button>}
           {practice?.status === "draft" && <button onClick={handlePublish} style={primaryBtn}>Publish</button>}
           {practice && <button onClick={() => setShowPrint(true)} style={secondaryBtn}>🖨️ Print</button>}
@@ -1258,8 +1258,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
       {practice && (
         <>
           {/* ── Schedule table ── */}
-          <div style={{ border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden", marginBottom: 12 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          {/* On a phone (global.css, .pb-table) each drill becomes a card:
+              the block's time on top, then the drill, notes, and Group and
+              Coach side by side. No sideways scrolling. */}
+          <div style={{ border: "1px solid var(--border)", borderRadius: 10, overflowX: "auto", marginBottom: 12 }}>
+            <table className="pb-table" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ background: "var(--surface)", textAlign: "left" }}>
                   <th style={{ padding: "8px 10px", fontSize: 11, color: "var(--muted)", width: 120 }}>Time</th>
@@ -1280,8 +1283,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                   let rowsRenderedSoFar = 0;
 
                   const timeCell = (
-                    <td rowSpan={totalRows} style={{ padding: "10px", verticalAlign: "top", borderRight: "1px solid var(--border)", borderTop: blockIndex > 0 ? "2px solid var(--border)" : undefined }}>
-                      <div draggable onDragStart={() => handleBlockDragStart(block.id)} onDragOver={e => handleBlockDragOver(block.id, e)} onDragEnd={handleBlockDragEnd} style={{ cursor: "grab" }}>
+                    <td className="pb-time" rowSpan={totalRows} style={{ padding: "10px", verticalAlign: "top", borderRight: "1px solid var(--border)", borderTop: blockIndex > 0 ? "2px solid var(--border)" : undefined }}>
+                      <div className="pb-time-inner" draggable onDragStart={() => handleBlockDragStart(block.id)} onDragOver={e => handleBlockDragOver(block.id, e)} onDragEnd={handleBlockDragEnd} style={{ cursor: "grab" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 700, color: "var(--gold-text)", whiteSpace: "nowrap" }}>
                           <span style={{ color: "var(--muted)" }}>⠿</span> {block.start}–{block.end}{block.water_break ? " 💧" : ""}
                         </div>
@@ -1325,9 +1328,9 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                       rowsRenderedSoFar++;
                       const gCount = groupCounts[d.id] ?? 0;
                       blockRows.push(
-                        <tr key={d.id} style={{ background: rowBg, borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : `1px solid ${rowBorder}` }}>
+                        <tr key={d.id} className="pb-row" style={{ background: rowBg, borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : `1px solid ${rowBorder}` }}>
                           {isVeryFirstRow && timeCell}
-                          <td style={{ padding: "10px" }}>
+                          <td className="pb-drill" style={{ padding: "10px" }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                               {drills.length > 1 && (
                                 <span style={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -1375,7 +1378,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                               <span style={{ fontSize: 9, color: "var(--muted)" }}>min</span>
                             </div>
                           </td>
-                          <td style={{ padding: "10px", minWidth: 220 }}>
+                          <td className="pb-notes" style={{ padding: "10px", minWidth: 220 }}>
                             <NotesBox
                               value={notesDrafts[d.id] ?? (d.goal_text ?? "")}
                               onChange={v => setNotesDrafts(prev => ({ ...prev, [d.id]: v }))}
@@ -1385,7 +1388,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                               }}
                             />
                           </td>
-                          <td style={{ padding: "10px" }}>
+                          <td className="pb-group" data-label="Group" style={{ padding: "10px" }}>
                             {/* On a rotating block the station's rule IS the
                                 grouping — whoever arrives gets split by it.
                                 Offering a Groups button as well would be two
@@ -1432,7 +1435,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             </button>
                             )}
                           </td>
-                          <td style={{ padding: "10px" }}>
+                          <td className="pb-coach" data-label="Coach" style={{ padding: "10px" }}>
                             <button onClick={() => openCoachPicker(d, block)} style={smallBtn}>
                               {(() => {
                                 const nameOf = (id: string) => coaches.find(c => c.id === id)?.name;
@@ -1452,9 +1455,9 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                     const isVeryFirstRow = rowsRenderedSoFar === 0;
                     rowsRenderedSoFar++;
                     blockRows.push(
-                      <tr key={`${seg.id}-add`} style={{ borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : "1px dashed var(--border)" }}>
+                      <tr key={`${seg.id}-add`} className="pb-row pb-addrow" style={{ borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : "1px dashed var(--border)" }}>
                         {isVeryFirstRow && timeCell}
-                        <td colSpan={2} style={{ padding: "6px 10px" }}>
+                        <td className="pb-add" colSpan={2} style={{ padding: "6px 10px" }}>
                           <button onClick={() => handleAddDrill(seg, block)} style={{ ...smallBtn, fontSize: 11 }}>
                             + {roster ? `Add drill for ${roster.name}` : drills.length > 0 ? "Add station/drill" : "Add drill"}
                           </button>
@@ -1486,7 +1489,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             another way to add a drill. Only appears when the
                             segment has more than one drill, because that's
                             what makes them stations. */}
-                        <td style={{ padding: "6px 10px" }}>
+                        <td className="pb-stations" style={{ padding: "6px 10px" }}>
                           {drills.length > 1 && (
                             <button onClick={() => setStationsTarget({ segment: seg, drills, block })}
                               style={{ background: "var(--gold)", color: "#1a1a1a", border: "none", borderRadius: 7, padding: "6px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>
@@ -1498,7 +1501,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             </button>
                           )}
                         </td>
-                        <td />
+                        <td className="pb-empty" />
                       </tr>
                     );
                   });
@@ -1506,7 +1509,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                   // 💧 after the block. A marker only: the next block's time doesn't move.
                   if (block.water_break) {
                     blockRows.push(
-                      <tr key={`${block.id}-water`}>
+                      <tr key={`${block.id}-water`} className="pb-row">
                         <td colSpan={5} style={{ padding: "5px 12px", fontSize: 12, fontWeight: 700, color: "#1f6fb2", background: "rgba(31,111,178,0.08)", borderTop: "1px dashed rgba(31,111,178,0.4)" }}>
                           💧 Water break
                         </td>

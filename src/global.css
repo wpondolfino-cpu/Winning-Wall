@@ -595,3 +595,31 @@ html[data-theme="light"] .shot-icon { filter: brightness(0) opacity(0.85); }
   .scout-week { grid-template-columns: 1fr; }
   .scout-week-col { min-height: 0; }
 }
+
+/* Practice designer on a phone: the five-column table becomes one card per
+   drill. The block's time sits on top as a bar, then the drill, its notes,
+   and Group | Coach side by side. See PracticeBuilder.tsx (.pb-*). */
+@media (max-width: 760px) {
+  .pb-table, .pb-table tbody { display: block; width: 100%; }
+  .pb-table thead { display: none; }
+  .pb-table tr.pb-row { display: flex; flex-wrap: wrap; width: 100%; }
+  .pb-table td { display: block; box-sizing: border-box; min-width: 0 !important; }
+  .pb-table td.pb-time {
+    flex: 1 1 100%; border-right: none !important; padding: 8px 10px !important;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .pb-table .pb-time-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .pb-table .pb-time-inner > div { margin-top: 0 !important; }
+  .pb-table td.pb-drill, .pb-table td.pb-notes, .pb-table td.pb-add { flex: 1 1 100%; }
+  .pb-table td.pb-notes { padding-top: 0 !important; }
+  .pb-table td.pb-group, .pb-table td.pb-coach { flex: 1 1 50%; padding-top: 0 !important; }
+  .pb-table td.pb-group::before, .pb-table td.pb-coach::before {
+    content: attr(data-label); display: block; font-size: 10px; color: var(--muted); margin-bottom: 3px;
+    text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  .pb-table td.pb-add { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pb-table td.pb-add button { margin-left: 0 !important; }
+  .pb-table td.pb-stations { flex: 1 1 100%; padding-top: 0 !important; }
+  .pb-table td.pb-stations:empty, .pb-table td.pb-empty { display: none; }
+  .pb-table td[colspan="5"] { flex: 1 1 100%; }
+}

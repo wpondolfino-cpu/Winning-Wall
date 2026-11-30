@@ -38,6 +38,7 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
   // possible input, and it's what makes "Shell Drill" and "shell drill"
   // two rows in the history.
   const [winnable, setWinnable] = useState<WinnableDrill[]>([]);
+  const [winnableLoaded, setWinnableLoaded] = useState(false);
   const [pickedDrill, setPickedDrill] = useState<WinnableDrill | null>(null);
   const [freeText, setFreeText] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -54,10 +55,15 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
     setRosters(allRosters.filter(r => (p?.roster_ids ?? []).includes(r.id)));
     setPlayers((allPlayers ?? []).filter(pl => (p?.roster_ids ?? []).includes(pl.home_roster_id ?? "")));
     setWins(w);
-    setWinnable(await getWinnableDrills(practiceId));
   }, [practiceId]);
 
   useEffect(() => { load().catch(console.error); }, [load]);
+  // The drill list loads alongside (not after) the rest, and only once:
+  // logging a win doesn't change which drills can be won.
+  useEffect(() => {
+    setWinnableLoaded(false);
+    getWinnableDrills(practiceId).then(setWinnable).catch(console.error).finally(() => setWinnableLoaded(true));
+  }, [practiceId]);
 
   function toggleSelect(id: string) {
     setSelected(prev => {
@@ -132,7 +138,11 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
         </>
       )}
 
-      {(freeText || winnable.length === 0) && (
+      {!winnableLoaded && !freeText && (
+        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 12 }}>Loading this practice&rsquo;s drills…</div>
+      )}
+
+      {(freeText || (winnableLoaded && winnable.length === 0)) && (
         <>
           <input value={drillName} onChange={e => setDrillName(e.target.value)} placeholder="Drill (optional)" style={{ ...inputStyle, width: "100%", marginBottom: 6 }} />
           {winnable.length > 0 && (

@@ -2731,47 +2731,59 @@ export interface WinnableDrill {
 }
 
 export async function getWinnableDrills(practiceId: string): Promise<WinnableDrill[]> {
-  const [blocks, library] = await Promise.all([
-    getPracticeBlocks(practiceId), getPracticeDrillLibrary(),
+  // A handful of batched requests, one per level, instead of one per
+  // block, section and drill (a big tryout practice took several seconds).
+  const blocks = await getPracticeBlocks(practiceId);
+  const blockIds = blocks.map(b => b.id);
+  const [segs, rots] = await Promise.all([
+    selectIn<BlockSegment>("block_segments", "*", "block_id", blockIds),
+    selectIn<RotationGroup>("block_rotation_groups", "*", "block_id", blocks.filter(b => b.station_mode === "rotating").map(b => b.id),
+      q => q.order("group_index", { ascending: true })),
   ]);
-  const libById = Object.fromEntries(library.drills.map(d => [d.id, d]));
+  const drills = await selectIn<SegmentDrill>("segment_drills", "*", "segment_id", segs.map(s => s.id),
+    q => q.order("order_index", { ascending: true }));
+  const libIds = drills.filter(d => d.drill_id && d.is_competitive !== false).map(d => d.drill_id as string);
+  const libRows = await selectIn<{ id: string; title: string; is_competitive: boolean }>("practice_drills_library", "id, title, is_competitive", "id", libIds);
+  const libById = Object.fromEntries(libRows.map(d => [d.id, d]));
+
+  const isWinnable = (d: SegmentDrill) => d.is_competitive ?? (d.drill_id ? libById[d.drill_id]?.is_competitive : false) ?? false;
+  const winnable = drills.filter(isWinnable);
+  const groups = await selectIn<any>("segment_drill_groups", "*", "segment_drill_id", winnable.map(d => d.id),
+    q => q.order("order_index", { ascending: true }));
+  const members = await selectIn<any>("segment_drill_group_members", "*", "group_id", groups.map(g => g.id));
+  // The order a coach dragged them into (SQL 219), then the order added.
+  const orderedMembers = members.map((m, i) => ({ m, i }))
+    .sort((a, b) => (a.m.position ?? 1e9) - (b.m.position ?? 1e9) || a.i - b.i).map(x => x.m);
+
+  const segsByBlock = new Map<string, BlockSegment[]>();
+  for (const sg of segs) segsByBlock.set(sg.block_id, [...(segsByBlock.get(sg.block_id) ?? []), sg]);
+  const drillsBySeg = new Map<string, SegmentDrill[]>();
+  for (const d of winnable) drillsBySeg.set(d.segment_id, [...(drillsBySeg.get(d.segment_id) ?? []), d]);
+
   const out: WinnableDrill[] = [];
-
   for (const block of blocks) {
-    // On a rotating block the useful unit is the rotation group — "Group B
-    // won" is the natural thing to log, and it's the same four people
-    // whichever station they're at. Loaded once per block rather than per
-    // drill.
+    // On a rotating block the useful unit is the rotation group: "Group B
+    // won" is the natural thing to log, and it's the same people at every
+    // station.
     const rotating = block.station_mode === "rotating";
-    const rotGroups = rotating ? await getRotationGroups(block.id) : [];
-
-    for (const seg of await getSegments(block.id)) {
-      for (const d of await getSegmentDrills(seg.id)) {
+    const rotGroups = rotating ? rots.filter(r => r.block_id === block.id) : [];
+    for (const seg of segsByBlock.get(block.id) ?? []) {
+      for (const d of (drillsBySeg.get(seg.id) ?? []).slice().sort((a, b) => a.order_index - b.order_index)) {
         const lib = d.drill_id ? libById[d.drill_id] : undefined;
-        const competitive = d.is_competitive ?? lib?.is_competitive ?? false;
-        if (!competitive) continue;
-
-        const own = await getSegmentDrillGroups(d.id);
         const station = [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
-
         // A rotating station splits whoever arrives, so its sub-teams only
-        // exist for one round and aren't worth offering. The rotation
-        // groups are, and every one of them passes through this station.
-        let groups: { label: string; memberIds: string[] }[];
-        if (rotating && rotGroups.length > 0) {
-          groups = rotGroups.map((g, i) => ({
-            label: `Group ${groupLetter(i)}`,
-            memberIds: g.member_ids,
-          }));
-        } else {
-          groups = own.map(g => ({ label: g.group_label ?? "Group", memberIds: g.member_ids }));
-        }
-
+        // exist for one round. The rotation groups are worth offering.
+        const offered = rotating && rotGroups.length > 0
+          ? rotGroups.map((g, i) => ({ label: `Group ${groupLetter(i)}`, memberIds: g.member_ids }))
+          : groups.filter(g => g.segment_drill_id === d.id).map(g => ({
+              label: g.group_label ?? "Group",
+              memberIds: orderedMembers.filter(m => m.group_id === g.id).map(m => m.player_id ?? m.tryout_player_id),
+            }));
         out.push({
           drillId: d.id,
           title: lib?.title ?? d.label ?? "Untitled drill",
           label: d.drill_id ? d.label : null,   // an outline's words are its title; don't show them twice
-          groups,
+          groups: offered,
           // Rotating stations see the whole block, so no pool narrowing.
           poolIds: !rotating && station.length ? station : null,
         });
