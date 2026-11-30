@@ -51,7 +51,7 @@ interface EditScore {
 
 interface StreakBonus {
   id: string;
-  player_id: string;
+  player_id: string | null;
   points: number;
   reason: string;
   awarded_at: string;
@@ -59,7 +59,7 @@ interface StreakBonus {
 
 interface PasswordResetRequest {
   id: string;
-  player_id: string;
+  player_id: string | null;
   name: string;
   email: string;
   status: string;
@@ -326,7 +326,10 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
   const [passwordResets, setPasswordResets] = useState<PasswordResetRequest[]>([]);
   const [resetting, setResetting] = useState<string | null>(null);
   // The one-time temporary password from the last reset, shown once.
-  const [tempPw, setTempPw] = useState<{ name: string; password: string } | null>(null);
+  const [tempPw, setTempPw] = useState<{ name: string; password: string; email?: string | null } | null>(null);
+  // A request whose email matched no account: the account picked for it.
+  const [pickFor, setPickFor] = useState<Record<string, string>>({});
+  const [resetPeople, setResetPeople] = useState<{ id: string; name: string; role: string | null }[]>([]);
 
   async function loadPasswordResets() {
     const { data } = await supabase
@@ -337,13 +340,27 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
     setPasswordResets(data ?? []);
   }
 
+  /** The email an account signs in with (coaches can read these). */
+  async function signInEmail(id: string): Promise<string | null> {
+    const { data } = await supabase.from("profile_emails").select("email").eq("id", id).maybeSingle();
+    return (data as any)?.email ?? null;
+  }
+
   async function handlePasswordReset(req: PasswordResetRequest) {
-    if (!window.confirm(`Reset ${req.name}'s password?\n\nYou'll get a one-time temporary password to give them. They'll set their own when they sign in.`)) return;
+    // No account matched the email they typed: use the one picked for it.
+    const targetId = req.player_id ?? pickFor[req.id] ?? null;
+    if (!targetId) { alert(`No account uses ${req.email}. Pick the right account from the list first.`); return; }
+    const who = req.player_id ? req.name : (resetPeople.find(p => p.id === targetId)?.name ?? req.name);
+    if (!window.confirm(`Reset ${who}'s password?\n\nYou'll get a one-time temporary password to give them. They'll set their own when they sign in.`)) return;
     setResetting(req.id);
     try {
-      const password = await resetPasswordFor(req.player_id, req.id);
+      if (!req.player_id) {
+        const { error } = await supabase.from("password_reset_requests").update({ player_id: targetId }).eq("id", req.id);
+        if (error) throw new Error(error.message);
+      }
+      const password = await resetPasswordFor(targetId, req.id);
       setPasswordResets(prev => prev.filter(r => r.id !== req.id));
-      setTempPw({ name: req.name, password });
+      setTempPw({ name: who, password, email: await signInEmail(targetId) });
       await loadPasswordResets();
     } catch (e: any) {
       alert("Error: " + e.message);
@@ -351,6 +368,27 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
       setResetting(null);
     }
   }
+
+  /** Reset straight from someone's row, no request needed. */
+  async function resetFromRow(id: string, name: string) {
+    if (!window.confirm(`Reset ${name}'s password?\n\nTheir current password stops working right away. You'll get a one-time temporary password to give them, and they'll set their own when they sign in.`)) return;
+    setResetting(id);
+    try {
+      const password = await resetPasswordFor(id);
+      setTempPw({ name, password, email: await signInEmail(id) });
+    } catch (e: any) {
+      alert("Error: " + e.message);
+    } finally {
+      setResetting(null);
+    }
+  }
+
+  // People to pick from when a request matched no account (wrong email).
+  useEffect(() => {
+    if (!passwordResets.some(r => !r.player_id) || resetPeople.length) return;
+    supabase.from("profiles").select("id, name, role").order("name")
+      .then(({ data }: any) => setResetPeople(((data ?? []) as any[]).filter(p => p.name)));
+  }, [passwordResets]);
 
 
   async function dismissResetRequest(id: string) {
@@ -762,14 +800,14 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
           )}
 
           {/* ── Password Reset Requests ── */}
-          {tempPw && <TempPasswordNotice name={tempPw.name} password={tempPw.password} onClose={() => setTempPw(null)} />}
+          {tempPw && <TempPasswordNotice name={tempPw.name} password={tempPw.password} email={tempPw.email} onClose={() => setTempPw(null)} />}
           {passwordResets.length > 0 && (
             <div style={{ background: "rgba(255,140,66,0.08)", border: "1px solid rgba(255,140,66,0.35)", borderRadius: 14, padding: "16px 20px", marginBottom: 20 }}>
               <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 18, color: "var(--tx-ff8c42)", letterSpacing: 1, marginBottom: 14 }}>
                 🔑 Password Reset Requests ({passwordResets.length})
               </div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 12 }}>
-                These players used "Forgot Password." Click Reset to get a one-time temporary password to give them — they'll be prompted to set their own on next login.
+                These people used "Forgot Password." Click Reset to get a one-time temporary password to give them. They'll be asked to set their own when they sign in. You can also reset anyone from their row below with 🔑.
               </div>
               {passwordResets.map(req => (
                 <div key={req.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 14px", background: "var(--surface2)", borderRadius: 10, marginBottom: 8, border: "1px solid var(--border)", flexWrap: "wrap", gap: 8 }}>
@@ -779,11 +817,33 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
                       <span style={{ color: "var(--info-text)" }}>{req.email}</span>
                       <span> · {new Date(req.created_at).toLocaleDateString()} {new Date(req.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
                     </div>
+                    {!req.player_id && (() => {
+                      // The email they typed isn't on any account. Likely
+                      // matches (same name) go first.
+                      const norm = (x: string) => x.trim().toLowerCase();
+                      const first = norm(req.name).split(/\s+/)[0] ?? "";
+                      const last = norm(req.name).split(/\s+/).slice(-1)[0] ?? "";
+                      const score = (n: string) => norm(n) === norm(req.name) ? 0 : (norm(n).includes(last) && last.length > 1) ? 1 : (norm(n).startsWith(first) && first.length > 1) ? 2 : 3;
+                      const options = [...resetPeople].sort((a, b) => score(a.name) - score(b.name) || a.name.localeCompare(b.name));
+                      const likely = options.filter(o => score(o.name) < 3);
+                      return (
+                        <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 5 }}>
+                          <span style={{ fontSize: 12, color: "var(--amber-text, #f0c96a)" }}>⚠ No account uses this email. Pick whose account it is:</span>
+                          <select value={pickFor[req.id] ?? ""} onChange={e => setPickFor(prev => ({ ...prev, [req.id]: e.target.value }))}
+                            style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "6px 8px", color: "var(--text)", fontFamily: "inherit", fontSize: 12, maxWidth: 320 }}>
+                            <option value="">Choose an account…</option>
+                            {likely.length > 0 && <optgroup label="Same name">{likely.map(o => <option key={o.id} value={o.id}>{o.name}{o.role ? ` (${o.role})` : ""}</option>)}</optgroup>}
+                            <optgroup label="Everyone">{options.filter(o => score(o.name) === 3).map(o => <option key={o.id} value={o.id}>{o.name}{o.role ? ` (${o.role})` : ""}</option>)}</optgroup>
+                          </select>
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
                       onClick={() => handlePasswordReset(req)}
-                      disabled={resetting === req.id}
+                      disabled={resetting === req.id || (!req.player_id && !pickFor[req.id])}
+                      title={!req.player_id && !pickFor[req.id] ? "Pick the account first" : undefined}
                       style={{ background: "rgba(255,140,66,0.15)", border: "1px solid rgba(255,140,66,0.4)", color: "var(--tx-ff8c42)", borderRadius: 8, padding: "7px 14px", fontSize: 12, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>
                       {resetting === req.id ? "Resetting…" : "🔑 Reset Password"}
                     </button>
@@ -863,6 +923,10 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
                   <button onClick={() => openEditScores(p.id)} style={{ background: "rgba(147,92,255,0.1)", border: "1px solid rgba(147,92,255,0.3)", color: "var(--tx-b07aff)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>📊 Scores</button>
                   {/* Beside Scores rather than inside Edit: both are things
                       you look up, not things you change. */}
+                  <button onClick={() => resetFromRow(p.id, p.name)} disabled={resetting === p.id} title="Reset password"
+                    style={{ background: "rgba(255,140,66,0.1)", border: "1px solid rgba(255,140,66,0.32)", color: "var(--tx-ff8c42)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>
+                    {resetting === p.id ? "…" : "🔑 Password"}
+                  </button>
                   <button onClick={() => setAttendanceFor({ id: p.id, name: p.name })} style={{ background: "rgba(94,207,214,0.1)", border: "1px solid rgba(94,207,214,0.32)", color: "var(--tx-5ecfd6)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>🗓 Attendance</button>
                   {inactiveTab ? (
                     <button onClick={() => reactivatePlayer(p.id)} style={{ background: "rgba(40,180,80,0.15)", border: "1px solid rgba(40,180,80,0.3)", color: "var(--success-text)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>↩️ Restore</button>
@@ -933,7 +997,11 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
                     <div style={{ fontWeight: 600, fontSize: 14, color: "var(--text)" }}>{c.name}</div>
                     <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>{c.email} · <span style={{ color: c.role === "admin" ? "var(--gold-text)" : "var(--info-text)" }}>{c.role}</span></div>
                   </div>
-                  <div style={{ display: "flex", gap: 5 }}>
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                    <button onClick={() => resetFromRow(c.id, c.name)} disabled={resetting === c.id} title="Reset password (head coaches)"
+                      style={{ background: "rgba(255,140,66,0.1)", border: "1px solid rgba(255,140,66,0.32)", color: "var(--tx-ff8c42)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>
+                      {resetting === c.id ? "…" : "🔑 Password"}
+                    </button>
                     <button onClick={() => setEditCoach({ id: c.id, name: c.name, role: c.role, nickname: c.nickname ?? "", orig_nickname: c.nickname ?? "" })} style={{ background: "rgba(26,63,168,0.15)", border: "1px solid rgba(26,63,168,0.3)", color: "var(--info-text)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>✏️ Edit</button>
                     <button onClick={() => removeCoach(c.id, c.name)} disabled={removingCoach === c.id} style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.16)", color: "var(--muted)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>🚫 Remove</button>
                     <button onClick={() => deleteCoach(c.id, c.name)} disabled={removingCoach === c.id} style={{ background: "rgba(255,60,60,0.1)", border: "1px solid rgba(255,60,60,0.3)", color: "var(--tx-ff3c3c)", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>🗑 Delete</button>

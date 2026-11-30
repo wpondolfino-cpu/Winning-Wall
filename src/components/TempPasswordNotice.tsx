@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 
-export default function TempPasswordNotice({ name, password, onClose }: { name: string; password: string; onClose: () => void }) {
+export default function TempPasswordNotice({ name, password, email, onClose }: { name: string; password: string; email?: string | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try { await navigator.clipboard.writeText(password); setCopied(true); setTimeout(() => setCopied(false), 1500); }
@@ -22,6 +22,11 @@ export default function TempPasswordNotice({ name, password, onClose }: { name: 
         <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 14 }}>
           Give {name} this temporary password. They'll set their own when they sign in.
         </div>
+        {email && (
+          <div style={{ fontSize: 13, color: "var(--text)", marginBottom: 12 }}>
+            Sign in with: <b style={{ userSelect: "all" }}>{email}</b>
+          </div>
+        )}
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <div style={{ flex: 1, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", fontSize: 18, fontWeight: 700, color: "var(--text)", letterSpacing: 0.5, userSelect: "all", fontFamily: "monospace" }}>
             {password}
