@@ -6,6 +6,10 @@
 // and grouped by team (each alphabetical by last name, call-ups at
 // the bottom of whichever team they joined) for mixed practices.
 //
+// Tryout practices (SQL 224) also list the tryout pool under its own
+// heading. Pool kids are here unless tapped out, like everyone else, but
+// there's no excused/unexcused for them.
+//
 // Attendance completion is a single timestamp on the practice row
 // (attendance_taken_at), stamped only by the explicit "Complete
 // attendance" button below — never on an individual checkbox toggle —
@@ -18,7 +22,7 @@ import {
   Roster, Practice, AttendanceOverride,
   getRosters, getPractice, getAttendanceOverrides, setAttendanceOverride,
   clearAttendanceOverride, markAttendanceTaken, lastNameKey,
-  setAbsenceExcused,
+  setAbsenceExcused, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer,
 } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; }
@@ -38,6 +42,8 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
   const [completing, setCompleting] = useState(false);
   const [toast, setToast] = useState("");
   const [showCallUpFor, setShowCallUpFor] = useState<string | null>(null); // roster id whose call-up picker is open
+  const [pool, setPool] = useState<TryoutPlayer[]>([]);
+  const [poolOut, setPoolOut] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -51,6 +57,12 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
     setRosters(allRosters.filter(r => (p?.roster_ids ?? []).includes(r.id)).sort((a, b) => a.sort_order - b.sort_order));
     setPlayers(allPlayers ?? []);
     setOverrides(ov);
+    // Tryouts: the pool in contention for this practice's teams, same as the practice designer shows.
+    if ((p as any)?.is_tryout) {
+      const season = await getCurrentSeason().catch(() => null);
+      const [kids, out] = await Promise.all([getTryoutPlayers(season?.id ?? null, false, p?.roster_ids ?? []), getTryoutAbsent(practiceId)]);
+      setPool(kids); setPoolOut(out);
+    } else { setPool([]); setPoolOut(new Set()); }
     setLoading(false);
   }, [practiceId]);
 
@@ -79,8 +91,19 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
 
   async function markAllPresent() {
     const excused = [...absentIds];
-    await Promise.all(excused.map(id => clearAttendanceOverride(practiceId, id)));
+    await Promise.all([
+      ...excused.map(id => clearAttendanceOverride(practiceId, id)),
+      ...[...poolOut].map(id => setTryoutAbsent(practiceId, id, false)),
+    ]);
     setOverrides(await getAttendanceOverrides(practiceId));
+    if (poolOut.size) setPoolOut(new Set());
+  }
+
+  async function togglePoolOut(id: string) {
+    const out = !poolOut.has(id);
+    setPoolOut(prev => { const n = new Set(prev); out ? n.add(id) : n.delete(id); return n; });
+    const { error } = await setTryoutAbsent(practiceId, id, out);
+    if (error) { showToast("Error: " + error); setPoolOut(await getTryoutAbsent(practiceId)); }
   }
 
   async function addCallUp(playerId: string, rosterId: string) {
@@ -244,6 +267,50 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
           </div>
         );
       })}
+
+      {/* Tryout pool: kids not on a team yet. A pool kid linked to an account
+          that's already listed above (on one of these teams, or called up)
+          isn't listed twice. */}
+      {(() => {
+        if (!pool.length) return null;
+        const above = new Set<string>([
+          ...players.filter(p => rosters.some(r => r.id === p.home_roster_id)).map(p => p.id),
+          ...callUps.map(o => o.player_id),
+        ]);
+        const nameOf = new Map(players.map(p => [p.id, p.name]));
+        const kids = pool.filter(t => !(t.linked_profile_id && above.has(t.linked_profile_id)))
+          .map(t => ({ id: t.id, name: (t.linked_profile_id && nameOf.get(t.linked_profile_id)) || t.name }))
+          .sort((a, b) => lastNameKey(a.name).localeCompare(lastNameKey(b.name)));
+        if (!kids.length) return null;
+        const here = kids.filter(k => !poolOut.has(k.id)).length;
+        totalAttending += here;
+        totalRoster += kids.length;
+        return (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <span style={{ fontWeight: 700, fontSize: 13, color: "var(--info-text)" }}>🏀 Tryout pool</span>
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>{here} / {kids.length}</span>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              {kids.map(k => {
+                const out = poolOut.has(k.id);
+                return (
+                  <button key={k.id} onClick={() => togglePoolOut(k.id)}
+                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 12px", borderRadius: 8,
+                             border: "1px solid var(--border)", background: "var(--surface)", cursor: "pointer", textAlign: "left", fontFamily: "inherit" }}>
+                    <span style={{ fontSize: 13, color: out ? "var(--muted)" : "var(--text)", textDecoration: out ? "line-through" : "none" }}>{k.name}</span>
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 6,
+                                   background: out ? "rgba(255,107,107,0.12)" : "rgba(40,180,80,0.15)",
+                                   color: out ? "var(--danger-text)" : "var(--success-text)" }}>
+                      {out ? "Absent" : "Present"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "10px 0", borderTop: "1px solid var(--border)", marginBottom: 12 }}>
         <span style={{ fontSize: 13, color: "var(--muted)" }}>Attending</span>

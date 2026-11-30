@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { supabase } from "../../lib/supabase";
-import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAttendance, getCurrentSeason, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
+import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
 import VideoField from "../shared/VideoField";
 import TagChipPicker from "./TagChipPicker";
 import { gradeFromGradYear } from "../../lib/teamDesigner";
@@ -116,7 +116,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const [savedGroupingsCache, setSavedGroupingsCache] = useState<Record<string, SavedGrouping[]>>({});
   const [tryoutPool, setTryoutPool] = useState<TryoutPlayer[]>([]);
   const [showTryoutPool, setShowTryoutPool] = useState(false);
-  const [tryoutPresent, setTryoutPresent] = useState<Set<string>>(new Set());
+  // Tryout pool kids marked out of this practice (SQL 224). Everyone else in the pool is here.
+  const [tryoutAbsent, setTryoutAbsentIds] = useState<Set<string>>(new Set());
   const [tryoutSeasonId, setTryoutSeasonId] = useState<string | null>(null);
   // Held locally because on the New Practice screen there's no practice row
   // to update yet -- the flag has to survive until "Create practice" runs.
@@ -808,7 +809,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     // Only the names in contention for this practice's teams. A freshman
     // tryout shouldn't hand you the varsity hopefuls.
     setTryoutPool(await getTryoutPlayers(season?.id ?? null, false, rosterIds));
-    setTryoutPresent(await getTryoutAttendance(practice.id));
+    setTryoutAbsentIds(await getTryoutAbsent(practice.id));
   }
 
   useEffect(() => { refreshTryoutPool(); }, [practice?.id, practice?.is_tryout, rosterIds.join(",")]);
@@ -842,17 +843,29 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   ]);
   const accountName = new Map<string, string>(players.map(p => [p.id, p.name]));
   const accountGrade = new Map<string, number | null>(players.map(p => [p.id, p.grade ?? null]));
+  // Pool kids who aren't already here through a team (see above).
+  const poolHere = tryoutPool.filter(t => !(t.linked_profile_id && onTickedRoster.has(t.linked_profile_id)));
+  const poolName = (t: TryoutPlayer) => (t.linked_profile_id && accountName.get(t.linked_profile_id)) || t.name;
   const effectiveAttendees = isTryout
     ? [
         ...rosterAttendees,
-        ...tryoutPool
-          .filter(t => tryoutPresent.size === 0 || tryoutPresent.has(t.id))
-          .filter(t => !(t.linked_profile_id && onTickedRoster.has(t.linked_profile_id)))
+        ...poolHere
+          .filter(t => !tryoutAbsent.has(t.id))
           .map(t => ({ id: t.id, name: (t.linked_profile_id && accountName.get(t.linked_profile_id)) || t.name, home_roster_id: null,
             grade: t.grade ?? (t.linked_profile_id ? accountGrade.get(t.linked_profile_id) ?? null : null) } as any)),
       ]
     : rosterAttendees;
-  const absentIds = new Set(overrides.filter(o => o.override_type === "absent").map(o => o.player_id));
+  // Out of this practice: rostered players marked absent, and (tryouts) pool
+  // kids marked out. Drives the ⚠ on groups either way.
+  const absentIds = new Set([...overrides.filter(o => o.override_type === "absent").map(o => o.player_id), ...(isTryout ? tryoutAbsent : [])]);
+
+  async function toggleTryoutAbsent(id: string) {
+    if (!practice) return;
+    const out = !tryoutAbsent.has(id);
+    setTryoutAbsentIds(prev => { const n = new Set(prev); out ? n.add(id) : n.delete(id); return n; });
+    const { error } = await setTryoutAbsent(practice.id, id, out);
+    if (error) { alert("Couldn't save: " + error); setTryoutAbsentIds(await getTryoutAbsent(practice.id)); }
+  }
   const excusedFlag = new Map(overrides.filter(o => o.override_type === "absent").map(o => [o.player_id, o.excused]));
   const calledUpIds = new Set(overrides.filter(o => o.override_type === "call_up").map(o => o.player_id));
 
@@ -1210,6 +1223,24 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                   );
                 })}
               </div>
+              {isTryout && poolHere.length > 0 && (
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 11, color: "var(--info-text)", fontWeight: 700, marginBottom: 4 }}>
+                    Tryout pool · {poolHere.filter(t => !tryoutAbsent.has(t.id)).length} of {poolHere.length} here
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    {poolHere.slice().sort((a, b) => poolName(a).localeCompare(poolName(b))).map(t => {
+                      const out = tryoutAbsent.has(t.id);
+                      return (
+                        <label key={t.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+                          <input type="checkbox" checked={!out} onChange={() => toggleTryoutAbsent(t.id)} />
+                          <span style={{ color: out ? "var(--muted)" : "var(--text)", textDecoration: out ? "line-through" : "none" }}>{poolName(t)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {calledUpIds.size > 0 && (
                 <div style={{ marginBottom: 8 }}>
                   <div style={{ fontSize: 11, color: "var(--gold-text)", marginBottom: 4 }}>Called up:</div>

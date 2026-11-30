@@ -806,18 +806,21 @@ export async function clearTryoutPool(seasonId: string | null): Promise<{ error:
   return { error: error?.message ?? null };
 }
 
-// Presence-based, unlike practice_attendance_overrides. That table assumes
-// every rostered player is there and records only the exceptions; a tryout
-// has no roster to assume from, so a row here means they showed up.
-export async function getTryoutAttendance(practiceId: string): Promise<Set<string>> {
+// Tryout pool attendance (SQL 224) works like practice_attendance_overrides:
+// every pool kid is assumed to be there, and a row with present = false
+// marks one who isn't. No excused/unexcused for tryouts.
+export async function getTryoutAbsent(practiceId: string): Promise<Set<string>> {
   const { data, error } = await supabase.from("tryout_attendance").select("tryout_player_id,present").eq("practice_id", practiceId);
   if (error || !data) return new Set();
-  return new Set((data as any[]).filter(r => r.present).map(r => r.tryout_player_id));
+  return new Set((data as any[]).filter(r => r.present === false).map(r => r.tryout_player_id));
 }
 
-export async function setTryoutAttendance(practiceId: string, tryoutPlayerId: string, present: boolean): Promise<{ error: string | null }> {
-  const { error } = await supabase.from("tryout_attendance")
-    .upsert({ practice_id: practiceId, tryout_player_id: tryoutPlayerId, present }, { onConflict: "practice_id,tryout_player_id" });
+/** Mark a pool kid out (or back in) for one tryout practice. */
+export async function setTryoutAbsent(practiceId: string, tryoutPlayerId: string, absent: boolean): Promise<{ error: string | null }> {
+  const { error } = absent
+    ? await supabase.from("tryout_attendance")
+        .upsert({ practice_id: practiceId, tryout_player_id: tryoutPlayerId, present: false }, { onConflict: "practice_id,tryout_player_id" })
+    : await supabase.from("tryout_attendance").delete().eq("practice_id", practiceId).eq("tryout_player_id", tryoutPlayerId);
   return { error: error?.message ?? null };
 }
 
@@ -2355,13 +2358,18 @@ export async function getPracticeAttentionCounts(practiceIds: string[]): Promise
   const counts: Record<string, number> = Object.fromEntries(practiceIds.map(id => [id, 0]));
   if (!practiceIds.length) return counts;
 
-  const overrides = await selectIn<any>("practice_attendance_overrides", "practice_id, player_id, override_type", "practice_id", practiceIds);
+  const [overrides, tryoutOut] = await Promise.all([
+    selectIn<any>("practice_attendance_overrides", "practice_id, player_id, override_type", "practice_id", practiceIds),
+    selectIn<any>("tryout_attendance", "practice_id, tryout_player_id, present", "practice_id", practiceIds),
+  ]);
   const excused = new Map<string, Set<string>>();
-  for (const o of overrides) {
-    if (o.override_type !== "absent") continue;
-    if (!excused.has(o.practice_id)) excused.set(o.practice_id, new Set());
-    excused.get(o.practice_id)!.add(o.player_id);
-  }
+  const out = (practiceId: string, id: string) => {
+    if (!excused.has(practiceId)) excused.set(practiceId, new Set());
+    excused.get(practiceId)!.add(id);
+  };
+  for (const o of overrides) if (o.override_type === "absent") out(o.practice_id, o.player_id);
+  // Tryout pool kids marked out count the same (SQL 224).
+  for (const t of tryoutOut) if (t.present === false) out(t.practice_id, t.tryout_player_id);
   if (!excused.size) return counts;                     // nobody out anywhere: nothing to walk
 
   const blocks = await selectIn<any>("practice_blocks", "id, practice_id", "practice_id", [...excused.keys()]);
@@ -2401,8 +2409,8 @@ export async function getPracticeAttentionCounts(practiceIds: string[]): Promise
 }
 
 export async function getPracticeAttentionCount(practiceId: string): Promise<number> {
-  const overrides = await getAttendanceOverrides(practiceId);
-  const excused = new Set(overrides.filter(o => o.override_type === "absent").map(o => o.player_id));
+  const [overrides, tryoutOut] = await Promise.all([getAttendanceOverrides(practiceId), getTryoutAbsent(practiceId)]);
+  const excused = new Set([...overrides.filter(o => o.override_type === "absent").map(o => o.player_id), ...tryoutOut]);
   if (excused.size === 0) return 0;
 
   const blocks = await getPracticeBlocks(practiceId);
