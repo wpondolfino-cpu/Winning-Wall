@@ -916,7 +916,10 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   }
   const flaggedCount = flaggedOrder.length + Object.keys(rotFlags).length;
   function showFirstFlag() {
-    const first = flaggedOrder[0] ? `pb-drill-${flaggedOrder[0]}` : Object.keys(rotFlags)[0] ? `pb-stations-${Object.keys(rotFlags)[0]}` : null;
+    // Whichever comes first on the page: a flagged drill or a flagged station block.
+    const ids = [...flaggedOrder.map(id => `pb-drill-${id}`), ...Object.keys(rotFlags).map(b => `pb-stations-${b}`)];
+    const els = ids.map(id => document.getElementById(id)).filter((e): e is HTMLElement => !!e);
+    const first = els.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]?.id ?? null;
     if (first) document.getElementById(first)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   const warnBg = "rgba(232,163,61,0.13)";
@@ -1347,7 +1350,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           {flaggedCount > 0 && (
             <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: warnBg, border: `1px solid ${warnLine}`, borderRadius: 9, padding: "9px 12px", marginBottom: 10, fontSize: 12.5, color: "var(--amber-text, #f0c96a)" }}>
               <span style={{ flex: 1, minWidth: 200 }}>
-                ⚠ {flaggedCount === 1 ? "1 drill has" : `${flaggedCount} drills have`} someone absent in {flaggedCount === 1 ? "its" : "their"} groups. Swap them out, or mark them present if they made it.
+                ⚠ {flaggedCount === 1 ? "1 drill or station set has" : `${flaggedCount} drills or station sets have`} someone absent in {flaggedCount === 1 ? "its" : "their"} groups. Swap them out, or mark them present if they made it.
               </span>
               <button onClick={showFirstFlag} style={{ ...smallBtn, borderColor: warnLine, color: "var(--amber-text, #f0c96a)" }}>Show me</button>
             </div>
@@ -1419,7 +1422,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                     const rowBg = roster ? hexToRgba(roster.color, 0.12) : "transparent";
                     const rowBorder = roster ? hexToRgba(roster.color, 0.35) : "var(--border)";
 
+                    // A rotating block whose Station Groups hold someone out
+                    // lights up every station in it, not just the button.
+                    const blockOut = drills.length > 1 ? rotFlags[block.id] : undefined;
                     drills.forEach(d => {
+                      const lit = !!(drillFlags[d.id] || blockOut);
                       const isVeryFirstRow = rowsRenderedSoFar === 0;
                       rowsRenderedSoFar++;
                       const gCount = groupCounts[d.id] ?? 0;
@@ -1428,7 +1435,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                           background: rowBg,
                           borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : `1px solid ${rowBorder}` }}>
                           {isVeryFirstRow && timeCell}
-                          <td className="pb-drill" style={{ padding: "10px", ...(drillFlags[d.id] ? { background: warnBg, boxShadow: `inset 4px 0 0 ${warnLine}` } : {}) }}>
+                          <td className="pb-drill" style={{ padding: "10px", ...(lit ? { background: warnBg, boxShadow: `inset 4px 0 0 ${warnLine}` } : {}) }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                               {drills.length > 1 && (
                                 <span style={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -1458,6 +1465,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                 style={{ cursor: "pointer", fontSize: 12, opacity: d.film ? 1 : 0.3, filter: d.film ? "none" : "grayscale(1)" }}>🎥</span>
                               <span onClick={() => handleDeleteDrill(d, block.id)} title="Remove" style={{ cursor: "pointer", color: "var(--danger-text)", fontSize: 12, marginLeft: "auto" }}>✕</span>
                             </div>
+                            {blockOut && d.id === drills[0].id && (
+                              <div style={{ fontSize: 11, fontWeight: 600, color: "var(--amber-text, #f0c96a)", marginTop: 3 }}>
+                                ⚠ Station groups · out: {blockOut.out.join(", ")}
+                              </div>
+                            )}
                             {drillFlags[d.id] && (
                               <div style={{ fontSize: 11, fontWeight: 600, color: "var(--amber-text, #f0c96a)", marginTop: 3 }}>
                                 ⚠ Out: {drillFlags[d.id].out.join(", ")}
@@ -1481,7 +1493,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                               <span style={{ fontSize: 9, color: "var(--muted)" }}>min</span>
                             </div>
                           </td>
-                          <td className="pb-notes" style={{ padding: "10px", minWidth: 220, ...(drillFlags[d.id] ? { background: warnBg } : {}) }}>
+                          <td className="pb-notes" style={{ padding: "10px", minWidth: 220, ...(lit ? { background: warnBg } : {}) }}>
                             <NotesBox
                               value={notesDrafts[d.id] ?? (d.goal_text ?? "")}
                               onChange={v => setNotesDrafts(prev => ({ ...prev, [d.id]: v }))}
@@ -1491,7 +1503,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                               }}
                             />
                           </td>
-                          <td className="pb-group" data-label="Group" style={{ padding: "10px", ...(drillFlags[d.id] ? { background: warnBg } : {}) }}>
+                          <td className="pb-group" data-label="Group" style={{ padding: "10px", ...(lit ? { background: warnBg } : {}) }}>
                             {/* On a rotating block the station's rule IS the
                                 grouping — whoever arrives gets split by it.
                                 Offering a Groups button as well would be two
@@ -1542,7 +1554,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             </button>
                             )}
                           </td>
-                          <td className="pb-coach" data-label="Coach" style={{ padding: "10px", ...(drillFlags[d.id] ? { background: warnBg } : {}) }}>
+                          <td className="pb-coach" data-label="Coach" style={{ padding: "10px", ...(lit ? { background: warnBg } : {}) }}>
                             <button onClick={() => openCoachPicker(d, block)} style={smallBtn}>
                               {(() => {
                                 const nameOf = (id: string) => coaches.find(c => c.id === id)?.name;
@@ -1564,7 +1576,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                     blockRows.push(
                       <tr key={`${seg.id}-add`} className="pb-row pb-addrow" style={{ borderTop: isVeryFirstRow && blockIndex > 0 ? "2px solid var(--border)" : "1px dashed var(--border)" }}>
                         {isVeryFirstRow && timeCell}
-                        <td className="pb-add" colSpan={2} style={{ padding: "6px 10px" }}>
+                        <td className="pb-add" colSpan={2} style={{ padding: "6px 10px", ...(blockOut ? { background: warnBg, boxShadow: `inset 4px 0 0 ${warnLine}` } : {}) }}>
                           <button onClick={() => handleAddDrill(seg, block)} style={{ ...smallBtn, fontSize: 11 }}>
                             + {roster ? `Add drill for ${roster.name}` : drills.length > 0 ? "Add station/drill" : "Add drill"}
                           </button>
@@ -1596,7 +1608,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             another way to add a drill. Only appears when the
                             segment has more than one drill, because that's
                             what makes them stations. */}
-                        <td className="pb-stations" style={{ padding: "6px 10px" }}>
+                        <td className="pb-stations" style={{ padding: "6px 10px", ...(blockOut ? { background: warnBg } : {}) }}>
                           {drills.length > 1 && (
                             <button id={`pb-stations-${block.id}`} onClick={() => setStationsTarget({ segment: seg, drills, block })}
                               title={rotFlags[block.id] ? `Out: ${rotFlags[block.id].out.join(", ")}` : undefined}
@@ -1611,7 +1623,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             </button>
                           )}
                         </td>
-                        <td className="pb-empty" />
+                        <td className="pb-empty" style={blockOut ? { background: warnBg } : undefined} />
                       </tr>
                     );
                   });
