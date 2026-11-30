@@ -3,11 +3,11 @@
 // Resets one account's password to a fresh temporary one and returns it,
 // so the coach can pass it on. The player sets their own at next login.
 //
-// Who can call it (same rule as the reset_user_password database
-// function, migration 150):
-//   * an admin -> any account
-//   * a coach  -> players only (player / inactive / pending_player)
-//   * anyone else -> refused
+// Who can call it (by program, since SQL 225):
+//   * a platform admin -> any account
+//   * a program's coaches -> its players, and parents linked to its players
+//   * a program's head coaches -> also its assistant coaches
+//   * anyone else, or anyone outside that program -> refused
 //
 // The previous version checked nothing, so anyone holding the app's public
 // key could reset any account -- including the admin's -- to the shared
@@ -61,8 +61,6 @@ function tempPassword(): string {
   return `${a}-${b}-${n}`;
 }
 
-const PLAYER_ROLES = ["player", "inactive", "pending_player"];
-
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -84,16 +82,43 @@ Deno.serve(async (req) => {
     const { data: { user: caller } } = token ? await admin.auth.getUser(token) : { data: { user: null } };
     if (!caller) return reply({ error: "Sign in as a coach to reset passwords." }, 401);
 
-    const { data: callerProfile } = await admin.from("profiles").select("role").eq("id", caller.id).single();
-    const callerRole = callerProfile?.role;
-    if (callerRole !== "coach" && callerRole !== "admin") {
-      return reply({ error: "Only coaches can reset passwords." }, 403);
-    }
+    // ── May they reset this person? ────────────────────────────
+    // Platform admins: anyone. Otherwise only people in a program where
+    // the caller is on staff (SQL 225 scopes the request list the same way):
+    //   players            -> any coach on that program's staff
+    //   assistant coaches  -> that program's head coaches
+    //   parents of a player in the program (parent portal) -> any coach
+    // Head coaches and platform admins only by a platform admin.
+    const isPlatform = async (id: string) =>
+      !!(await admin.from("platform_admins").select("user_id").eq("user_id", id).maybeSingle()).data;
+    const callerIsPlatform = await isPlatform(caller.id);
 
-    const { data: target } = await admin.from("profiles").select("role").eq("id", player_id).single();
+    const { data: target } = await admin.from("profiles").select("role").eq("id", player_id).maybeSingle();
     if (!target) return reply({ error: "That account doesn't exist." }, 404);
-    if (callerRole !== "admin" && !PLAYER_ROLES.includes(target.role)) {
-      return reply({ error: "Only an admin can reset a coach's password." }, 403);
+
+    if (!callerIsPlatform) {
+      if (await isPlatform(player_id)) return reply({ error: "Only a platform admin can reset that account." }, 403);
+      const [{ data: mine }, { data: theirs }, { data: families }] = await Promise.all([
+        admin.from("program_members").select("program_id, role").eq("user_id", caller.id).eq("status", "active").in("role", ["head_coach", "coach"]),
+        admin.from("program_members").select("program_id, role").eq("user_id", player_id),
+        admin.from("family_links").select("program_id").eq("parent_id", player_id),
+      ]);
+      const staffRole = new Map(((mine ?? []) as any[]).map(m => [m.program_id, m.role]));
+      const allowed =
+        ((theirs ?? []) as any[]).some(t => {
+          const r = staffRole.get(t.program_id);
+          if (!r) return false;
+          if (t.role === "player") return true;
+          if (t.role === "coach") return r === "head_coach";
+          return false;                                  // another head coach
+        })
+        || ((families ?? []) as any[]).some(f => staffRole.has(f.program_id));
+      if (!allowed) {
+        const sameProgram = ((theirs ?? []) as any[]).some(t => staffRole.has(t.program_id));
+        return reply({ error: sameProgram
+          ? "Only a head coach can reset a coach's password."
+          : "You can only reset passwords for people in your program." }, 403);
+      }
     }
 
     // ── Reset ──────────────────────────────────────────────────
@@ -105,7 +130,7 @@ Deno.serve(async (req) => {
     await admin.from("profiles").update({ must_change_password: true }).eq("id", player_id);
 
     if (request_id) {
-      await admin.from("password_reset_requests").update({ status: "done" }).eq("id", request_id);
+      await admin.from("password_reset_requests").update({ status: "done" }).eq("id", request_id).eq("player_id", player_id);
     }
 
     return reply({ success: true, temp_password: temp });
