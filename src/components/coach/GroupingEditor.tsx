@@ -8,7 +8,7 @@
 
 import { supabase } from "../../lib/supabase";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, type CoachLite } from "../../lib/practicePlanner";
+import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, type CoachLite } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; grade?: number | null; }
 
@@ -405,7 +405,30 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
     if (from) await removeGroupMember(from, playerId, isTryout);
     if (to) await addGroupMember(to, playerId, isTryout);
     setDragPlayer(null);
+    // Like teams: a group that's just been emptied goes away.
+    if (from && moved.find(g => g.id === from)?.member_ids.length === 0) {
+      const { error } = await removeGroup(drill.id, from);
+      if (error) setSaveMsg("Couldn't remove the empty group: " + error);
+    }
     await load(); onChanged(); flashSaved();
+  }
+
+  /** Removes a group; anyone in it goes back to the bench. */
+  async function deleteGroup(g: SegmentDrillGroup) {
+    const n = g.member_ids.length;
+    if (n && !window.confirm(`Remove ${g.group_label ?? "this group"}? Its ${n} player${n === 1 ? "" : "s"} go back to the bench.`)) return;
+    const { error } = await removeGroup(drill.id, g.id);
+    if (error) { setSaveMsg("Couldn't remove the group: " + error); return; }
+    await load(); onChanged(); flashSaved();
+  }
+
+  /** Adds a group at the end. With a player picked up, they start it. */
+  async function newGroup() {
+    const { id, error } = await addEmptyGroup(drill.id);
+    if (error || !id) { setSaveMsg("Couldn't add a group: " + (error ?? "unknown error")); return; }
+    await load();
+    if (dragPlayer) await handleDrop(id);
+    else { onChanged(); flashSaved(); }
   }
 
   async function handleQuickSwap(groupId: string, excusedPlayerId: string, replacementId: string) {
@@ -616,11 +639,19 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
                       border: hasExcused ? "1px solid rgba(240,192,64,0.5)" : "1px solid var(--border)",
                       borderRadius: 10, padding: 10, minHeight: 90,
                     }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: hasExcused ? "var(--gold-text)" : "var(--text)", marginBottom: 6 }}>
-                      {hasExcused && "⚠ "}{g.group_label}
-                      {(g.coach_ids ?? []).length > 1 && (
-                        <span style={{ fontWeight: 500, color: "var(--muted)" }}> · Coaches {(g.coach_ids ?? []).map(id => coachNames[id]).filter(Boolean).join(" & ")}</span>
-                      )}
+                    <div style={{ display: "flex", alignItems: "flex-start", gap: 6, marginBottom: 6 }}>
+                      <div style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: 700, color: hasExcused ? "var(--gold-text)" : "var(--text)" }}>
+                        {hasExcused && "⚠ "}{g.group_label}
+                        {(g.coach_ids ?? []).length > 1 && (
+                          <span style={{ fontWeight: 500, color: "var(--muted)" }}> · Coaches {(g.coach_ids ?? []).map(id => coachNames[id]).filter(Boolean).join(" & ")}</span>
+                        )}
+                      </div>
+                      <button type="button" onClick={e => { e.stopPropagation(); deleteGroup(g); }}
+                        title={g.member_ids.length ? "Remove this group (its players go to the bench)" : "Remove this empty group"}
+                        aria-label={`Remove ${g.group_label ?? "group"}`}
+                        style={{ background: "none", border: "none", color: "var(--muted)", fontSize: 14, lineHeight: 1, cursor: "pointer", padding: "0 2px", fontFamily: "inherit" }}>
+                        ✕
+                      </button>
                     </div>
                     {/* Where this group goes and who runs it. */}
                     <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
@@ -720,6 +751,17 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
                   </div>
                 );
               })}
+              {/* Drag (or tap) a player here to start another group, or tap
+                  it on its own for an empty one. */}
+              <div role="button" tabIndex={0}
+                onDragOver={e => e.preventDefault()}
+                onDrop={e => { e.stopPropagation(); newGroup(); }}
+                onClick={e => { if (tappedControl(e)) return; e.stopPropagation(); newGroup(); }}
+                onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); newGroup(); } }}
+                style={{ border: "1px dashed var(--border)", borderRadius: 10, padding: 10, minHeight: 90, display: "flex", alignItems: "center", justifyContent: "center",
+                  textAlign: "center", fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>
+                <span>+ New group<br /><span style={{ fontSize: 11, opacity: 0.8 }}>{dragPlayer ? "tap to start it with this player" : "tap, or drag a player here"}</span></span>
+              </div>
             </div>
 
             <div onDragOver={e => e.preventDefault()} onDrop={() => handleDrop(null)} onClick={tapZone(() => handleDrop(null))}

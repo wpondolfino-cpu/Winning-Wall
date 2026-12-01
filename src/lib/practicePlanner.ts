@@ -2164,6 +2164,59 @@ async function saveGeneratedGroupsNow(segmentDrillId: string, groups: string[][]
   return { error: null };
 }
 
+/** Adds one empty group at the end ("Group E" after D). Returns its id. */
+export async function addEmptyGroup(segmentDrillId: string): Promise<{ id: string | null; error: string | null }> {
+  return serialGroupWrite(segmentDrillId, async () => {
+    const { data: rows } = await supabase.from("segment_drill_groups").select("order_index").eq("segment_drill_id", segmentDrillId);
+    const at = ((rows ?? []) as any[]).reduce((m, r) => Math.max(m, (r.order_index ?? -1) + 1), 0);
+    const { data, error } = await supabase.from("segment_drill_groups")
+      .insert({ segment_drill_id: segmentDrillId, group_label: GROUP_LABELS[at] ?? `Group ${at + 1}`, order_index: at })
+      .select("id").single();
+    return { id: (data as any)?.id ?? null, error: error?.message ?? null };
+  });
+}
+
+/**
+ * Removes one group. Anyone in it goes back to the bench. The groups
+ * after it move up a spot (Group E becomes D) and keep their own teams,
+ * hoops and coaches.
+ */
+export async function removeGroup(segmentDrillId: string, groupId: string): Promise<{ error: string | null }> {
+  return serialGroupWrite(segmentDrillId, async () => {
+    const { data: rows, error: readErr } = await supabase.from("segment_drill_groups")
+      .select("id, order_index, group_label").eq("segment_drill_id", segmentDrillId).order("order_index");
+    if (readErr) return { error: readErr.message };
+    const list = (rows ?? []) as { id: string; order_index: number; group_label: string | null }[];
+    const at = list.findIndex(g => g.id === groupId);
+    if (at < 0) return { error: null };
+    const { error: memErr } = await supabase.from("segment_drill_group_members").delete().eq("group_id", groupId);
+    if (memErr) return { error: memErr.message };
+    const { error: delErr } = await supabase.from("segment_drill_groups").delete().eq("id", groupId);
+    if (delErr) return { error: delErr.message };
+    // Close the gap. A label is only renamed if it was the default one.
+    for (let i = at + 1; i < list.length; i++) {
+      const g = list[i];
+      const label = g.group_label === GROUP_LABELS[i] ? GROUP_LABELS[i - 1] : g.group_label;
+      const { error } = await supabase.from("segment_drill_groups").update({ order_index: i - 1, group_label: label }).eq("id", g.id);
+      if (error) return { error: error.message };
+    }
+    // Teams set by hand are kept by group position, so they move up too.
+    const { data: d } = await supabase.from("segment_drills").select("split_overrides").eq("id", segmentDrillId).maybeSingle();
+    const ov = ((d as any)?.split_overrides ?? {}) as Record<string, string[][]>;
+    if (Object.keys(ov).length) {
+      const next: Record<string, string[][]> = {};
+      for (const [k, v] of Object.entries(ov)) {
+        const n = Number(k);
+        if (n < at) next[k] = v;
+        else if (n > at) next[String(n - 1)] = v;
+      }
+      const { error } = await supabase.from("segment_drills").update({ split_overrides: next }).eq("id", segmentDrillId);
+      if (error) return { error: error.message };
+    }
+    return { error: null };
+  });
+}
+
 // Drops a saved grouping (e.g. "Varsity Starters") into a segment_drill
 // as one snapshotted group, alongside whatever else is already there.
 /**
