@@ -4,7 +4,8 @@
 // block as an outline (pick the drill later), be checked off, or move to
 // the next practice. Folded to one line; checked-off items drop out.
 import { useCallback, useEffect, useState } from "react";
-import { PlanItem, PlanRow, PracticeLite, getPlanForPractice, setItemCovered, moveToNextPractice } from "../../lib/practicePlan";
+import { PlanItem, PlanRow, PracticeLite, PlayRef, getPlanForPractice, setItemCovered, moveToNextPractice, getPlayNames, playMentioned } from "../../lib/practicePlan";
+import { PlayLink, PlayPopup } from "./PracticePlanExtras";
 
 export interface OutlineSpot { key: string; label: string; }
 
@@ -26,12 +27,15 @@ export default function PracticeTodayPlan({ practice, spots, onAddOutline }: Pro
   const [placing, setPlacing] = useState<string | null>(null);     // item id choosing a block
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [plays, setPlays] = useState<PlayRef[]>([]);
+  const [openPlay, setOpenPlay] = useState<PlayRef | null>(null);
 
   const load = useCallback(async () => {
     const r = await getPlanForPractice(practice);
     if (!r.error) { setItems(r.items); setRows(r.rows); }
   }, [practice.id, practice.practice_date, practice.roster_ids.join(",")]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (items.length && !plays.length) getPlayNames().then(setPlays).catch(() => {}); }, [items.length]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!items.length) return null;
 
@@ -80,7 +84,10 @@ export default function PracticeTodayPlan({ practice, spots, onAddOutline }: Pro
             <div key={i.id} style={{ borderTop: "1px solid rgba(232,163,61,0.3)", padding: "7px 0" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ width: 70, fontSize: 11, color: "var(--muted)", flexShrink: 0 }}>{rowName.get(i.row_id) ?? ""}</span>
-                <span style={{ flex: 1, minWidth: 140, color: "var(--text)" }}>{i.body}</span>
+                <span style={{ flex: 1, minWidth: 140, color: "var(--text)" }}>
+                  {i.body}
+                  {(() => { const pl = playMentioned(i.body, plays); return pl ? <PlayLink play={pl} onOpen={setOpenPlay} /> : null; })()}
+                </span>
                 <span style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                   <button style={small} disabled={busy} onClick={() => setPlacing(placing === i.id ? null : i.id)}
                     title="Put it in a block as an outline, then pick the drill later">+ Outline</button>
@@ -126,6 +133,7 @@ export default function PracticeTodayPlan({ practice, spots, onAddOutline }: Pro
           {note && <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 6 }}>{note}</div>}
         </div>
       )}
+      {openPlay && <PlayPopup play={openPlay} onClose={() => setOpenPlay(null)} />}
     </div>
   );
 }

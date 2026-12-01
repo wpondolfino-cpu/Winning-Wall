@@ -12,6 +12,8 @@ import {
   addDays, weekStart, weekDates, monthGrid, todayStr,
 } from "../../lib/practicePlan";
 import { getSchedule, ScheduleItem } from "../../lib/schedule";
+import { PlayRef, getPlayNames, playMentioned } from "../../lib/practicePlan";
+import { PastePlanModal, StalePanel, PlayLink, PlayPopup } from "./PracticePlanExtras";
 
 interface Props {
   rosters: { id: string; name: string }[];
@@ -75,6 +77,12 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
   const [copyFrom, setCopyFrom] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // Phase 2: pasting a week, the not-touched-lately panel, links to plays.
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [plays, setPlays] = useState<PlayRef[]>([]);
+  const [openPlay, setOpenPlay] = useState<PlayRef | null>(null);
+  useEffect(() => { getPlayNames().then(setPlays).catch(() => setPlays([])); }, []);
 
   useEffect(() => { if (startDate) { setAnchor(weekStart(startDate)); setMode("week"); } }, [startDate]);
   useEffect(() => { setTeam(teamId); }, [teamId]);
@@ -90,6 +98,7 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
     const range = await getPlanRange(from, to);
     setItems(range.items);
     setDays(range.days);
+    setVersion(v => v + 1);
     setLoading(false);
   }, [from, to]);
   useEffect(() => { setLoading(true); load().catch(e => { setMsg(String(e?.message ?? e)); setLoading(false); }); }, [load]);
@@ -237,6 +246,7 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
           textDecoration: i.covered_at ? "line-through" : "none", wordBreak: "break-word" }}>
         {i.covered_at && <span style={{ textDecoration: "none", display: "inline-block", marginRight: 3, color: "var(--success-text)" }}>✓</span>}
         {i.body}
+        {(() => { const pl = playMentioned(i.body, plays); return pl ? <PlayLink play={pl} onOpen={setOpenPlay} /> : null; })()}
         {tag && <span style={{ marginLeft: 5, fontSize: 9.5, fontWeight: 700, color: "var(--muted)", textDecoration: "none", display: "inline-block" }}>{tag}</span>}
       </div>
     );
@@ -369,6 +379,7 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
           <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
             <button style={btn} onClick={() => setEditRows(v => !v)}>{editRows ? "Done with rows" : "Edit rows"}</button>
             <button style={btn} onClick={() => { setCopyOpen(v => !v); setCopyFrom(addDays(anchor, -7)); }}>Copy a week…</button>
+            <button style={btn} onClick={() => setPasteOpen(true)}>Paste a week…</button>
           </span>
         )}
       </div>
@@ -389,6 +400,21 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
         </div>
       )}
     </div>
+  );
+
+  const overlays = (
+    <>
+      {pasteOpen && (
+        <PastePlanModal start={anchor} team={team} teamName={team ? teamName(team) : "all teams"} rows={rows}
+          onClose={() => setPasteOpen(false)}
+          onSaved={m => { setPasteOpen(false); setMsg(m); load(); }} />
+      )}
+      {openPlay && <PlayPopup play={openPlay} onClose={() => setOpenPlay(null)} />}
+    </>
+  );
+  const stale = (
+    <StalePanel team={team} today={today} weekDays={dates} rows={rows} version={version}
+      onPlanned={m => { setMsg(m); load(); }} />
   );
 
   if (loading && !rows.length) return <div>{header}<div style={{ color: "var(--muted)", fontSize: 13 }}>Loading…</div></div>;
@@ -440,6 +466,7 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
           })}
         </div>
         <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 6 }}>Tap a day to plan that week.</div>
+        {overlays}
       </div>
     );
   }
@@ -468,6 +495,8 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
             </div>
           ))}
         </div>
+        {stale}
+        {overlays}
       </div>
     );
   }
@@ -499,6 +528,8 @@ export default function PracticePlanView({ rosters, teamId, seasonId, practices,
       <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 6 }}>
         Tap an item to change it, check it off or delete it. On the day, the practice shows its items at the top.
       </div>
+      {stale}
+      {overlays}
     </div>
   );
 }

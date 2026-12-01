@@ -205,3 +205,212 @@ export async function uncoveredCounts(practices: PracticeLite[]): Promise<Record
   }
   return out;
 }
+
+// ── Phase 2: not touched lately ─────────────────────────────────
+/**
+ * What an item is about, so "Intro BLOB 2", "BLOB 2" and "blob 2 review"
+ * count as the same thing. Leading words like Intro / Review / Teach are
+ * dropped; an item that's nothing but those ("Review all") has no topic.
+ */
+export function planTopic(body: string): string {
+  let t = body.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9/&+\- ]+/g, " ").replace(/\s+/g, " ").trim();
+  const lead = /^(intro(duce|duction)?|review|re-?teach|teach|install|work on|practice|more|quick)\b\s*/;
+  for (let i = 0; i < 3 && lead.test(t); i++) t = t.replace(lead, "").trim();
+  t = t.replace(/\b(review|again)$/, "").trim();
+  if (!t || /^(all|everything|it|stuff)$/.test(t)) return "";
+  return t;
+}
+
+export interface StaleTopic {
+  topic: string;
+  /** The words as last written. */
+  body: string;
+  row_id: string;
+  lastCovered: string;      // yyyy-mm-dd
+  daysAgo: number;
+  timesCovered: number;
+}
+
+/**
+ * Topics covered at least once that haven't been covered in `days` days
+ * and aren't planned again yet. Oldest first.
+ */
+export function staleTopics(items: PlanItem[], today: string, days: number): StaleTopic[] {
+  const by = new Map<string, PlanItem[]>();
+  for (const i of items) {
+    const t = planTopic(i.body);
+    if (!t) continue;
+    if (!by.has(t)) by.set(t, []);
+    by.get(t)!.push(i);
+  }
+  const out: StaleTopic[] = [];
+  for (const [topic, list] of by) {
+    const covered = list.filter(i => i.covered_at && i.plan_date <= today).sort((a, b) => b.plan_date.localeCompare(a.plan_date));
+    if (!covered.length) continue;
+    if (list.some(i => i.plan_date >= today && !i.covered_at)) continue;   // already planned again
+    const last = covered[0];
+    const daysAgo = Math.round((s2d(today).getTime() - s2d(last.plan_date).getTime()) / 86400000);
+    if (daysAgo < days) continue;
+    out.push({ topic, body: last.body, row_id: last.row_id, lastCovered: last.plan_date, daysAgo, timesCovered: covered.length });
+  }
+  return out.sort((a, b) => b.daysAgo - a.daysAgo);
+}
+
+// ── Phase 2: paste a week from a Doc or Sheet ───────────────────
+export interface PastedWeek {
+  /** Column per day of the week (0 = Sunday) that was found. */
+  days: { dow: number; label: string | null }[];
+  /** row label -> day of week -> items */
+  rows: { label: string; cells: Record<number, string[]> }[];
+}
+
+const DOW_RE = /^\s*(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?\s*(.*)$/i;
+const DOW_IDX: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
+/** A table (cells of lines) from pasted HTML, spanning merged cells. */
+export function tableFromHtml(html: string): string[][][] | null {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const table = doc.querySelector("table");
+  if (!table) return null;
+  const grid: string[][][] = [];
+  const taken: boolean[][] = [];
+  Array.from(table.querySelectorAll("tr")).forEach((tr, r) => {
+    grid[r] = grid[r] ?? [];
+    taken[r] = taken[r] ?? [];
+    let c = 0;
+    Array.from(tr.children).forEach(td => {
+      while (taken[r][c]) c++;
+      const el = td as HTMLElement;
+      el.querySelectorAll("br").forEach(br => br.replaceWith("\n"));
+      el.querySelectorAll("p, div, li, h1, h2, h3, h4, h5, h6").forEach(b => b.append("\n"));
+      const lines = (el.textContent ?? "").split("\n").map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+      const rs = Math.max(1, Number(el.getAttribute("rowspan")) || 1);
+      const cs = Math.max(1, Number(el.getAttribute("colspan")) || 1);
+      for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) {
+        taken[r + i] = taken[r + i] ?? [];
+        taken[r + i][c + j] = true;
+        grid[r + i] = grid[r + i] ?? [];
+        // A merged cell's words belong to its first row and column only.
+        grid[r + i][c + j] = i === 0 && j === 0 ? lines : [];
+      }
+      c += cs;
+    });
+  });
+  return grid.map(row => Array.from({ length: row.length }, (_, i) => row[i] ?? []));
+}
+
+/** A table from tab-separated text (what a spreadsheet copies), quotes and all. */
+export function tableFromText(text: string): string[][][] {
+  const rows: string[][] = [[]];
+  let cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === "") quoted = true;
+    else if (ch === "\t") { rows[rows.length - 1].push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      rows[rows.length - 1].push(cell); cell = ""; rows.push([]);
+    } else cell += ch;
+  }
+  rows[rows.length - 1].push(cell);
+  return rows.filter(r => r.some(c => c.trim()))
+    .map(r => r.map(c => c.split(/\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean)));
+}
+
+/**
+ * Reads a pasted week: a header row of day names ("Sunday", "Wed (Cuts)")
+ * and a row per category with its name in the first column. Words after a
+ * day's name become that day's label. Null when no day names are found.
+ */
+export function readPastedWeek(table: string[][][]): PastedWeek | null {
+  const headerAt = table.findIndex(row => row.filter(c => DOW_RE.test(c.join(" "))).length >= 2);
+  if (headerAt < 0) return null;
+  const header = table[headerAt];
+  const cols: Record<number, number> = {};
+  const days: PastedWeek["days"] = [];
+  header.forEach((c, i) => {
+    const m = DOW_RE.exec(c.join(" "));
+    if (!m) return;
+    const dow = DOW_IDX[m[1].toLowerCase()];
+    if (days.some(d => d.dow === dow)) return;
+    const rest = m[2].replace(/^[\s(:\-–]+|[\s)]+$/g, "").trim();
+    cols[i] = dow;
+    days.push({ dow, label: rest ? rest.slice(0, 30) : null });
+  });
+  const rows: PastedWeek["rows"] = [];
+  let current: PastedWeek["rows"][number] | null = null;
+  for (const row of table.slice(headerAt + 1)) {
+    const name = (row[0] ?? []).join(" ").trim();
+    if (name) {
+      current = rows.find(r => r.label.toLowerCase() === name.toLowerCase()) ?? null;
+      if (!current) { current = { label: name.slice(0, 40), cells: {} }; rows.push(current); }
+    }
+    if (!current) continue;
+    for (const [col, dow] of Object.entries(cols)) {
+      const lines = row[Number(col)] ?? [];
+      if (!lines.length) continue;
+      current.cells[dow] = [...(current.cells[dow] ?? []), ...lines.map(l => l.slice(0, 200))];
+    }
+  }
+  return { days, rows: rows.filter(r => Object.values(r.cells).some(c => c.length)) };
+}
+
+/** Saves a pasted week into the week starting `start`. Adds rows it doesn't know. */
+export async function savePastedWeek(week: PastedWeek, start: string, rosterId: string | null, rows: PlanRow[]): Promise<{ items: number; error: string | null }> {
+  const known = new Map(rows.map(r => [r.label.toLowerCase(), r.id]));
+  let next = rows.length;
+  for (const r of week.rows) {
+    if (known.has(r.label.toLowerCase())) continue;
+    const { row, error } = await addPlanRow(r.label, next++);
+    if (error || !row) return { items: 0, error: error ?? "Couldn't add a row" };
+    known.set(r.label.toLowerCase(), row.id);
+  }
+  const { items: there, days: labels } = await getPlanRange(start, addDays(start, 6));
+  const inserts: any[] = [];
+  for (const r of week.rows) {
+    const rowId = known.get(r.label.toLowerCase())!;
+    for (const [dow, lines] of Object.entries(r.cells)) {
+      const date = addDays(start, Number(dow));
+      let at = there.filter(i => i.plan_date === date && i.row_id === rowId).reduce((m, i) => Math.max(m, i.order_index + 1), 0);
+      for (const body of lines) inserts.push({ plan_date: date, row_id: rowId, roster_id: rosterId, body, order_index: at++ });
+    }
+  }
+  if (inserts.length) {
+    const { error } = await supabase.from("practice_plan_items").insert(inserts);
+    if (error) return { items: 0, error: error.message };
+  }
+  for (const d of week.days) {
+    if (!d.label) continue;
+    const date = addDays(start, d.dow);
+    if (labels.some(l => l.plan_date === date && l.roster_id === rosterId)) continue;
+    await setDayLabel(date, rosterId, d.label, undefined);
+  }
+  return { items: inserts.length, error: null };
+}
+
+// ── Phase 2: links to plays ─────────────────────────────────────
+export interface PlayRef { id: string; title: string; }
+/**
+ * The play an item mentions, by its name as a whole word or phrase
+ * ("Intro Play 2 (Trail both options)" -> "Play 2"). The longest name
+ * wins, so "Play 21" beats "Play 2". Names under 3 letters are skipped.
+ */
+export function playMentioned(body: string, plays: PlayRef[]): PlayRef | null {
+  const text = " " + body.toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
+  let best: PlayRef | null = null, bestLen = 0;
+  for (const p of plays) {
+    const name = p.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (name.length < 3) continue;
+    if (text.includes(" " + name + " ") && name.length > bestLen) { best = p; bestLen = name.length; }
+  }
+  return best;
+}
+/** The plays this coach can see (not drill diagrams), names only. */
+export async function getPlayNames(): Promise<PlayRef[]> {
+  const { data } = await supabase.from("plays").select("id, title, kind");
+  return ((data ?? []) as any[]).filter(p => p.kind !== "drill" && p.title).map(p => ({ id: p.id, title: p.title }));
+}
