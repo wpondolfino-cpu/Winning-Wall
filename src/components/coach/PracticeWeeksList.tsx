@@ -7,6 +7,8 @@
 
 import { time12 } from "../../lib/scheduleImport";
 import { useState, useEffect, useCallback, useRef } from "react";
+import PracticePlanView from "./PracticePlanView";
+import { uncoveredCounts } from "../../lib/practicePlan";
 import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
 import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/pdfDataExport";
 import { inputStyle } from "../../lib/inputStyle";
@@ -78,6 +80,10 @@ export default function PracticeWeeksList(props: Props) {
   const [archivedRosters, setArchivedRosters] = useState<RosterWithCount[]>([]);
   const [activeTeamId, setActiveTeamId] = useState<string | null>(null);
   const [showArchiveRow, setShowArchiveRow] = useState(false);
+  // Practices or the week / month plan (SQL 228), and the week it opens on.
+  const [view, setView] = useState<"practices" | "plan">("practices");
+  const [planStart, setPlanStart] = useState<string | null>(null);
+  const [toPlan, setToPlan] = useState<Record<string, number>>({});
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +138,7 @@ export default function PracticeWeeksList(props: Props) {
         attention: Object.fromEntries(r.practices.map(p => [p.id, counts[p.id] ?? r.attention[p.id] ?? 0])),
       })));
     });
+    void uncoveredCounts(rowData.flatMap(r => r.practices)).then(setToPlan);
     setActiveRosters(allActiveRosters);
     setArchivedRosters(allRosters.filter(r => r.status === "archived"));
     setSeasons(seasonList);
@@ -419,7 +426,18 @@ export default function PracticeWeeksList(props: Props) {
       )}
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-        <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 20, color: "var(--title)", letterSpacing: 1 }}>Practices</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 20, color: "var(--title)", letterSpacing: 1 }}>Practices</div>
+          <div style={{ display: "inline-flex", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden" }}>
+            {(["practices", "plan"] as const).map(v => (
+              <button key={v} onClick={() => { setView(v); if (v === "plan") setPlanStart(null); }}
+                style={{ padding: "5px 12px", border: "none", fontFamily: "inherit", fontSize: 12, fontWeight: 700, cursor: "pointer",
+                  background: view === v ? "var(--royal)" : "transparent", color: view === v ? "#fff" : "var(--muted)" }}>
+                {v === "practices" ? "Practices" : "Plan"}
+              </button>
+            ))}
+          </div>
+        </div>
         <div style={{ display: "flex", gap: 8 }}>
           {selectedForPrint.size > 0 && (
             <button onClick={() => setPrintIds(Array.from(selectedForPrint))} style={secondaryBtn}>
@@ -528,7 +546,7 @@ export default function PracticeWeeksList(props: Props) {
         />
       )}
 
-      {activeRosters.length > 0 && (
+      {view === "practices" && activeRosters.length > 0 && (
         <div style={{ display: "flex", gap: 4, alignItems: "center", background: "var(--surface2)", borderRadius: 10, padding: 4, marginBottom: 10, border: "1px solid var(--border)" }}>
           {activeRosters.map(r => (
             <button key={r.id} onClick={() => setActiveTeamId(r.id)}
@@ -602,6 +620,20 @@ export default function PracticeWeeksList(props: Props) {
         />
       )}
 
+      {view === "plan" ? (
+        <PracticePlanView
+          rosters={activeRosters}
+          teamId={activeTeamId}
+          seasonId={selectedSeasonId}
+          practices={rows.flatMap(r => r.practices)}
+          startDate={planStart}
+          onOpenPractice={id => {
+            const p = rows.flatMap(r => r.practices).find(x => x.id === id);
+            if (p) setPlanStart(p.practice_date);
+            setOpenPracticeId(id);
+          }}
+        />
+      ) : (<>
       {!loading && <PracticeTimePanel seasons={seasons} selectedSeasonId={selectedSeasonId} rosters={activeRosters} />}
 
       {loading ? (
@@ -656,6 +688,10 @@ export default function PracticeWeeksList(props: Props) {
                       </>
                     ) : (
                       <>
+                        {practices.length > 0 && (
+                          <button onClick={e => { e.stopPropagation(); setPlanStart(practices.map(p => p.practice_date).sort()[0]); setView("plan"); }}
+                            title="Plan this week" style={{ ...iconBtn, fontSize: 11, fontWeight: 700, padding: "4px 8px", whiteSpace: "nowrap", color: "var(--text)" }}>📝 Plan</button>
+                        )}
                         <button onClick={e => startEditWeek(week, e)} style={iconBtn} title="Rename week">✎</button>
                         <button onClick={e => handleDeleteWeek(week, rows.find(r => r.week.id === week.id)?.practices.length ?? practices.length, e)} style={iconBtn} title="Delete week">🗑️</button>
                       </>
@@ -684,6 +720,9 @@ export default function PracticeWeeksList(props: Props) {
                             }}>{p.status === "published" ? "Published" : "Draft"}</span>
                             {flags > 0 && (
                               <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 5, background: "rgba(240,192,64,0.15)", color: "var(--gold-text)", whiteSpace: "nowrap" }}>⚠ {flags}</span>
+                            )}
+                            {(toPlan[p.id] ?? 0) > 0 && (
+                              <span title="Plan items for this day not covered yet" style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 5, background: "rgba(232,163,61,0.12)", color: "var(--amber-text)", whiteSpace: "nowrap" }}>📝 {toPlan[p.id]} to plan</span>
                             )}
                           </div>
                           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -736,6 +775,7 @@ export default function PracticeWeeksList(props: Props) {
           })}
         </div>
       )}
+      </>)}
     </div>
   );
 }

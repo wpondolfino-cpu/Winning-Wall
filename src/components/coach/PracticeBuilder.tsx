@@ -25,6 +25,7 @@ import TryoutPoolManager from "./TryoutPoolManager";
 import PracticeDrillLibrary from "./PracticeDrillLibrary";
 import DrillDetailCard from "./DrillDetailCard";
 import { getDrillDiagrams, type Play } from "../../lib/plays";
+import PracticeTodayPlan from "./PracticeTodayPlan";
 import PracticePrintView from "./PracticePrintView";
 import PracticeCoverList from "../quizzes/PracticeCoverList";
 import NotesBox from "./NotesBox";
@@ -641,16 +642,16 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
    * on its own, an even share alongside stations. Tapping the words picks
    * the drill, which replaces them.
    */
-  async function handleAddOutline__raw(segment: BlockSegment, block: PracticeBlock) {
-    const words = outlineText.trim().replace(/\s+/g, " ");
-    if (!words) { setOutlineTarget(null); return; }
+  async function handleAddOutline__raw(segment: BlockSegment, block: PracticeBlock, fromPlan?: string): Promise<boolean> {
+    const words = (fromPlan ?? outlineText).trim().replace(/\s+/g, " ").slice(0, 60);
+    if (!words) { setOutlineTarget(null); return false; }
     const existing = drillsBySeg[segment.id] ?? [];
     const { id: newId, error } = await createSegmentDrill(segment.id, {
       drill_id: null, order_index: existing.length, label: words,
       duration_minutes: existing.length === 0 ? block.duration_minutes : Math.max(1, Math.floor(block.duration_minutes / (existing.length + 1))),
       group_size: null, num_groups: null,
     });
-    if (error || !newId) { alert("Couldn't add outline: " + (error ?? "unknown error")); return; }
+    if (error || !newId) { alert("Couldn't add outline: " + (error ?? "unknown error")); return false; }
     const outline: SegmentDrill = {
       id: newId, segment_id: segment.id, drill_id: null, order_index: existing.length,
       label: words, duration_minutes: block.duration_minutes, goal_text: null, coach_name: null, coach_ids: [],
@@ -664,7 +665,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
       updated = updated.map(d => ({ ...d, duration_minutes: each }));
     }
     setDrillsBySeg(prev => ({ ...prev, [segment.id]: updated }));
-    setOutlineTarget(null); setOutlineText("");
+    if (fromPlan === undefined) { setOutlineTarget(null); setOutlineText(""); }
+    return true;
   }
 
   async function handleEditDrillDuration__raw(drill: SegmentDrill, blockId: string, minutes: number) {
@@ -1381,6 +1383,26 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                 Show the warnings again
               </button>
             </div>
+          )}
+
+          {/* ── Today's plan, from the week plan (SQL 228) ── */}
+          {practice && !isTemplate && (
+            <PracticeTodayPlan
+              practice={practice}
+              spots={timedBlocks.flatMap(b => (segByBlock[b.id] ?? []).map(seg => {
+                const first = (drillsBySeg[seg.id] ?? [])[0];
+                const what = first ? (first.drill_id ? drillsById[first.drill_id]?.title : first.label) ?? "Drill" : "empty";
+                const team = seg.roster_id ? rosters.find(r => r.id === seg.roster_id)?.name : null;
+                return { key: `${b.id}|${seg.id}`, label: `${b.start}${team ? ` · ${team}` : ""} · ${what}` };
+              }))}
+              onAddOutline={async (key, words) => {
+                const [blockId, segId] = key.split("|");
+                const block = blocks.find(b => b.id === blockId);
+                const seg = (segByBlock[blockId] ?? []).find(x => x.id === segId);
+                if (!block || !seg) return false;
+                return (await handleAddOutline(seg, block, words)) ?? false;
+              }}
+            />
           )}
 
           {/* ── Schedule table ── */}
