@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { supabase } from "../../lib/supabase";
-import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
+import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
 import VideoField from "../shared/VideoField";
 import TagChipPicker from "./TagChipPicker";
 import { gradeFromGradYear } from "../../lib/teamDesigner";
@@ -879,6 +879,21 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   // Out of this practice: rostered players marked absent, and (tryouts) pool
   // kids marked out. Drives the ⚠ on groups either way.
   const absentIds = new Set([...overrides.filter(o => o.override_type === "absent").map(o => o.player_id), ...(isTryout ? tryoutAbsent : [])]);
+  // "Groups are set": out, but the coach is happy with the groups as they
+  // are. Still crossed out (and off the printout); no longer flagged.
+  const groupsOk = new Set(practice?.groups_ok_ids ?? []);
+  const needsFix = new Set([...absentIds].filter(id => !groupsOk.has(id)));
+  const confirmedOut = [...absentIds].filter(id => groupsOk.has(id));
+  async function confirmGroups(ids: string[]) {
+    if (!practice) return;
+    const prev = practice;
+    setPractice({ ...practice, groups_ok_ids: ids });
+    const { error } = await setGroupsConfirmed(practice.id, ids);
+    if (error) {
+      setPractice(prev);
+      alert(/groups_ok_ids/.test(error) ? "Run SQL 227 first to turn on \"Groups are set\"." : "Couldn't save: " + error);
+    }
+  }
 
   async function toggleTryoutAbsent(id: string) {
     if (!practice) return;
@@ -896,19 +911,19 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const drillFlags: Record<string, { groupsOut: number; groupsTotal: number; out: string[] }> = {};
   const rotFlags: Record<string, { groupsOut: number; out: string[] }> = {};
   const flaggedOrder: string[] = [];                      // drill ids, top to bottom, for "Show me"
-  if (practice && !isTemplate && absentIds.size > 0) {
+  if (practice && !isTemplate && needsFix.size > 0) {
     for (const b of [...blocks].sort((x, y) => x.order_index - y.order_index)) {
       const rot = rotMembersByBlock[b.id] ?? [];
-      const rotOut = rot.filter(g => g.some(id => absentIds.has(id)));
-      if (rotOut.length) rotFlags[b.id] = { groupsOut: rotOut.length, out: [...new Set(rotOut.flat().filter(id => absentIds.has(id)))].map(outName) };
+      const rotOut = rot.filter(g => g.some(id => needsFix.has(id)));
+      if (rotOut.length) rotFlags[b.id] = { groupsOut: rotOut.length, out: [...new Set(rotOut.flat().filter(id => needsFix.has(id)))].map(outName) };
       for (const sg of segByBlock[b.id] ?? []) {
         for (const d of [...(drillsBySeg[sg.id] ?? [])].sort((x, y) => x.order_index - y.order_index)) {
           const gs = groupMembersByDrill[d.id] ?? [];
           const station = [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
           const inIt = gs.length ? gs.flat() : station;
-          const outIds = [...new Set(inIt.filter(id => absentIds.has(id)))];
+          const outIds = [...new Set(inIt.filter(id => needsFix.has(id)))];
           if (!outIds.length) continue;
-          drillFlags[d.id] = { groupsOut: gs.length ? gs.filter(g => g.some(id => absentIds.has(id))).length : 1, groupsTotal: gs.length, out: outIds.map(outName) };
+          drillFlags[d.id] = { groupsOut: gs.length ? gs.filter(g => g.some(id => needsFix.has(id))).length : 1, groupsTotal: gs.length, out: outIds.map(outName) };
           flaggedOrder.push(d.id);
         }
       }
@@ -1353,6 +1368,18 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                 ⚠ {flaggedCount === 1 ? "1 drill or station set has" : `${flaggedCount} drills or station sets have`} someone absent in {flaggedCount === 1 ? "its" : "their"} groups. Swap them out, or mark them present if they made it.
               </span>
               <button onClick={showFirstFlag} style={{ ...smallBtn, borderColor: warnLine, color: "var(--amber-text, #f0c96a)" }}>Show me</button>
+              <button onClick={() => confirmGroups([...absentIds])}
+                title="The groups are fine as they are. Clears these warnings; anyone marked out later brings them back."
+                style={{ ...smallBtn, borderColor: warnLine, color: "var(--amber-text, #f0c96a)", fontWeight: 700 }}>✓ Groups are set</button>
+            </div>
+          )}
+          {flaggedCount === 0 && confirmedOut.length > 0 && !isTemplate && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11.5, color: "var(--muted)", marginBottom: 10 }}>
+              <span>✓ Groups set with {confirmedOut.map(outName).join(", ")} out.</span>
+              <button onClick={() => confirmGroups([])}
+                style={{ background: "none", border: "none", padding: 0, fontSize: 11.5, color: "var(--royal)", cursor: "pointer", fontFamily: "inherit" }}>
+                Show the warnings again
+              </button>
             </div>
           )}
 

@@ -79,6 +79,8 @@ export interface Practice {
   status: "draft" | "published";
   /** Set by the explicit "Complete attendance" action on the Practice Day screen. Overwritten (not logged) on every later re-completion — null means attendance hasn't been taken yet. */
   attendance_taken_at: string | null;
+  /** People out who the coach has said the groups are fine without ("Groups are set", SQL 227). They stay crossed out but stop the warnings. */
+  groups_ok_ids?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -1092,6 +1094,12 @@ export async function createPractice(input: {
 
 export async function updatePractice(id: string, patch: Partial<Pick<Practice, "practice_date" | "start_time" | "roster_ids" | "week_id">>): Promise<{ error: string | null }> {
   const { error } = await supabase.from("practices").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+  return { error: error?.message ?? null };
+}
+
+/** "Groups are set": the warnings stop for everyone out right now. Pass [] to undo. */
+export async function setGroupsConfirmed(id: string, outIds: string[]): Promise<{ error: string | null }> {
+  const { error } = await supabase.from("practices").update({ groups_ok_ids: outIds }).eq("id", id);
   return { error: error?.message ?? null };
 }
 
@@ -2411,12 +2419,16 @@ export async function getPracticeAttentionCounts(practiceIds: string[]): Promise
   const counts: Record<string, number> = Object.fromEntries(practiceIds.map(id => [id, 0]));
   if (!practiceIds.length) return counts;
 
-  const [overrides, tryoutOut] = await Promise.all([
+  const [overrides, tryoutOut, confirmed] = await Promise.all([
     selectIn<any>("practice_attendance_overrides", "practice_id, player_id, override_type", "practice_id", practiceIds),
     selectIn<any>("tryout_attendance", "practice_id, tryout_player_id, present", "practice_id", practiceIds),
+    // "Groups are set" (SQL 227). Before that's run this comes back empty.
+    selectIn<any>("practices", "id, groups_ok_ids", "id", practiceIds),
   ]);
+  const okOf = new Map<string, Set<string>>(confirmed.map(p => [p.id, new Set<string>(p.groups_ok_ids ?? [])]));
   const excused = new Map<string, Set<string>>();
   const out = (practiceId: string, id: string) => {
+    if (okOf.get(practiceId)?.has(id)) return;          // coach said the groups are fine without them
     if (!excused.has(practiceId)) excused.set(practiceId, new Set());
     excused.get(practiceId)!.add(id);
   };
