@@ -3153,6 +3153,16 @@ export async function renamePracticeWeek(id: string, name: string): Promise<{ er
   return { error: error?.message ?? null };
 }
 
+/**
+ * Tells the head coaches that practices were just deleted, so a mistake is
+ * caught while they're still in Recently deleted. Fire and forget: a failed
+ * notification never blocks the delete.
+ */
+export function notifyPracticesDeleted(practiceIds: string[]): void {
+  if (!practiceIds.length) return;
+  supabase.functions.invoke("send-push", { body: { practicesDeleted: { practiceIds } } }).catch(() => {});
+}
+
 export async function deletePracticeWeek(id: string): Promise<{ error: string | null }> {
   const { error } = await supabase.from("practice_weeks").delete().eq("id", id);
   return { error: error?.message ?? null };

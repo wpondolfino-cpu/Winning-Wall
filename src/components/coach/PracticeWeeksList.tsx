@@ -10,7 +10,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import PracticePlanView from "./PracticePlanView";
 import PracticeTrash from "./PracticeTrash";
 import { uncoveredCounts } from "../../lib/practicePlan";
-import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
+import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, notifyPracticesDeleted, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
 import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/pdfDataExport";
 import { inputStyle } from "../../lib/inputStyle";
 import PracticeBuilder from "./PracticeBuilder";
@@ -85,7 +85,8 @@ export default function PracticeWeeksList(props: Props) {
   const [view, setView] = useState<"practices" | "plan">("practices");
   const [planStart, setPlanStart] = useState<string | null>(null);
   const [toPlan, setToPlan] = useState<Record<string, number>>({});
-  const [showTrash, setShowTrash] = useState(false);
+  // Opened straight from a "Practice deleted" notification (?trash=1).
+  const [showTrash, setShowTrash] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("trash") === "1");
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -256,6 +257,7 @@ export default function PracticeWeeksList(props: Props) {
     setBusyDelete(true);
     const inWeek = rows.find(r => r.week.id === weekToDelete.week.id)?.practices ?? [];
     for (const p of inWeek) await deletePractice(p.id);
+    notifyPracticesDeleted(inWeek.map(p => p.id));
     await deletePracticeWeek(weekToDelete.week.id);
     setBusyDelete(false);
     setWeekToDelete(null);
@@ -280,6 +282,7 @@ export default function PracticeWeeksList(props: Props) {
     e.stopPropagation();
     if (!window.confirm(`Delete the ${dateLabel} practice? You can get it back from Recently deleted for 30 days.`)) return;
     await deletePractice(practiceId);
+    notifyPracticesDeleted([practiceId]);
     await load();
   }
 
