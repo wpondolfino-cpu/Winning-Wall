@@ -363,7 +363,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
       onSaved(); onClose();
       return;
     }
-    if (!window.confirm("Delete this practice? This can't be undone.")) return;
+    if (!window.confirm("Delete this practice? You can get it back from Recently deleted (on the Practices page) for 30 days.")) return;
     await deletePractice(practice.id);
     onSaved(); onClose();
   }

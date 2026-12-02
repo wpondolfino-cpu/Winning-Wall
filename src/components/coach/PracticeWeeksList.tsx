@@ -8,6 +8,7 @@
 import { time12 } from "../../lib/scheduleImport";
 import { useState, useEffect, useCallback, useRef } from "react";
 import PracticePlanView from "./PracticePlanView";
+import PracticeTrash from "./PracticeTrash";
 import { uncoveredCounts } from "../../lib/practicePlan";
 import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
 import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/pdfDataExport";
@@ -84,6 +85,7 @@ export default function PracticeWeeksList(props: Props) {
   const [view, setView] = useState<"practices" | "plan">("practices");
   const [planStart, setPlanStart] = useState<string | null>(null);
   const [toPlan, setToPlan] = useState<Record<string, number>>({});
+  const [showTrash, setShowTrash] = useState(false);
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -276,7 +278,7 @@ export default function PracticeWeeksList(props: Props) {
 
   async function handleDeletePractice(practiceId: string, dateLabel: string, e: React.MouseEvent) {
     e.stopPropagation();
-    if (!window.confirm(`Delete the ${dateLabel} practice? This can't be undone.`)) return;
+    if (!window.confirm(`Delete the ${dateLabel} practice? You can get it back from Recently deleted for 30 days.`)) return;
     await deletePractice(practiceId);
     await load();
   }
@@ -411,7 +413,7 @@ export default function PracticeWeeksList(props: Props) {
             {deleteStage === "confirm" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 <div style={{ fontSize: 13, color: "var(--danger-text)", lineHeight: 1.5 }}>
-                  This deletes the week and {weekToDelete.count === 1 ? "the practice" : `all ${weekToDelete.count} practices`} in it, including their plans and attendance. It can't be undone.
+                  This deletes the week and {weekToDelete.count === 1 ? "the practice" : `all ${weekToDelete.count} practices`} in it, including their plans and attendance. The practices can be brought back from Recently deleted for 30 days.
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button style={{ ...btn("danger"), flex: 1 }} disabled={busyDelete} onClick={confirmDeleteAll}>
@@ -438,7 +440,8 @@ export default function PracticeWeeksList(props: Props) {
             ))}
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {showTrash && <PracticeTrash rosters={[...activeRosters, ...archivedRosters]} onClose={() => setShowTrash(false)} onRestored={() => load()} />}
           {selectedForPrint.size > 0 && (
             <button onClick={() => setPrintIds(Array.from(selectedForPrint))} style={secondaryBtn}>
               🖨️ Print Selected ({selectedForPrint.size})
@@ -447,6 +450,7 @@ export default function PracticeWeeksList(props: Props) {
           <button onClick={() => setShowTemplateList(v => !v)} style={secondaryBtn}>
             📋 Templates{templateList ? ` (${templateList.length})` : ""}
           </button>
+          <button onClick={() => setShowTrash(true)} style={secondaryBtn} title="Practices deleted in the last 30 days">🗑 Recently deleted</button>
           <button onClick={() => setCreatingNew(true)} style={primaryBtn}>+ New practice</button>
         </div>
       </div>
