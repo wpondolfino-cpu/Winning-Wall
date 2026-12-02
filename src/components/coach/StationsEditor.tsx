@@ -63,6 +63,8 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
   const [openSplits, setOpenSplits] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Record<string, Record<string, string[][]>>>({});
   const [splitDrag, setSplitDrag] = useState<{ drillId: string; gi: number; playerId: string } | null>(null);
+  // The player a dragged one would land above (shows a line).
+  const [splitOver, setSplitOver] = useState<string | null>(null);
 
   // "How do you want to split them?" -- open for this tab, or closed.
   const [chooser, setChooser] = useState<"fixed" | "rotating" | null>(null);
@@ -227,10 +229,16 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
   });
 
   // Same idea for "Who's on which team": tap a player, then a team.
-  function dropSplit(drillId: string, gi: number, pi: number, parts: string[][]) {
+  // Dropped on a player: they go just above that player. Dropped anywhere
+  // else on a team: the bottom of it. (Always going to the bottom is what
+  // made dragging someone up seem not to work.)
+  function dropSplit(drillId: string, gi: number, pi: number, parts: string[][], beforeId?: string) {
+    setSplitOver(null);
     if (!splitDrag || splitDrag.drillId !== drillId || splitDrag.gi !== gi) return;
+    if (beforeId === splitDrag.playerId) { setSplitDrag(null); return; }
     const moved = parts.map(p2 => p2.filter(id => id !== splitDrag.playerId));
-    moved[pi] = [...moved[pi], splitDrag.playerId];
+    const at = beforeId ? moved[pi].indexOf(beforeId) : -1;
+    moved[pi] = at < 0 ? [...moved[pi], splitDrag.playerId] : [...moved[pi].slice(0, at), splitDrag.playerId, ...moved[pi].slice(at)];
     setOverrides(p => ({ ...p, [drillId]: { ...(p[drillId] ?? {}), [String(gi)]: moved.filter(x => x.length > 0) } }));
     setSplitDrag(null);
   }
@@ -336,7 +344,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                           {parts.map((part, pi) => (
                             <div key={pi}
-                              onDragOver={e => e.preventDefault()}
+                              onDragOver={e => { e.preventDefault(); if (e.target === e.currentTarget && splitOver) setSplitOver(null); }}
                               onDrop={() => dropSplit(d.id, gi, pi, parts)}
                               onClick={() => dropSplit(d.id, gi, pi, parts)}
                               style={{ flex: 1, minWidth: 110, border: "1px dashed var(--border)", borderRadius: 6, padding: 5 }}>
@@ -347,14 +355,20 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
                               {part.map(id => (
                                 <div key={id} draggable
                                   onDragStart={() => setSplitDrag({ drillId: d.id, gi, playerId: id })}
+                                  onDragEnd={() => setSplitOver(null)}
+                                  onDragOver={e => { e.preventDefault(); if (splitOver !== id) setSplitOver(id); }}
+                                  onDrop={e => { e.stopPropagation(); dropSplit(d.id, gi, pi, parts, id); }}
                                   role="button" tabIndex={0}
                                   aria-pressed={splitDrag?.playerId === id && splitDrag.drillId === d.id && splitDrag.gi === gi}
                                   onClick={e => {
                                     e.stopPropagation();
-                                    const same = splitDrag?.playerId === id && splitDrag.drillId === d.id && splitDrag.gi === gi;
-                                    setSplitDrag(same ? null : { drillId: d.id, gi, playerId: id });
+                                    const here = splitDrag && splitDrag.drillId === d.id && splitDrag.gi === gi;
+                                    // Someone else picked: tapping a player puts them just above.
+                                    if (here && splitDrag!.playerId !== id) { dropSplit(d.id, gi, pi, parts, id); return; }
+                                    setSplitDrag(here ? null : { drillId: d.id, gi, playerId: id });
                                   }}
                                   style={{ fontSize: 11, color: "var(--text)", borderRadius: 5, padding: "3px 6px", marginBottom: 3, cursor: "grab",
+                                    boxShadow: splitOver === id && splitDrag?.playerId !== id ? "0 -2px 0 0 var(--royal)" : "none",
                                     ...(splitDrag?.playerId === id && splitDrag.drillId === d.id && splitDrag.gi === gi
                                       ? { background: "rgba(26,63,168,0.35)", border: "1px solid var(--royal-light, #93b4ff)", fontWeight: 700 }
                                       : { background: "var(--surface)", border: "1px solid var(--border)" }), ...outStyle(id) }}>
