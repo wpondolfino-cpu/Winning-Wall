@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { supabase } from "../../lib/supabase";
-import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
+import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, markAttendanceTaken, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
 import VideoField from "../shared/VideoField";
 import TagChipPicker from "./TagChipPicker";
 import { gradeFromGradYear } from "../../lib/teamDesigner";
@@ -50,6 +50,12 @@ interface Props {
   };
 }
 
+/** Today as yyyy-mm-dd on this device (practice dates are local dates). */
+function localToday(): string {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+}
+
 export default function PracticeBuilder({ practiceId, onClose, onSaved, startFromTemplate, onUseTemplate, nav }: Props) {
   // While this screen is open, the header ? opens its help.
   useHelpTopic("practicebuilder");
@@ -78,6 +84,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const [loading, setLoading]     = useState(true);
   const [saving, setSaving]       = useState(false);
   const [showAttendance, setShowAttendance] = useState(false);
+  const [completing, setCompleting] = useState(false);
   const [showNewWeek, setShowNewWeek] = useState(false);
   const [newWeekName, setNewWeekName] = useState("");
   const [dragBlockId, setDragBlockId] = useState<string | null>(null);
@@ -886,6 +893,14 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const groupsOk = new Set(practice?.groups_ok_ids ?? []);
   const needsFix = new Set([...absentIds].filter(id => !groupsOk.has(id)));
   const confirmedOut = [...absentIds].filter(id => groupsOk.has(id));
+  async function completeAttendance() {
+    if (!practice) return;
+    setCompleting(true);
+    const { error } = await markAttendanceTaken(practice.id);
+    setCompleting(false);
+    if (error) { alert("Couldn't save: " + error); return; }
+    setPractice({ ...practice, attendance_taken_at: new Date().toISOString() });
+  }
   async function confirmGroups(ids: string[]) {
     if (!practice) return;
     const prev = practice;
@@ -1270,6 +1285,19 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             <button onClick={() => setShowAttendance(s => !s)} style={smallBtn}>
               {showAttendance ? "Hide" : "Show"} attendance ({effectiveAttendees.length} attending)
             </button>
+            {/* Same as Practice Day's button: clears "needs attendance" on the
+                Practices list. Only once it's published and the day has come. */}
+            {practice.status === "published" && practice.practice_date <= localToday() && (
+              <button onClick={completeAttendance} disabled={completing}
+                title={practice.attendance_taken_at ? "Attendance is done. Tap to mark it done again after changes." : "Marks attendance done for this practice"}
+                style={{ ...smallBtn, ...(practice.attendance_taken_at
+                  ? { color: "var(--success-text)", borderColor: "rgba(40,180,80,0.4)" }
+                  : { color: "#fff", background: "var(--royal)", borderColor: "var(--royal)" }) }}>
+                {completing ? "Saving…" : practice.attendance_taken_at
+                  ? `✔ Attendance done ${new Date(practice.attendance_taken_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
+                  : "✔ Complete attendance"}
+              </button>
+            )}
             {undoButton}
           </div>
           {showAttendance && (
