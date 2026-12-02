@@ -30,6 +30,9 @@
 //     { scheduleChanged: { itemId } }       a coach moved or cancelled a
 //                                           practice, game or event -> parents
 //                                           of players on its teams
+//     { practicesDeleted: { practiceIds } } a coach deleted practices ->
+//                                           the program's head coaches (not
+//                                           the one who did it), SQL 229
 //   * Parent portal phase 2 (SQL 223), fixed text too:
 //     { signupSuggested: { signupId } }  a family suggested a sign-up -> coaches
 //     { signupOpened: { signupId } }     a coach opened or approved one -> the
@@ -118,6 +121,7 @@ interface SendPushBody {
   absenceReported?: { absenceIds?: string[] };
   parentAnnouncement?: { announcementId?: string };
   scheduleChanged?: { itemId?: string };
+  practicesDeleted?: { practiceIds?: string[] };
   signupSuggested?: { signupId?: string };
   signupOpened?: { signupId?: string };
   signupUpdate?: { updateId?: string };
@@ -422,6 +426,43 @@ serve(async (req) => {
       title = `📨 New drill from ${from?.name ?? "another team"}`;
       message = `"${drill?.title ?? "A drill"}" was sent to your team. Add it from your Drill Library.`;
       body.url = "/?tab=practicelibrary";
+    } else if (body.practicesDeleted) {
+      // ── A coach deleted practices: tell the head coaches, so a mistake is
+      // caught while it's still in Recently deleted (SQL 229). Checked
+      // against the trash: only practices this caller just deleted.
+      const ids = (Array.isArray(body.practicesDeleted.practiceIds) ? body.practicesDeleted.practiceIds : []).map(String).slice(0, 50);
+      if (!ids.length) return reply({ error: "No practices." }, 400);
+      const { data: gone } = await admin.from("deleted_practices")
+        .select("program_id, practice_date, start_time, roster_ids, is_template, week")
+        .in("practice_id", ids).eq("deleted_by", user.id).gte("deleted_at", tenMinAgo);
+      const rows = (gone ?? []) as any[];
+      if (!rows.length) return reply({ error: "No matching deletes." }, 403);
+      const programId = rows[0].program_id as string;
+      const { data: heads } = await admin.from("program_members").select("user_id")
+        .eq("program_id", programId).eq("status", "active").eq("role", "head_coach").eq("is_test", false);
+      playerIds = [...new Set<string>((heads ?? []).map((m: any) => m.user_id))].filter((id) => id !== user.id);
+      if (!playerIds.length) return reply({ sent: false, reason: "no other head coaches" });
+      const { data: me } = await admin.from("profiles").select("name").eq("id", user.id).maybeSingle();
+      const rosterIds = [...new Set<string>(rows.flatMap((r) => r.roster_ids ?? []))];
+      const { data: teams } = rosterIds.length ? await admin.from("rosters").select("id, name").in("id", rosterIds) : { data: [] };
+      const teamName = new Map(((teams ?? []) as any[]).map((t) => [t.id, t.name]));
+      const describe = (r: any) => {
+        if (r.is_template) return "a practice template";
+        const day = r.practice_date
+          ? new Date(r.practice_date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" })
+          : "a";
+        const who = ((r.roster_ids ?? []) as string[]).map((id) => teamName.get(id)).filter(Boolean).join("/");
+        return `the ${day}${who ? ` ${who}` : ""} practice`;
+      };
+      title = "🗑 Practice deleted";
+      if (rows.length === 1) {
+        message = `${cleanName(me?.name)} deleted ${describe(rows[0])}. If that was a mistake, restore it from Recently deleted on the Practices page.`;
+      } else {
+        const week = rows.find((r) => r.week?.name)?.week?.name;
+        title = `🗑 ${rows.length} practices deleted`;
+        message = `${cleanName(me?.name)} deleted ${rows.length} practices${week ? ` (${String(week).slice(0, 40)})` : ""}. If that was a mistake, restore them from Recently deleted on the Practices page.`;
+      }
+      body.url = "/?tab=practices&trash=1";
     } else {
 
     if (!body.title || !body.message) return reply({ error: "title and message are required" }, 400);
