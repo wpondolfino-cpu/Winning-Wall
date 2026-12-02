@@ -1285,19 +1285,6 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             <button onClick={() => setShowAttendance(s => !s)} style={smallBtn}>
               {showAttendance ? "Hide" : "Show"} attendance ({effectiveAttendees.length} attending)
             </button>
-            {/* Same as Practice Day's button: clears "needs attendance" on the
-                Practices list. Only once it's published and the day has come. */}
-            {practice.status === "published" && practice.practice_date <= localToday() && (
-              <button onClick={completeAttendance} disabled={completing}
-                title={practice.attendance_taken_at ? "Attendance is done. Tap to mark it done again after changes." : "Marks attendance done for this practice"}
-                style={{ ...smallBtn, ...(practice.attendance_taken_at
-                  ? { color: "var(--success-text)", borderColor: "rgba(40,180,80,0.4)" }
-                  : { color: "#fff", background: "var(--royal)", borderColor: "var(--royal)" }) }}>
-                {completing ? "Saving…" : practice.attendance_taken_at
-                  ? `✔ Attendance done ${new Date(practice.attendance_taken_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
-                  : "✔ Complete attendance"}
-              </button>
-            )}
             {undoButton}
           </div>
           {showAttendance && (
@@ -1360,9 +1347,24 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                   })}
                 </div>
               )}
+              {/* Bottom row: Complete attendance (same as Practice Day's button;
+                  clears "needs attendance" on the Practices list, once it's
+                  published and the day has come), then the call-ups. */}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              {practice.status === "published" && practice.practice_date <= localToday() && (
+                <button onClick={completeAttendance} disabled={completing}
+                  title={practice.attendance_taken_at ? "Attendance is done. Tap to mark it done again after changes." : "Marks attendance done for this practice"}
+                  style={{ ...smallBtn, padding: "9px 14px", alignSelf: "stretch", ...(practice.attendance_taken_at
+                    ? { color: "var(--success-text)", borderColor: "rgba(40,180,80,0.4)" }
+                    : { color: "#fff", background: "var(--royal)", borderColor: "var(--royal)" }) }}>
+                  {completing ? "Saving…" : practice.attendance_taken_at
+                    ? `✔ Attendance done ${new Date(practice.attendance_taken_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
+                    : "✔ Complete attendance"}
+                </button>
+              )}
               {rosterIds.length > 1 ? (
                 rosters.filter(r => rosterIds.includes(r.id)).map(r => (
-                  <select key={r.id} onChange={e => { if (e.target.value) addCallUp(e.target.value, r.id); e.target.value = ""; }} style={{ ...inputStyle, marginBottom: 6 }} defaultValue="">
+                  <select key={r.id} onChange={e => { if (e.target.value) addCallUp(e.target.value, r.id); e.target.value = ""; }} style={{ ...inputStyle, flex: "1 1 180px", width: "auto", minWidth: 0 }} defaultValue="">
                     <option value="">+ Call up a player to {r.name}…</option>
                     {players.filter(p => !relevantPlayers.some(x => x.id === p.id) && !calledUpIds.has(p.id)).map(p => (
                       <option key={p.id} value={p.id}>{p.name}</option>
@@ -1370,13 +1372,14 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                   </select>
                 ))
               ) : (
-                <select onChange={e => { if (e.target.value) addCallUp(e.target.value, rosterIds[0]); e.target.value = ""; }} style={inputStyle} defaultValue="">
+                <select onChange={e => { if (e.target.value) addCallUp(e.target.value, rosterIds[0]); e.target.value = ""; }} style={{ ...inputStyle, flex: "1 1 180px", width: "auto", minWidth: 0 }} defaultValue="">
                   <option value="">+ Call up a player…</option>
                   {players.filter(p => !relevantPlayers.some(r => r.id === p.id) && !calledUpIds.has(p.id)).map(p => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
                 </select>
               )}
+              </div>
             </div>
           )}
         </div>
