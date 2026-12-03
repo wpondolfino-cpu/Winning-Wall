@@ -118,7 +118,12 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
     if (teamIndex >= teamsInGroup(splitDrill, groupIndex, groups[groupIndex].member_ids).length
       && teamsInGroup(splitDrill, groupIndex, groups[groupIndex].member_ids)[drag.teamIndex]?.length === 1) return; // already alone
     const g = groups[groupIndex];
-    const parts = teamsInGroup(splitDrill, groupIndex, g.member_ids).map(t => t.filter(id => id !== drag.id));
+    const current = teamsInGroup(splitDrill, groupIndex, g.member_ids);
+    // A repeat player can be on two teams here: only the copy being dragged moves.
+    if (teamIndex < current.length && teamIndex !== drag.teamIndex && current[teamIndex].includes(drag.id)) {
+      setDragPlayer(null); setSaveMsg(`${nameOf(drag.id)} is already on that team.`); return;
+    }
+    const parts = current.map((t, i) => i === drag.teamIndex ? t.filter(id => id !== drag.id) : t);
     // Dropped on "+ New team": a team of one, to fill by dragging.
     if (teamIndex >= parts.length) parts.push([drag.id]);
     else parts[teamIndex] = insertBefore(parts[teamIndex], drag.id, beforeId);
@@ -202,7 +207,12 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   const assignedIds = new Set(groups.flatMap(g => g.member_ids));
   // How many groups each player is in (only above 1 with repeat players on).
   const useCount: Record<string, number> = {};
-  groups.forEach(g => g.member_ids.forEach(id => { useCount[id] = (useCount[id] ?? 0) + 1; }));
+  // With teams in each group, a player can also be in two teams of one
+  // group (repeat players), so count team spots there.
+  groups.forEach((g, gi) => {
+    const spots = teamRule !== "none" ? teamsInGroup(splitDrill, gi, g.member_ids).flat() : g.member_ids;
+    spots.forEach(id => { useCount[id] = (useCount[id] ?? 0) + 1; });
+  });
   const hasRepeats = Object.values(useCount).some(n => n > 1);
   const maxUse = Math.max(0, ...Object.values(useCount));
   useEffect(() => { if (hasRepeats) setRepeat(true); }, [hasRepeats]);
@@ -412,12 +422,45 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
    * the card). Everyone else stays put.
    */
   async function handleDrop(to: string | null, toTeam?: number, beforeId?: string) {
+    const pickedTeam = dragTeam;
     setDragTeam(null); setDropAt(null);
     if (!dragPlayer) return;
     const { id: playerId } = dragPlayer;
     let from = dragPlayer.from;
     if (from === to) { setDragPlayer(null); return; }
     const isTryout = Boolean(tryoutIds?.has(playerId));
+    // Repeat players with teams: a copy can go on another team of a group
+    // they're already in (only the team lists change, not who's in the group).
+    if (repeat && to && from === null && teamRule !== "none" && groupsRef.current.find(g => g.id === to)?.member_ids.includes(playerId)) {
+      const gi = groupsRef.current.findIndex(g => g.id === to);
+      const next = frozenTeams(groupsRef.current, teamRule, teamN, overridesRef.current);
+      const parts = (next[String(gi)] ?? []).map(t => [...t]);
+      setDragPlayer(null);
+      if (toTeam != null && toTeam >= parts.length) parts.push([playerId]);        // "+ New team"
+      else {
+        const t = toTeam != null ? toTeam : parts.findIndex(x => !x.includes(playerId));
+        if (t < 0 || parts[t].includes(playerId)) { setSaveMsg(`${nameOf(playerId)} is already on that team.`); return; }
+        parts[t] = insertBefore(parts[t], playerId, beforeId);
+      }
+      next[String(gi)] = parts;
+      await writeOverrides(next);
+      onChanged(); flashSaved();
+      return;
+    }
+    // Taking one team copy of a repeat player back to the bench: they stay
+    // on their other team in this group.
+    if (to === null && from && pickedTeam && teamRule !== "none") {
+      const gi = groupsRef.current.findIndex(g => g.id === from);
+      const next = frozenTeams(groupsRef.current, teamRule, teamN, overridesRef.current);
+      const parts = next[String(gi)] ?? [];
+      if (parts.filter(t => t.includes(playerId)).length > 1) {
+        next[String(gi)] = parts.map((t, i) => i === pickedTeam.teamIndex ? t.filter(x => x !== playerId) : t).filter(t => t.length > 0);
+        setDragPlayer(null);
+        await writeOverrides(next);
+        onChanged(); flashSaved();
+        return;
+      }
+    }
     // Already in that group: nothing to do.
     if (to && groupsRef.current.find(g => g.id === to)?.member_ids.includes(playerId)) {
       setDragPlayer(null);
