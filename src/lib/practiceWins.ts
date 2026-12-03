@@ -4,7 +4,10 @@ import { supabase } from "./supabase";
 export interface PracticeWin {
   id: string;
   practice_id: string;
-  player_id: string;
+  /** The account that won. Null for a tryout pool kid with no account yet (SQL 226). */
+  player_id: string | null;
+  /** The tryout pool kid that won, on a tryout practice. */
+  tryout_player_id?: string | null;
   drill_name: string | null;
   logged_by: string;
   created_at: string;
@@ -29,6 +32,34 @@ export async function logPracticeWin(practiceId: string, playerIds: string[], dr
     drill_name: drillName.trim() || null,
     logged_by: user.id,
   }));
+  const { data, error } = await supabase.from("practice_wins").insert(rows).select();
+  if (error) throw error;
+  return data ?? [];
+}
+
+/**
+ * Logs one win per winner. A winner is an account, a tryout pool kid, or
+ * both (a pool kid with a linked account). A pool kid's account-less
+ * wins move onto their account when they link one (SQL 226).
+ */
+export async function logPracticeWinsFor(
+  practiceId: string,
+  winners: { player_id: string | null; tryout_player_id: string | null }[],
+  drillName: string,
+): Promise<PracticeWin[]> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+  const rows = winners
+    .filter(w => w.player_id || w.tryout_player_id)
+    .map(w => ({
+      practice_id: practiceId,
+      player_id: w.player_id,
+      // Only sent when there is one, so this still works before SQL 226.
+      ...(w.tryout_player_id ? { tryout_player_id: w.tryout_player_id } : {}),
+      drill_name: drillName.trim() || null,
+      logged_by: user.id,
+    }));
+  if (!rows.length) return [];
   const { data, error } = await supabase.from("practice_wins").insert(rows).select();
   if (error) throw error;
   return data ?? [];
@@ -64,7 +95,7 @@ export async function getPracticeWinStandings(periodStart?: Date, periodEnd?: Da
   if (playersErr) throw playersErr;
 
   const counts = new Map<string, number>();
-  (wins ?? []).forEach(w => counts.set(w.player_id, (counts.get(w.player_id) ?? 0) + 1));
+  (wins ?? []).forEach(w => { if (w.player_id) counts.set(w.player_id, (counts.get(w.player_id) ?? 0) + 1); });
 
   return (players ?? [])
     .map(p => ({ player_id: p.id, name: p.name, home_roster_id: p.home_roster_id, wins: counts.get(p.id) ?? 0 }))
