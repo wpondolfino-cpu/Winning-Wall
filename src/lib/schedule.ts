@@ -37,6 +37,8 @@ export interface ScheduleItem {
   rosterIds?: string[];
   /** Practices only: the coach's expected end, if they've set one. */
   expectedEndTime?: string | null;
+  /** Practices only: per-team start / end on a combined practice (SQL 231). */
+  teamTimes?: Record<string, { start?: string | null; end?: string | null }> | null;
   /** Games only: which of the optional features this game uses. */
   trackStats?: boolean;
   usesScoutSheet?: boolean;
@@ -68,7 +70,8 @@ export interface ScheduleWeek {
 export async function getSchedule(seasonId: string | null, opts: { playerVisibleOnly?: boolean } = {}): Promise<ScheduleWeek[]> {
   const [weeksRes, practicesRes, gamesRes, eventsRes, sheetsRes] = await Promise.all([
     supabase.from("practice_weeks").select("*").order("start_date", { ascending: true, nullsFirst: false }),
-    supabase.from("practices").select("id, practice_date, start_time, expected_end_time, week_id, status, roster_ids, is_tryout, schedule_note").eq("is_template", false),
+    // "*" so the page still loads before SQL 231 adds team_times.
+    supabase.from("practices").select("*").eq("is_template", false),
     supabase.from("games").select("id, game_date, tip_time, location, opponent, home_away, week_id, final_score_us, final_score_them, status, gameday_sheet_id, bus_time, roster_id, track_stats, uses_scout_sheet, uses_play_sheet, schedule_note"),
     supabase.from("schedule_events").select("*"),
     supabase.from("scout_sheets").select("game_id, status"),
@@ -95,6 +98,7 @@ export async function getSchedule(seasonId: string | null, opts: { playerVisible
       subtitle: "", week_id: p.week_id, published: p.status === "published",
       rosterIds: p.roster_ids ?? [],
       expectedEndTime: p.expected_end_time ?? null,
+      teamTimes: p.team_times ?? null,
       note: p.schedule_note ?? null,
     });
   }

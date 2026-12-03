@@ -73,6 +73,8 @@ export interface Practice {
   week_id: string | null;
   practice_date: string;
   start_time: string; // "HH:MM:SS"
+  /** Per-team start / end on a combined practice (SQL 231). A team with no entry uses start_time / expected_end_time. */
+  team_times?: TeamTimes | null;
   /** Coach-set, for parents. Wins over the end worked out from the blocks. */
   expected_end_time?: string | null;
   roster_ids: string[];
@@ -393,6 +395,42 @@ export function lastNameKey(name: string): string {
 // claim to. That SQL function decides who may SEE a practice's plan, and
 // deliberately keeps absent players in — a player off sick should still
 // be able to read what they missed. Same inputs, different question.
+// ── Team times on a combined practice (SQL 231) ─────────────
+export type TeamTimes = Record<string, { start?: string | null; end?: string | null }>;
+type Timed = { start_time: string; expected_end_time?: string | null; team_times?: TeamTimes | null; roster_ids: string[] };
+const hm = (t: string | null | undefined) => (t ? t.slice(0, 5) : null);
+/** 3:30 PM */
+export function clock12(t: string | null | undefined): string {
+  if (!t) return "";
+  const [h, m] = t.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+/** A team's start and end at this practice (its own, else the practice's). */
+export function teamTime(p: Timed, rosterId: string | null | undefined): { start: string; end: string | null } {
+  const t = rosterId ? p.team_times?.[rosterId] : undefined;
+  return { start: hm(t?.start) ?? hm(p.start_time) ?? "", end: hm(t?.end) ?? hm(p.expected_end_time) };
+}
+/** The time for the first of these teams that's in the practice (home first). */
+export function myTeamTime(p: Timed, myTeams: string[]): { start: string; end: string | null; team: string | null } {
+  const team = myTeams.find(id => p.roster_ids.includes(id)) ?? null;
+  return { ...teamTime(p, team), team };
+}
+/** Whether the teams of this practice don't all share one start and end. */
+export function hasTeamTimes(p: Timed): boolean {
+  if (p.roster_ids.length < 2) return false;
+  const all = p.roster_ids.map(id => teamTime(p, id));
+  return all.some(t => t.start !== all[0].start || t.end !== all[0].end);
+}
+/** "Varsity 3:00 PM · JV 3:30–5:00 PM", or null when every team shares the practice's time. */
+export function teamTimesLabel(p: Timed, rosters: { id: string; name: string }[]): string | null {
+  if (!hasTeamTimes(p)) return null;
+  return p.roster_ids.map(id => {
+    const t = teamTime(p, id);
+    const name = rosters.find(r => r.id === id)?.name ?? "Team";
+    return `${name} ${clock12(t.start)}${t.end ? `–${clock12(t.end)}` : ""}`;
+  }).join(" · ");
+}
+
 // ── Swing players (SQL 230) ─────────────────────────────────
 // A player has one home team and can also play for others
 // (extra_roster_ids). On those teams they're expected at practices and
@@ -1115,7 +1153,7 @@ export async function createPractice(input: {
   return { id: data?.id ?? null, error: error?.message ?? null };
 }
 
-export async function updatePractice(id: string, patch: Partial<Pick<Practice, "practice_date" | "start_time" | "roster_ids" | "week_id">>): Promise<{ error: string | null }> {
+export async function updatePractice(id: string, patch: Partial<Pick<Practice, "practice_date" | "start_time" | "roster_ids" | "week_id" | "team_times">>): Promise<{ error: string | null }> {
   const { error } = await supabase.from("practices").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
   return { error: error?.message ?? null };
 }
@@ -1630,6 +1668,10 @@ export async function duplicatePractice(id: string, newDate: string): Promise<{ 
     week_id: original.week_id,
   });
   if (createErr || !newId) return { id: null, error: createErr };
+  // Team start / end times come along (SQL 231).
+  if (original.team_times && Object.keys(original.team_times).length) {
+    await supabase.from("practices").update({ team_times: original.team_times }).eq("id", newId);
+  }
 
   await copyPracticeContents(id, newId, { withPeople: true });
   return { id: newId, error: null };
@@ -2809,6 +2851,8 @@ export interface PrintBlock {
 }
 export interface PrintPractice {
   id: string; practice_date: string; start_time: string; rosterNames: string[]; blocks: PrintBlock[];
+  /** "Varsity 3:00 PM · JV 3:30–5:00 PM" when teams have their own times (SQL 231). */
+  teamTimes?: string | null;
   /**
    * Every drill the practice uses, once each, in practice order, with its
    * Drill Library description -- the back page of the printout, for a
@@ -3145,6 +3189,7 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
     practice_date: practice.practice_date,
     start_time: practice.start_time,
     rosterNames: practice.roster_ids.map(id => rosterNameById[id]).filter(Boolean) as string[],
+    teamTimes: teamTimesLabel(practice, Object.entries(rosterNameById).map(([id, name]) => ({ id, name: String(name) }))),
     blocks: blockPrintData,
     drillDescriptions: descOrder.map(id => ({
       title: drillTitleById[id] ?? "Untitled drill",

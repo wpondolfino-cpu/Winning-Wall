@@ -389,7 +389,7 @@ export default function PracticeOnePage({ practice: p, pageW, pageH, formatDate,
       <div ref={inchRef} aria-hidden style={{ position: "absolute", visibility: "hidden", width: "1in", height: 0 }} />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", borderBottom: "2.5px solid #111", paddingBottom: "0.2em", marginBottom: "0.5em" }}>
         <div style={{ fontSize: "1.55em", fontWeight: 700 }}>{formatDate(p.practice_date)}</div>
-        <div style={{ color: "#444" }}>{formatClock(p.start_time)} · {p.rosterNames.join(", ") || "No team set"}</div>
+        <div style={{ color: "#444" }}>{p.teamTimes ?? `${formatClock(p.start_time)} · ${p.rosterNames.join(", ") || "No team set"}`}</div>
       </div>
 
       <div data-cols style={{ display: "grid", gridTemplateColumns: `${fit.split}% minmax(0, 1fr)`, gap: "0 1em", alignItems: "start" }}>

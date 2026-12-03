@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { supabase } from "../../lib/supabase";
-import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, notifyPracticesDeleted, practiceTeamOf, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, markAttendanceTaken, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
+import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, notifyPracticesDeleted, practiceTeamOf, clock12, type TeamTimes, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, markAttendanceTaken, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
 import VideoField from "../shared/VideoField";
 import TagChipPicker from "./TagChipPicker";
 import { gradeFromGradYear } from "../../lib/teamDesigner";
@@ -85,6 +85,16 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const [saving, setSaving]       = useState(false);
   const [showAttendance, setShowAttendance] = useState(false);
   const [completing, setCompleting] = useState(false);
+  // Per-team start / end on a combined practice (SQL 231).
+  const [teamTimes, setTeamTimes] = useState<TeamTimes>({});
+  function setTeamTime(rosterId: string, which: "start" | "end", value: string) {
+    const cur = { ...(teamTimes[rosterId] ?? {}) };
+    if (value) cur[which] = value; else delete cur[which];
+    const next: TeamTimes = { ...teamTimes };
+    if (cur.start || cur.end) next[rosterId] = cur; else delete next[rosterId];
+    setTeamTimes(next);
+    autosaveMeta({ team_times: next });
+  }
   const [showNewWeek, setShowNewWeek] = useState(false);
   const [newWeekName, setNewWeekName] = useState("");
   const [dragBlockId, setDragBlockId] = useState<string | null>(null);
@@ -275,6 +285,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
         // Templates are saved with a 00:00 placeholder start; show a normal
         // afternoon start so the block clock times read sensibly.
         const st = pr.start_time.slice(0, 5);
+        setTeamTimes(pr.team_times ?? {});
         setDate(pr.practice_date); setStartTime((pr as any).is_template && st === "00:00" ? "14:30" : st); setExpectedEnd(pr.expected_end_time?.slice(0, 5) ?? "");
         setRosterIds(pr.roster_ids); setWeekId(pr.week_id);
         const ov = await getAttendanceOverrides(pr.id);
@@ -342,7 +353,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   // practice already exists — matches how every other edit in this
   // builder behaves, so there's nothing left that only saves on a
   // manual button click.
-  async function autosaveMeta(patch: Partial<Pick<Practice, "practice_date" | "start_time" | "expected_end_time" | "roster_ids" | "week_id">>) {
+  async function autosaveMeta(patch: Partial<Pick<Practice, "practice_date" | "start_time" | "expected_end_time" | "roster_ids" | "week_id" | "team_times">>) {
     if (!practice) return; // brand-new practice — needs "Create practice" first
     const { error } = await updatePractice(practice.id, patch);
     if (error) alert("Couldn't save: " + error);
@@ -992,6 +1003,25 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   // ── Derived display data ────────────────────────────────────
 
   const timedBlocks = practice ? computeBlockTimes(startTime + ":00", blocks) : [];
+  // "JV arrives 3:30" / "JV leaves 5:00" on the block where it happens (SQL 231).
+  const teamMarks: Record<number, { team: string; kind: "arrives" | "leaves"; at: string }[]> = {};
+  if (practice && rosterIds.length > 1 && startTime) {
+    const mins = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+    let cursor = mins(startTime);
+    const spans = blocks.map(b => { const a = cursor; cursor += b.duration_minutes || 0; return [a, cursor] as const; });
+    const place = (at: string, team: string, kind: "arrives" | "leaves") => {
+      const m = mins(at);
+      let i = spans.findIndex(([a, z]) => m >= a && m < z);
+      if (i < 0 && kind === "leaves") i = spans.findIndex(([, z]) => m === z);
+      if (i < 0) return;
+      (teamMarks[i] = teamMarks[i] ?? []).push({ team, kind, at: clock12(at) });
+    };
+    for (const r of rosters.filter(x => rosterIds.includes(x.id))) {
+      const t = teamTimes[r.id];
+      if (t?.start && t.start !== startTime) place(t.start, r.name, "arrives");
+      if (t?.end && t.end !== expectedEnd) place(t.end, r.name, "leaves");
+    }
+  }
   const total = totalDurationMinutes(blocks);
   const colTotals = columnTotals(blocks, segByBlock, rosterIds);
   const colValues = Object.values(colTotals);
@@ -1220,6 +1250,33 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             ))}
           </div>
         </div>
+        {rosterIds.length > 1 && (
+          <div style={{ flexBasis: "100%", order: 10, border: "1px solid var(--border)", borderRadius: 9, padding: "8px 10px" }}>
+            <div style={{ ...fieldLabel, marginBottom: 2 }}>Team times <span style={{ fontWeight: 400 }}>(optional)</span></div>
+            <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>
+              For teams that arrive or leave at different times. Blank uses the start time and expected end above. Block times run from the start time.
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {rosters.filter(r => rosterIds.includes(r.id)).map(r => (
+                <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ width: 90, fontSize: 12.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: r.color, display: "inline-block" }} />{r.name}
+                  </span>
+                  <label style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
+                    Starts
+                    <input type="time" value={teamTimes[r.id]?.start ?? ""} onChange={e => setTeamTime(r.id, "start", e.target.value)}
+                      style={{ ...inputStyle, width: 120, padding: "5px 8px" }} />
+                  </label>
+                  <label style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
+                    Ends
+                    <input type="time" value={teamTimes[r.id]?.end ?? ""} onChange={e => setTeamTime(r.id, "end", e.target.value)}
+                      style={{ ...inputStyle, width: 120, padding: "5px 8px" }} />
+                  </label>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <div style={{ minWidth: 200 }}>
           <div style={fieldLabel}>Week</div>
           {!showNewWeek ? (
@@ -1469,6 +1526,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                         <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 700, color: "var(--gold-text)", whiteSpace: "nowrap" }}>
                           <span style={{ color: "var(--muted)" }}>⠿</span> {block.start}–{block.end}{block.water_break ? " 💧" : ""}
                         </div>
+                        {teamMarks[blockIndex]?.map((m, i) => (
+                          <div key={i} style={{ fontSize: 10.5, fontWeight: 700, color: m.kind === "arrives" ? "var(--success-text)" : "var(--amber-text)", marginTop: 2, whiteSpace: "nowrap" }}>
+                            {m.kind === "arrives" ? "→" : "←"} {m.team} {m.kind} {m.at}
+                          </div>
+                        ))}
                         <div style={{ display: "flex", gap: 4, alignItems: "center", marginTop: 4 }}>
                           <input type="number" min={1}
                             value={blockDurationDrafts[block.id] ?? String(block.duration_minutes)}

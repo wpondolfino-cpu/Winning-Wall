@@ -10,7 +10,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import PracticePlanView from "./PracticePlanView";
 import PracticeTrash from "./PracticeTrash";
 import { uncoveredCounts } from "../../lib/practicePlan";
-import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, notifyPracticesDeleted, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
+import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, notifyPracticesDeleted, teamTimesLabel, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
 import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/pdfDataExport";
 import { inputStyle } from "../../lib/inputStyle";
 import PracticeBuilder from "./PracticeBuilder";
@@ -720,6 +720,7 @@ export default function PracticeWeeksList(props: Props) {
                               onClick={e => e.stopPropagation()}
                               onChange={() => toggleSelectForPrint(p.id)} />
                             <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>{formatDate(p.practice_date)} @ {time12(p.start_time)}</div>
+                            {(() => { const lbl = teamTimesLabel(p, activeRosters); return lbl ? <span style={{ fontSize: 11, color: "var(--muted)" }}>{lbl}</span> : null; })()}
                             <span style={{
                               fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5, whiteSpace: "nowrap",
                               background: p.status === "published" ? "rgba(40,180,80,0.15)" : "rgba(240,192,64,0.12)",

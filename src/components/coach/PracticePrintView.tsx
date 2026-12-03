@@ -369,7 +369,7 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
             <div style={{ borderBottom: "3px solid #111", paddingBottom: 10, marginBottom: 16 }}>
               <div style={{ fontSize: 22, fontWeight: 700 }}>{formatDate(p.practice_date)}</div>
               <div style={{ fontSize: 14, color: "#444" }}>
-                Start: {formatClock(p.start_time)} &nbsp;·&nbsp; {p.rosterNames.join(", ") || "No team set"}
+                {p.teamTimes ? p.teamTimes : <>Start: {formatClock(p.start_time)} &nbsp;·&nbsp; {p.rosterNames.join(", ") || "No team set"}</>}
               </div>
             </div>
 

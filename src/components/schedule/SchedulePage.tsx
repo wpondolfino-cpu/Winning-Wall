@@ -20,6 +20,7 @@ import QuickGameEditor from "./QuickGameEditor";
 import { supabase } from "../../lib/supabase";
 import EventEditor from "./EventEditor";
 import PracticeSchedulePlayerView from "../PracticeSchedulePlayerView";
+import { hasTeamTimes, teamTimesLabel, myTeamTime, teamTime, clock12 } from "../../lib/practicePlanner";
 import { getGameDaySheets, GameDaySheet } from "../../lib/gameDaySheets";
 import ScheduleImport from "./ScheduleImport";
 import { getOpponents } from "../../lib/scoutSheets";
@@ -67,6 +68,21 @@ function tint(hex: string | undefined, alpha: number): string {
 }
 
 export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpenTab }: Props) {
+  /**
+   * A combined practice whose teams have their own times: coaches see each
+   * team's ("Varsity 3:00 PM · JV 3:30–5:00 PM"); a player sees their own
+   * team's, and when the others start. Null when there's nothing special.
+   */
+  const practiceTimes = (item: ScheduleItem): string | null => {
+    const p = { start_time: item.time ?? "", expected_end_time: item.expectedEndTime ?? null, team_times: item.teamTimes ?? null, roster_ids: item.rosterIds ?? [] };
+    if (!hasTeamTimes(p)) return null;
+    if (role !== "player") return teamTimesLabel(p, rosters);
+    const mine = myTeamTime(p, [homeRosterId, ...(extraRosterIds ?? [])].filter(Boolean) as string[]);
+    if (!mine.team) return null;
+    const others = p.roster_ids.filter(id => id !== mine.team && teamTime(p, id).start !== mine.start)
+      .map(id => `${rosters.find(r => r.id === id)?.name ?? "Team"} ${clock12(teamTime(p, id).start)}`);
+    return `${clock12(mine.start)}${mine.end ? `–${clock12(mine.end)}` : ""}${others.length ? ` (${others.join(", ")})` : ""}`;
+  };
   const isCoach = role === "coach" || role === "admin";
   const [weeks, setWeeks] = useState<ScheduleWeek[]>([]);
   const [showExport, setShowExport] = useState(false);
@@ -594,7 +610,10 @@ export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpe
                       {item.busTime && (
                         <span style={{ color: "var(--gold-text)", fontWeight: 700 }}>Bus {fmtTime(item.busTime)}</span>
                       )}
-                      {item.time ? (
+                      {item.kind === "practice" && item.time && practiceTimes(item) ? (
+                        // Teams on a combined practice with their own times (SQL 231).
+                        <span style={{ color: "var(--text)", fontWeight: 600 }}>{practiceTimes(item)}</span>
+                      ) : item.time ? (
                         <span style={{ color: item.busTime ? "var(--muted)" : "var(--text)", fontWeight: item.busTime ? 400 : 600 }}>
                           {item.busTime ? `Tip ${fmtTime(item.time)}` : fmtTime(item.time)}
                         </span>

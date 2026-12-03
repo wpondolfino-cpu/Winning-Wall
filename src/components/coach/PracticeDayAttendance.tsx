@@ -22,7 +22,7 @@ import {
   Roster, Practice, AttendanceOverride,
   getRosters, getPractice, getAttendanceOverrides, setAttendanceOverride,
   clearAttendanceOverride, markAttendanceTaken, lastNameKey,
-  setAbsenceExcused, countGroupsHolding, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer, practiceTeamOf } from "../../lib/practicePlanner";
+  setAbsenceExcused, countGroupsHolding, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer, practiceTeamOf, teamTimesLabel } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; }
 
@@ -158,6 +158,7 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
         <div>
           <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 20, color: "var(--title)", letterSpacing: 1 }}>Practice day</div>
           <div style={{ fontSize: 13, color: "var(--muted)" }}>{formatDate(practice.practice_date)} @ {time12(practice.start_time)}</div>
+          {teamTimesLabel(practice, rosters) && <div style={{ fontSize: 12, color: "var(--muted)" }}>{teamTimesLabel(practice, rosters)}</div>}
         </div>
         <button onClick={onClose} style={secondaryBtn}>Close</button>
       </div>

@@ -62,7 +62,7 @@ export default function PracticeSchedulePlayerView({ homeRosterId, practiceId }:
     <div style={{ maxWidth: 500, margin: "0 auto" }}>
       <div style={{ borderBottom: "2px solid var(--border)", paddingBottom: 10, marginBottom: 16 }}>
         <div style={{ fontSize: 18, fontWeight: 700 }}>{formatDate(practice.practice_date)}</div>
-        <div style={{ fontSize: 13, color: "var(--muted)" }}>Starts {formatClock(practice.start_time)}</div>
+        <div style={{ fontSize: 13, color: "var(--muted)" }}>{practice.teamTimes ?? `Starts ${formatClock(practice.start_time)}`}</div>
       </div>
 
       {practice.blocks.map((b, bi) => (
