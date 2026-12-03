@@ -2020,6 +2020,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
       {groupingTarget && (
         <GroupingEditor
           drill={groupingTarget.drill}
+          teams={groupingTarget.segment.scope_type === "roster" || isTryout ? [] : rosters.filter(r => rosterIds.includes(r.id)).map(r => ({ id: r.id, name: r.name }))}
           attendees={(() => {
             const base = groupingTarget.segment.scope_type === "roster" && groupingTarget.segment.roster_id
               ? effectiveAttendees.filter(p => practiceTeamOf(p, rosterIds) === groupingTarget.segment.roster_id)
