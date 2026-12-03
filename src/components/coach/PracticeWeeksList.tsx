@@ -430,7 +430,7 @@ export default function PracticeWeeksList(props: Props) {
         </div>
       )}
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 20, color: "var(--title)", letterSpacing: 1 }}>Practices</div>
           <div style={{ display: "inline-flex", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden" }}>
@@ -443,7 +443,7 @@ export default function PracticeWeeksList(props: Props) {
             ))}
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="pw-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
           {showTrash && <PracticeTrash rosters={[...activeRosters, ...archivedRosters]} onClose={() => setShowTrash(false)} onRestored={() => load()} />}
           {selectedForPrint.size > 0 && (
             <button onClick={() => setPrintIds(Array.from(selectedForPrint))} style={secondaryBtn}>
@@ -719,8 +719,11 @@ export default function PracticeWeeksList(props: Props) {
                             <input type="checkbox" checked={selectedForPrint.has(p.id)}
                               onClick={e => e.stopPropagation()}
                               onChange={() => toggleSelectForPrint(p.id)} />
-                            <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>{formatDate(p.practice_date)} @ {time12(p.start_time)}</div>
-                            {(() => { const lbl = teamTimesLabel(p, activeRosters); return lbl ? <span style={{ fontSize: 11, color: "var(--muted)" }}>{lbl}</span> : null; })()}
+                            {/* Team times go under the date, not beside it, so a phone row doesn't squeeze. */}
+                            <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                              <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>{formatDate(p.practice_date)} @ {time12(p.start_time)}</div>
+                              {(() => { const lbl = teamTimesLabel(p, activeRosters); return lbl ? <span style={{ fontSize: 11, color: "var(--muted)", marginTop: 1 }}>{lbl}</span> : null; })()}
+                            </div>
                             <span style={{
                               fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5, whiteSpace: "nowrap",
                               background: p.status === "published" ? "rgba(40,180,80,0.15)" : "rgba(240,192,64,0.12)",

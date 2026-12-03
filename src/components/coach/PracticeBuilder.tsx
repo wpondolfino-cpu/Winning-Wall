@@ -1256,22 +1256,20 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>
               For teams that arrive or leave at different times. Blank uses the start time and expected end above. Block times run from the start time.
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {/* One line per team: name, start, end (headed once, so it fits a phone). */}
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(60px, auto) minmax(0, 140px) minmax(0, 140px)", columnGap: 8, rowGap: 6, alignItems: "center" }}>
+              <span />
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>Starts</span>
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>Ends</span>
               {rosters.filter(r => rosterIds.includes(r.id)).map(r => (
-                <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span style={{ width: 90, fontSize: 12.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: r.color, display: "inline-block" }} />{r.name}
+                <div key={r.id} style={{ display: "contents" }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: r.color, display: "inline-block", flexShrink: 0 }} />{r.name}
                   </span>
-                  <label style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
-                    Starts
-                    <input type="time" value={teamTimes[r.id]?.start ?? ""} onChange={e => setTeamTime(r.id, "start", e.target.value)}
-                      style={{ ...inputStyle, width: 120, padding: "5px 8px" }} />
-                  </label>
-                  <label style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
-                    Ends
-                    <input type="time" value={teamTimes[r.id]?.end ?? ""} onChange={e => setTeamTime(r.id, "end", e.target.value)}
-                      style={{ ...inputStyle, width: 120, padding: "5px 8px" }} />
-                  </label>
+                  <input type="time" aria-label={`${r.name} starts`} value={teamTimes[r.id]?.start ?? ""} onChange={e => setTeamTime(r.id, "start", e.target.value)}
+                    style={{ ...inputStyle, width: "100%", minWidth: 0, boxSizing: "border-box", padding: "6px 8px" }} />
+                  <input type="time" aria-label={`${r.name} ends`} value={teamTimes[r.id]?.end ?? ""} onChange={e => setTeamTime(r.id, "end", e.target.value)}
+                    style={{ ...inputStyle, width: "100%", minWidth: 0, boxSizing: "border-box", padding: "6px 8px" }} />
                 </div>
               ))}
             </div>
