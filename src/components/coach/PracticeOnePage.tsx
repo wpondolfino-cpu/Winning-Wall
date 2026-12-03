@@ -44,7 +44,12 @@ function groupTag(label: string, i: number) {
   if (m) return m[1];
   if (/^Group \d+$/.test(label)) return groupLetter(i);
   if (label === "At this station" || label === "Group") return "";
-  return label;
+  // Team names from "By team" groups, shortened so the names get the room.
+  return label
+    .replace(/\bjunior varsity\b/i, "JV")
+    .replace(/\bvarsity\b/i, "Var")
+    .replace(/\bfreshmen\b|\bfreshman\b/i, "Fr")
+    .replace(/^(boys|girls)\s+/i, "");
 }
 const isLetter = (t: string) => /^[A-Z]{1,2}$/.test(t);
 const extraLabel = (label: string | null | undefined) =>
