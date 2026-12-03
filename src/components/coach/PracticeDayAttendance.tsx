@@ -22,10 +22,9 @@ import {
   Roster, Practice, AttendanceOverride,
   getRosters, getPractice, getAttendanceOverrides, setAttendanceOverride,
   clearAttendanceOverride, markAttendanceTaken, lastNameKey,
-  setAbsenceExcused, countGroupsHolding, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer,
-} from "../../lib/practicePlanner";
+  setAbsenceExcused, countGroupsHolding, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer, practiceTeamOf } from "../../lib/practicePlanner";
 
-interface PlayerLite { id: string; name: string; home_roster_id: string | null; }
+interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; }
 
 interface Props {
   practiceId: string;
@@ -50,7 +49,7 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
     const [p, allRosters, { data: allPlayers }, ov] = await Promise.all([
       getPractice(practiceId),
       getRosters(),
-      supabase.from("profiles").select("id,name,home_roster_id").eq("role", "player"),
+      supabase.from("profiles").select("id,name,home_roster_id,extra_roster_ids").eq("role", "player"),
       getAttendanceOverrides(practiceId),
     ]);
     setPractice(p);
@@ -146,7 +145,9 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
   }
 
   // Every player not on any of this practice's rosters is a candidate to call up, per roster section.
-  const callUpCandidates = players.filter(p => !rosters.some(r => r.id === p.home_roster_id));
+  // (A swing player is already on these teams, so isn't a call-up.)
+  const practiceTeams = rosters.map(r => r.id);
+  const callUpCandidates = players.filter(p => practiceTeamOf(p, practiceTeams) === null);
 
   let totalAttending = 0;
   let totalRoster = 0;
@@ -171,7 +172,8 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
 
       {rosters.map(roster => {
         const base = players
-          .filter(p => p.home_roster_id === roster.id)
+          // Home team, or a team they swing to (listed once, under home if both are here).
+          .filter(p => practiceTeamOf(p, practiceTeams) === roster.id)
           .sort((a, b) => lastNameKey(a.name).localeCompare(lastNameKey(b.name)));
         const rosterCallUps = callUps
           .filter(o => o.called_up_to_roster_id === roster.id)
@@ -283,7 +285,7 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
       {(() => {
         if (!pool.length) return null;
         const above = new Set<string>([
-          ...players.filter(p => rosters.some(r => r.id === p.home_roster_id)).map(p => p.id),
+          ...players.filter(p => practiceTeamOf(p, practiceTeams) !== null).map(p => p.id),
           ...callUps.map(o => o.player_id),
         ]);
         const nameOf = new Map(players.map(p => [p.id, p.name]));

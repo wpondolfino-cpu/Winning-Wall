@@ -90,7 +90,9 @@ export default function AnnouncementPanel({ isAdmin, coachId, coachName }: Props
     } else try {
       let target: Record<string, unknown> = toEveryProgram ? { allPrograms: true } : { allPlayers: true };
       if (!toEveryProgram && rosterIds.length) {
-        const { data: kids } = await supabase.from("profiles").select("id").eq("role", "player").in("home_roster_id", rosterIds);
+        // Home team or a team they swing to (SQL 230).
+        const { data: kids } = await supabase.from("profiles").select("id").eq("role", "player")
+          .or(`home_roster_id.in.(${rosterIds.join(",")}),extra_roster_ids.ov.{${rosterIds.join(",")}}`);
         target = { playerIds: ((kids ?? []) as any[]).map(k => k.id) };
       }
       const { data, error } = (target.playerIds as string[] | undefined)?.length === 0

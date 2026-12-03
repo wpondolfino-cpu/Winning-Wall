@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { supabase } from "../../lib/supabase";
-import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, notifyPracticesDeleted, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, markAttendanceTaken, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
+import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, notifyPracticesDeleted, practiceTeamOf, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, markAttendanceTaken, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
 import VideoField from "../shared/VideoField";
 import TagChipPicker from "./TagChipPicker";
 import { gradeFromGradYear } from "../../lib/teamDesigner";
@@ -31,7 +31,7 @@ import PracticeCoverList from "../quizzes/PracticeCoverList";
 import NotesBox from "./NotesBox";
 import type { PracticeDrillLibraryDrill } from "../../lib/practicePlanner";
 
-interface PlayerLite { id: string; name: string; home_roster_id: string | null; grade?: number | null; }
+interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; grade?: number | null; }
 
 interface Props {
   practiceId?: string;   // omit to create a new practice
@@ -263,8 +263,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     if (!practiceId && w.length > 0) setWeekId(prev => prev ?? w[0].id);
 
     // Grade comes from the grad year, for splitting groups by grade.
-    const { data: p } = await supabase.from("profiles").select("id,name,home_roster_id,graduation_year").eq("role", "player");
-    setPlayers(((p ?? []) as any[]).map(x => ({ id: x.id, name: x.name, home_roster_id: x.home_roster_id, grade: gradeFromGradYear(x.graduation_year ?? null) })));
+    const { data: p } = await supabase.from("profiles").select("id,name,home_roster_id,extra_roster_ids,graduation_year").eq("role", "player");
+    setPlayers(((p ?? []) as any[]).map(x => ({ id: x.id, name: x.name, home_roster_id: x.home_roster_id, extra_roster_ids: x.extra_roster_ids ?? [], grade: gradeFromGradYear(x.graduation_year ?? null) })));
 
     if (practiceId) {
       const pr = await getPractice(practiceId);
@@ -853,7 +853,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
 
   // ── Attendance ───────────────────────────────────────────────
 
-  const relevantPlayers = players.filter(p => p.home_roster_id && rosterIds.includes(p.home_roster_id));
+  // Home team or a team they swing to (SQL 230).
+  const relevantPlayers = players.filter(p => practiceTeamOf(p, rosterIds) !== null);
   const rosterAttendees = practice ? computeEffectiveAttendees(players, rosterIds, overrides) : relevantPlayers;
   const isTryout = Boolean(practice?.is_tryout);
   const tryoutIds = new Set<string>(tryoutPool.map(t => t.id));
@@ -1941,7 +1942,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           drills={stationsTarget.drills}
           attendees={
             stationsTarget.segment.scope_type === "roster" && stationsTarget.segment.roster_id
-              ? effectiveAttendees.filter(p => p.home_roster_id === stationsTarget.segment.roster_id)
+              ? effectiveAttendees.filter(p => practiceTeamOf(p, rosterIds) === stationsTarget.segment.roster_id)
               : effectiveAttendees
           }
           tryoutIds={isTryout ? tryoutIds : undefined}
@@ -1959,7 +1960,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           drill={groupingTarget.drill}
           attendees={(() => {
             const base = groupingTarget.segment.scope_type === "roster" && groupingTarget.segment.roster_id
-              ? effectiveAttendees.filter(p => p.home_roster_id === groupingTarget.segment.roster_id)
+              ? effectiveAttendees.filter(p => practiceTeamOf(p, rosterIds) === groupingTarget.segment.roster_id)
               : effectiveAttendees;
             // With a station split saved, this drill's groups come out of
             // that station's people — otherwise the whole practice, as

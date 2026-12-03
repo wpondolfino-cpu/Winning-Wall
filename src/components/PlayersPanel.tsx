@@ -289,6 +289,12 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
   const [addError, setAddError]       = useState("");
   const [activeTab, setActiveTab]     = useState<"players"|"coaches"|"rosters"|"teams">("players");
   const [rosters, setRosters]         = useState<Roster[]>([]);
+  // Swing players (SQL 230): player id -> the teams they also play for.
+  const [swingOf, setSwingOf] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    supabase.from("profiles").select("id, extra_roster_ids").eq("role", "player").neq("extra_roster_ids", "{}")
+      .then(({ data, error }: any) => { if (!error) setSwingOf(Object.fromEntries(((data ?? []) as any[]).map(r => [r.id, r.extra_roster_ids ?? []]))); });
+  }, []);
   const [showInvite, setShowInvite]   = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteSending, setInviteSending] = useState(false);
@@ -915,6 +921,11 @@ export default function PlayersPanel({ allScores, workouts }: Props) {
                     <span title={p.pushSubscribed ? "Notifications on" : "Notifications not enabled"} style={{ fontSize: 12 }}>{p.pushSubscribed ? "🔔" : "🔕"}</span>
                   </div>
                   <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>{p.grade_category}
+                    {(swingOf[p.id] ?? []).length > 0 && (
+                      <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 5, background: "rgba(240,192,64,0.15)", color: "var(--gold-text)" }}>
+                        Swing: {(swingOf[p.id] ?? []).map(id => rosters.find(r => r.id === id)?.name).filter(Boolean).join(", ")}
+                      </span>
+                    )}
                     {p.daysSinceSeen != null && ` · seen ${p.daysSinceSeen === 0 ? "today" : p.daysSinceSeen === 1 ? "yesterday" : `${p.daysSinceSeen}d ago`}`}
                     {p.daysInactive ? ` · last workout ${p.daysInactive}d ago` : ""}</div>
                 </div>

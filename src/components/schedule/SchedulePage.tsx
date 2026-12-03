@@ -28,6 +28,8 @@ import QuickPracticeEditor from "./QuickPracticeEditor";
 interface Props {
   role: "player" | "coach" | "admin";
   homeRosterId?: string | null;
+  /** Teams a swing player also plays for (SQL 230): their games and events show too. */
+  extraRosterIds?: string[] | null;
   /** Routes a row through to the tab that owns it. */
   onOpenTab?: (tab: string, payload?: { gameId?: string; practiceId?: string; sheetId?: string; view?: string }) => void;
 }
@@ -64,7 +66,7 @@ function tint(hex: string | undefined, alpha: number): string {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
 
-export default function SchedulePage({ role, homeRosterId, onOpenTab }: Props) {
+export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpenTab }: Props) {
   const isCoach = role === "coach" || role === "admin";
   const [weeks, setWeeks] = useState<ScheduleWeek[]>([]);
   const [showExport, setShowExport] = useState(false);
@@ -209,7 +211,8 @@ export default function SchedulePage({ role, homeRosterId, onOpenTab }: Props) {
         // A player sees their own team. Practices are left to the database,
         // which already returns their team's plus any they've been called
         // up to — filtering by home roster here would hide the call-ups.
-        .filter(i => isCoach || i.kind === "practice" || !i.rosterIds?.length || !homeRosterId || i.rosterIds.includes(homeRosterId))
+        .filter(i => isCoach || i.kind === "practice" || !i.rosterIds?.length || !homeRosterId || i.rosterIds.includes(homeRosterId)
+          || (extraRosterIds ?? []).some(id => i.rosterIds!.includes(id)))
         .filter(i => showPast || i.date >= today)
         // The games lens is the fixture list, whatever the kind filter says.
         .filter(i => lens !== "games" || i.kind === "game")

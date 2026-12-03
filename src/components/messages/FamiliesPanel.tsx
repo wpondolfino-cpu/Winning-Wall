@@ -17,7 +17,7 @@ interface Props {
   onWaitingChange?: (n: number) => void;
 }
 
-interface Player { id: string; name: string; jersey: number | null; home_roster_id: string | null }
+interface Player { id: string; name: string; jersey: number | null; home_roster_id: string | null; extra_roster_ids?: string[] | null }
 interface Team { id: string; name: string }
 
 const card: CSSProperties = { background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 14, padding: "16px 20px", marginBottom: 16 };
@@ -80,7 +80,7 @@ function FamiliesOverview({ onPendingChange }: { onPendingChange: (n: number) =>
       const [f, a, { data: p }, { data: t }] = await Promise.all([
         getStaffFamilies(),
         getStaffAbsences(7),
-        supabase.from("profiles").select("id, name, jersey, home_roster_id").eq("role", "player").order("name"),
+        supabase.from("profiles").select("id, name, jersey, home_roster_id, extra_roster_ids").eq("role", "player").order("name"),
         supabase.from("rosters").select("id, name, status").order("sort_order", { ascending: true }),
       ]);
       setFamilies(f);
@@ -104,7 +104,7 @@ function FamiliesOverview({ onPendingChange }: { onPendingChange: (n: number) =>
     for (const f of families ?? []) if (f.status === "active") { if (!m.has(f.player_id)) m.set(f.player_id, []); m.get(f.player_id)!.push(f); }
     return m;
   }, [families]);
-  const shown = players.filter(p => team === "all" || p.home_roster_id === team);
+  const shown = players.filter(p => team === "all" || p.home_roster_id === team || (p.extra_roster_ids ?? []).includes(team));
   const teamName = (id: string | null) => teams.find(t => t.id === id)?.name ?? null;
   const upcomingAbs = absences.filter(a => a.item_date >= new Date(Date.now() - 86400000).toISOString().slice(0, 10));
 

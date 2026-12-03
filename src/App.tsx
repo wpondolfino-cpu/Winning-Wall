@@ -968,7 +968,7 @@ export default function App() {
           {/* Schedule supersedes PracticeSchedulePlayerView — it shows the
               same practices plus games and events. The old key still routes
               here so a saved tab value doesn't dead-end. */}
-          {isPlayer && (playerTab === "schedule" || playerTab === "practiceschedule") && <SchedulePage role="player" homeRosterId={displayProfile.home_roster_id} onOpenTab={(t, payload) => { setScheduleTarget(payload ?? null); setPlayerTab(t as any); }} />}
+          {isPlayer && (playerTab === "schedule" || playerTab === "practiceschedule") && <SchedulePage role="player" homeRosterId={displayProfile.home_roster_id} extraRosterIds={displayProfile.extra_roster_ids ?? []} onOpenTab={(t, payload) => { setScheduleTarget(payload ?? null); setPlayerTab(t as any); }} />}
           {isPlayer && playerTab === "library" && <DrillLibrary canManage={false} onPractice={(id) => { setReturnToLibrary(true); setPlayerTab("workouts"); setDeepLinkWorkoutId(id); }} canChallenge={!xpEnabled || (xpPerks.length > 0 && playerXp >= (xpPerks.find((p: any) => p.perk_key === "challenges_unlocked")?.xp_required ?? 150))} onChallenge={(id) => { setChallengePrefillWorkoutId(id); setPlayerTab("h2h"); }} />}
           {isPlayer && playerTab === "profile" && <ProfilePage profile={displayProfile} onUpdated={handleProfileUpdated} myScores={allScores.filter((s: any) => s.player_id === user?.id)} workouts={workouts} xpEnabled={xpEnabled} />}
           {isPlayer && playerTab === "h2h" && xpEnabled && xpPerks.length > 0 && playerXp < (xpPerks.find((p: any) => p.perk_key === "challenges_unlocked")?.xp_required ?? 150) ? (

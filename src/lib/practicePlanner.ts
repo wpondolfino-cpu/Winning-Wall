@@ -305,12 +305,13 @@ export interface SeasonAttendance {
 
 export async function getPlayerAttendance(playerId: string): Promise<SeasonAttendance[]> {
   const [{ data: profile }, { data: seasons }, { data: weeks }] = await Promise.all([
-    supabase.from("profiles").select("home_roster_id").eq("id", playerId).single(),
+    supabase.from("profiles").select("home_roster_id, extra_roster_ids").eq("id", playerId).single(),
     supabase.from("seasons").select("id,name,created_at").order("created_at", { ascending: false }),
     supabase.from("practice_weeks").select("id,season_id"),
   ]);
   const rosterId = (profile as any)?.home_roster_id ?? null;
-  if (!rosterId) return [];
+  const myTeams = teamsOf((profile ?? {}) as TeamMember);
+  if (!rosterId && !myTeams.length) return [];
 
   const seasonOfWeek = new Map<string, string | null>(((weeks ?? []) as any[]).map(w => [w.id, w.season_id]));
 
@@ -319,7 +320,7 @@ export async function getPlayerAttendance(playerId: string): Promise<SeasonAtten
     .from("practices")
     .select("id, week_id, practice_date, status, attendance_taken_at, roster_ids")
     .eq("is_template", false)   // a template would inflate the denominator
-    .contains("roster_ids", [rosterId]);
+    .overlaps("roster_ids", myTeams);   // home team and any team they swing to
 
   const mine = (practices ?? []) as any[];
   const ids = mine.map(p => p.id);
@@ -392,14 +393,36 @@ export function lastNameKey(name: string): string {
 // claim to. That SQL function decides who may SEE a practice's plan, and
 // deliberately keeps absent players in — a player off sick should still
 // be able to read what they missed. Same inputs, different question.
+// ── Swing players (SQL 230) ─────────────────────────────────
+// A player has one home team and can also play for others
+// (extra_roster_ids). On those teams they're expected at practices and
+// games like anyone else; leaderboards, stats and records stay home-only.
+export type TeamMember = { home_roster_id?: string | null; extra_roster_ids?: string[] | null };
+/** Every team this player plays for, home first. */
+export function teamsOf(p: TeamMember): string[] {
+  return [...(p.home_roster_id ? [p.home_roster_id] : []), ...(p.extra_roster_ids ?? []).filter(id => id !== p.home_roster_id)];
+}
+/** Whether they play for this team (home or swing). */
+export function playsFor(p: TeamMember, rosterId: string | null | undefined): boolean {
+  return !!rosterId && teamsOf(p).includes(rosterId);
+}
+/**
+ * Which of a practice's teams they're there with: their home team if it's
+ * one of them, otherwise the first team they swing to. Null if none, so a
+ * swing player in a Varsity + JV practice counts once, under home.
+ */
+export function practiceTeamOf(p: TeamMember, practiceRosterIds: string[]): string | null {
+  return teamsOf(p).find(id => practiceRosterIds.includes(id)) ?? null;
+}
+
 export function computeEffectiveAttendees<
-  P extends { id: string; home_roster_id: string | null }
+  P extends { id: string; home_roster_id: string | null; extra_roster_ids?: string[] | null }
 >(allPlayers: P[], practiceRosterIds: string[], overrides: AttendanceOverride[]): P[] {
   const excused = new Set(overrides.filter(o => o.override_type === "absent").map(o => o.player_id));
   const calledUpIds = overrides.filter(o => o.override_type === "call_up").map(o => o.player_id);
 
   const base = allPlayers.filter(
-    p => p.home_roster_id && practiceRosterIds.includes(p.home_roster_id) && !excused.has(p.id)
+    p => practiceTeamOf(p, practiceRosterIds) !== null && !excused.has(p.id)
   );
   const calledUp = allPlayers.filter(p => calledUpIds.includes(p.id) && !base.some(b => b.id === p.id));
   return [...base, ...calledUp];
@@ -1123,10 +1146,12 @@ export async function getPractice(id: string): Promise<Practice | null> {
 // roster. Read-only, no history -- once a newer practice publishes,
 // this naturally returns that one instead (nothing "deleted", the
 // old one just stops being the most recent published match).
-export async function getCurrentPublishedPracticeForRoster(rosterId: string): Promise<Practice | null> {
+export async function getCurrentPublishedPracticeForRoster(rosterId: string | string[]): Promise<Practice | null> {
+  const ids = Array.isArray(rosterId) ? rosterId : [rosterId];
+  if (!ids.length) return null;
   const { data, error } = await supabase.from("practices").select("*")
     .eq("status", "published")
-    .contains("roster_ids", [rosterId])
+    .overlaps("roster_ids", ids)
     .order("practice_date", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -2718,10 +2743,10 @@ export async function deleteRoster(id: string): Promise<{ error: string | null }
 
 // ── Bulk roster assignment (used by the "Add Players" picker) ────
 
-export interface PlayerForRosterPicker { id: string; name: string; home_roster_id: string | null; }
+export interface PlayerForRosterPicker { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; }
 
 export async function getAllPlayersLite(): Promise<PlayerForRosterPicker[]> {
-  const { data, error } = await supabase.from("profiles").select("id,name,home_roster_id").eq("role", "player").order("name", { ascending: true });
+  const { data, error } = await supabase.from("profiles").select("id,name,home_roster_id,extra_roster_ids").eq("role", "player").order("name", { ascending: true });
   if (error) { console.error("Failed to load players:", error); return []; }
   return data ?? [];
 }
@@ -3161,6 +3186,12 @@ export async function renamePracticeWeek(id: string, name: string): Promise<{ er
 export function notifyPracticesDeleted(practiceIds: string[]): void {
   if (!practiceIds.length) return;
   supabase.functions.invoke("send-push", { body: { practicesDeleted: { practiceIds } } }).catch(() => {});
+}
+
+/** Sets the teams a player also plays for (besides home). Coaches only. */
+export async function setExtraRosters(playerId: string, rosterIds: string[]): Promise<{ error: string | null }> {
+  const { error } = await supabase.from("profiles").update({ extra_roster_ids: rosterIds }).eq("id", playerId);
+  return { error: error?.message ?? null };
 }
 
 export async function deletePracticeWeek(id: string): Promise<{ error: string | null }> {

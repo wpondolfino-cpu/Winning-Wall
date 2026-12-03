@@ -7,7 +7,7 @@
 import { useState, useEffect } from "react";
 import {
   Roster, RosterWithCount, getRosters, createRoster, updateRoster,
-  archiveRoster, restoreRoster, deleteRoster, getAllPlayersLite, setPlayerRoster,
+  archiveRoster, restoreRoster, deleteRoster, getAllPlayersLite, setPlayerRoster, setExtraRosters,
   PlayerForRosterPicker,
 } from "../../lib/practicePlanner";
 import SavedGroupingsManager from "./SavedGroupingsManager";
@@ -52,6 +52,18 @@ export default function RosterManager({ onChanged }: Props = {}) {
     setArchived(all.filter(r => r.status === "archived"));
     setAllPlayers(players);
     setLoading(false);
+  }
+
+  /** Adds or removes a team this player also plays for (swing player, SQL 230). */
+  async function toggleSwing(p: PlayerForRosterPicker, rosterId: string) {
+    const now = p.extra_roster_ids ?? [];
+    const next = now.includes(rosterId) ? now.filter(x => x !== rosterId) : [...now, rosterId];
+    setMovingPlayerId(p.id);
+    setAllPlayers(prev => prev.map(x => x.id === p.id ? { ...x, extra_roster_ids: next } : x));
+    const { error } = await setExtraRosters(p.id, next);
+    if (error) setError(/extra_roster_ids/.test(error) ? "Run SQL 230 to turn on swing players." : error);
+    await load(); onChanged?.();
+    setMovingPlayerId(null);
   }
 
   async function handleMovePlayer(playerId: string, newRosterId: string) {
@@ -146,7 +158,7 @@ export default function RosterManager({ onChanged }: Props = {}) {
             <div style={{ width: 14, height: 14, borderRadius: "50%", background: r.color, flexShrink: 0 }} />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>
-                {r.name} <span style={{ fontWeight: 400, color: "var(--muted)", fontSize: 12 }}>— {r.member_count} player{r.member_count === 1 ? "" : "s"}</span>
+                {r.name} <span style={{ fontWeight: 400, color: "var(--muted)", fontSize: 12 }}>— {r.member_count} player{r.member_count === 1 ? "" : "s"}{(() => { const n = allPlayers.filter(p => p.home_roster_id !== r.id && (p.extra_roster_ids ?? []).includes(r.id)).length; return n ? ` · ${n} swing` : ""; })()}</span>
               </div>
               <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
                 {r.roster_type === "permanent" ? "Permanent" : "Seasonal"}
@@ -178,12 +190,12 @@ export default function RosterManager({ onChanged }: Props = {}) {
         )}
         {!isEditing && !isArchived && expandedRosterId === r.id && (
           <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 6 }}>
-            {allPlayers.filter(p => p.home_roster_id === r.id).length === 0 && (
+            {allPlayers.filter(p => p.home_roster_id === r.id || (p.extra_roster_ids ?? []).includes(r.id)).length === 0 && (
               <div style={{ fontSize: 12, color: "var(--muted)" }}>No players on {r.name} yet.</div>
             )}
             {allPlayers.filter(p => p.home_roster_id === r.id).map(p => (
-              <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 12, flex: 1 }}>{p.name}</span>
+              <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", paddingBottom: 4, borderBottom: "1px solid var(--border)" }}>
+                <span style={{ fontSize: 12, flex: 1, minWidth: 120 }}>{p.name}</span>
                 <select
                   value={r.id}
                   disabled={movingPlayerId === p.id}
@@ -193,6 +205,36 @@ export default function RosterManager({ onChanged }: Props = {}) {
                   {rosters.map(ro => <option key={ro.id} value={ro.id}>{ro.name}</option>)}
                   <option value="">— No roster —</option>
                 </select>
+                {/* Swing player: also on these teams' practices, games and announcements. */}
+                {rosters.filter(ro => ro.id !== r.id && (ro as any).status !== "archived").length > 0 && (
+                  <div style={{ flexBasis: "100%", display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 11, color: "var(--muted)" }}>Also plays for</span>
+                    {rosters.filter(ro => ro.id !== r.id && (ro as any).status !== "archived").map(ro => {
+                      const on = (p.extra_roster_ids ?? []).includes(ro.id);
+                      return (
+                        <button key={ro.id} disabled={movingPlayerId === p.id} onClick={() => toggleSwing(p, ro.id)}
+                          style={{ fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
+                            border: `1px solid ${on ? "var(--royal)" : "var(--border)"}`, background: on ? "rgba(26,63,168,0.18)" : "transparent",
+                            color: on ? "var(--royal-light, #8fa8ff)" : "var(--muted)" }}>
+                          {on ? "✓ " : "+ "}{ro.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ))}
+            {/* Swing players whose home is another team. */}
+            {allPlayers.filter(p => p.home_roster_id !== r.id && (p.extra_roster_ids ?? []).includes(r.id)).map(p => (
+              <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 12, flex: 1, minWidth: 120 }}>{p.name}</span>
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 7px", borderRadius: 5, background: "rgba(240,192,64,0.15)", color: "var(--gold-text)" }}>
+                  Swing · home {rosters.find(ro => ro.id === p.home_roster_id)?.name ?? "none"}
+                </span>
+                <button disabled={movingPlayerId === p.id} onClick={() => toggleSwing(p, r.id)}
+                  style={{ fontSize: 11, padding: "2px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "transparent", color: "var(--muted)", cursor: "pointer", fontFamily: "inherit" }}>
+                  Remove
+                </button>
               </div>
             ))}
           </div>

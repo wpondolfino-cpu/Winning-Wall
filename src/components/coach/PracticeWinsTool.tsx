@@ -2,8 +2,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { formatDateOnly } from "../../lib/schedule";
 import { supabase } from "../../lib/supabase";
-import { getPractice, getRosters, getWinnableDrills, WinnableDrill, Practice, Roster } from "../../lib/practicePlanner";
-import { PracticeWin, getPracticeWins, logPracticeWin, deletePracticeWins } from "../../lib/practiceWins";
+import { getPractice, getRosters, getWinnableDrills, WinnableDrill, Practice, getAttendanceOverrides, practiceTeamOf, getTryoutPlayers, getTryoutAbsent, getCurrentSeason } from "../../lib/practicePlanner";
+import { PracticeWin, getPracticeWins, logPracticeWinsFor, deletePracticeWins } from "../../lib/practiceWins";
 import { inputStyle } from "../../lib/inputStyle";
 
 interface Props {
@@ -11,27 +11,35 @@ interface Props {
   onClose: () => void;
 }
 
-interface PlayerLite { id: string; name: string; home_roster_id: string | null; }
+/**
+ * Someone who can win. Keyed by whatever id the practice uses for them:
+ * an account id, or a tryout pool id. A pool kid with a linked account
+ * carries both, so the win counts on the account right away.
+ */
+interface Person { id: string; name: string; player_id: string | null; tryout_id: string | null; home_roster_id: string | null; }
 
 // Groups flat win rows back into the tap-clusters they were logged in
 // (same drill name + created within a couple seconds of each other),
 // so the log reads as "who won together" rather than one row per name.
-function groupWins(wins: PracticeWin[]): { key: string; drillName: string | null; ids: string[]; names: string[]; when: string }[] {
-  const groups: { key: string; drillName: string | null; ids: string[]; names: string[]; when: string; t: number }[] = [];
+function groupWins(wins: PracticeWin[]): { key: string; drillName: string | null; ids: string[]; rows: PracticeWin[]; when: string }[] {
+  const groups: { key: string; drillName: string | null; ids: string[]; rows: PracticeWin[]; when: string; t: number }[] = [];
   const sorted = [...wins].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   for (const w of sorted) {
     const t = new Date(w.created_at).getTime();
     const existing = groups.find(g => g.drillName === w.drill_name && Math.abs(g.t - t) < 3000);
-    if (existing) { existing.ids.push(w.id); }
-    else { groups.push({ key: w.id, drillName: w.drill_name, ids: [w.id], names: [], when: w.created_at, t }); }
+    if (existing) { existing.ids.push(w.id); existing.rows.push(w); }
+    else { groups.push({ key: w.id, drillName: w.drill_name, ids: [w.id], rows: [w], when: w.created_at, t }); }
   }
   return groups;
 }
 
 export default function PracticeWinsTool({ practiceId, onClose }: Props) {
   const [practice, setPractice] = useState<Practice | null>(null);
-  const [rosters, setRosters] = useState<Roster[]>([]);
-  const [players, setPlayers] = useState<PlayerLite[]>([]);
+  // Everyone who could turn up in a group, by id.
+  const [people, setPeople] = useState<Map<string, Person>>(new Map());
+  // The plain list, when a drill has no groups: each team, then the tryout pool.
+  const [sections, setSections] = useState<{ key: string; title: string; ids: string[] }[]>([]);
+  const [absent, setAbsent] = useState<Set<string>>(new Set());
   const [wins, setWins] = useState<PracticeWin[]>([]);
   const [drillName, setDrillName] = useState("");
   // Drill first, then who won. Typing a name between blocks is the worst
@@ -42,18 +50,40 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
   const [pickedDrill, setPickedDrill] = useState<WinnableDrill | null>(null);
   const [freeText, setFreeText] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showEveryone, setShowEveryone] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [p, allRosters, { data: allPlayers }, w] = await Promise.all([
-      getPractice(practiceId),
+    const p = await getPractice(practiceId);
+    const rosterIds = p?.roster_ids ?? [];
+    const [allRosters, { data: allPlayers }, w, overrides, pool, poolOut] = await Promise.all([
       getRosters(),
-      supabase.from("profiles").select("id,name,home_roster_id").eq("role", "player"),
+      supabase.from("profiles").select("id,name,home_roster_id,extra_roster_ids").eq("role", "player"),
       getPracticeWins(practiceId),
+      getAttendanceOverrides(practiceId),
+      p?.is_tryout ? getCurrentSeason().then(season => getTryoutPlayers(season?.id ?? null, false, rosterIds)) : Promise.resolve([]),
+      p?.is_tryout ? getTryoutAbsent(practiceId) : Promise.resolve(new Set<string>()),
     ]);
+    const map = new Map<string, Person>();
+    ((allPlayers ?? []) as any[]).forEach(pl => map.set(pl.id, { id: pl.id, name: pl.name, player_id: pl.id, tryout_id: null, home_roster_id: pl.home_roster_id }));
+    pool.forEach(t => map.set(t.id, {
+      id: t.id, name: (t.linked_profile_id && map.get(t.linked_profile_id)?.name) || t.name,
+      player_id: t.linked_profile_id ?? null, tryout_id: t.id, home_roster_id: null,
+    }));
+    const myRosters = allRosters.filter(r => rosterIds.includes(r.id));
+    const secs = myRosters.map(r => ({
+      key: r.id, title: r.name,
+      // Home team, or the team they swing to here (listed once).
+      ids: ((allPlayers ?? []) as any[]).filter(pl => practiceTeamOf(pl, rosterIds) === r.id).map(pl => pl.id as string),
+    }));
+    const onTeams = new Set(secs.flatMap(s => s.ids));
+    const poolHere = pool.filter(t => !(t.linked_profile_id && onTeams.has(t.linked_profile_id)));
+    if (poolHere.length) secs.push({ key: "pool", title: "Tryout pool", ids: poolHere.map(t => t.id) });
     setPractice(p);
-    setRosters(allRosters.filter(r => (p?.roster_ids ?? []).includes(r.id)));
-    setPlayers((allPlayers ?? []).filter(pl => (p?.roster_ids ?? []).includes(pl.home_roster_id ?? "")));
+    setPeople(map);
+    setSections(secs.filter(s => s.ids.length));
+    setAbsent(new Set([...overrides.filter(o => o.override_type === "absent").map(o => o.player_id), ...poolOut]));
     setWins(w);
   }, [practiceId]);
 
@@ -66,6 +96,7 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
   }, [practiceId]);
 
   function toggleSelect(id: string) {
+    if (absent.has(id)) return;
     setSelected(prev => {
       const next = new Set(prev);
       next.has(id) ? next.delete(id) : next.add(id);
@@ -76,14 +107,29 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
   async function submitLog() {
     if (!selected.size) return;
     setSaving(true);
+    setError(null);
     try {
       const name = pickedDrill ? (pickedDrill.label?.trim() || pickedDrill.title) : drillName;
-      await logPracticeWin(practiceId, Array.from(selected), name);
+      // One win each, even if the same kid was tapped under two ids.
+      const seen = new Set<string>();
+      const winners = [...selected].map(id => {
+        const pp = people.get(id);
+        return pp ? { player_id: pp.player_id, tryout_player_id: pp.tryout_id } : { player_id: id, tryout_player_id: null };
+      }).filter(w => {
+        const k = w.player_id ?? w.tryout_player_id ?? "";
+        if (seen.has(k)) return false;
+        seen.add(k); return true;
+      });
+      await logPracticeWinsFor(practiceId, winners, name);
       // Clear the names but keep the drill — three rounds at one station
       // shouldn't mean re-picking it three times.
       setSelected(new Set());
       if (!pickedDrill) setDrillName("");
       await load();
+    } catch (e: any) {
+      setError(/tryout_player_id|null value in column "player_id"/.test(e?.message ?? "")
+        ? "Wins for tryout kids without an account need SQL 226 run first."
+        : "Couldn't log that: " + (e?.message ?? "unknown error"));
     } finally {
       setSaving(false);
     }
@@ -94,11 +140,29 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
     load();
   }
 
-  const nameFor = (id: string) => players.find(p => p.id === id)?.name ?? "Unknown";
-  const groups = groupWins(wins).map(g => ({ ...g, names: g.ids.map(nameFor) }));
+  const nameOf = (id: string) => people.get(id)?.name ?? "Someone";
+  const winnerName = (w: PracticeWin) =>
+    (w.tryout_player_id && people.get(w.tryout_player_id)?.name) || (w.player_id && people.get(w.player_id)?.name) || "Someone";
+  const logged = groupWins(wins).map(g => ({ ...g, names: g.rows.map(winnerName) }));
+  const groupsHere = pickedDrill?.groups.filter(g => g.memberIds.length > 0) ?? [];
+  const isRotation = groupsHere.length > 1 && groupsHere[0]?.label.startsWith("Group ");
 
   if (!practice) return <div style={{ padding: 24 }}>Loading…</div>;
 
+  const nameBtn = (id: string) => {
+    const on = selected.has(id);
+    const out = absent.has(id);
+    return (
+      <button key={id} type="button" onClick={() => toggleSelect(id)} disabled={out}
+        title={out ? "Out today" : undefined}
+        style={{ padding: "9px 8px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: out ? "default" : "pointer", textAlign: "left", fontFamily: "inherit",
+          background: on ? "var(--royal)" : "var(--surface2)", color: on ? "#fff" : out ? "var(--muted)" : "var(--text)",
+          border: `1px solid ${on ? "var(--royal-light)" : "var(--border)"}`,
+          textDecoration: out ? "line-through" : "none", opacity: out ? 0.7 : 1 }}>
+        {nameOf(id)}
+      </button>
+    );
+  };
   return (
     <div style={{ maxWidth: 480, margin: "0 auto" }}>
       <button type="button" onClick={onClose} style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 13, marginBottom: 12 }}>← Close</button>
@@ -159,76 +223,78 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
         </>
       )}
 
-      {/* 2 — who won. A drill's groups are one tap each; names are still
-          underneath for a single winner or an adjustment. */}
-      {pickedDrill && pickedDrill.groups.length > 0 && (
+      {/* 2 — who won. Each group lists its people: tap one winner per
+          group, or "Whole group" when the group won together. Then one
+          Log tap saves them all. */}
+      {groupsHere.length > 0 && (
         <>
-          {/* On a rotating block these are the block's rotation groups, so
-              they're the same at every station — the label says which kind
-              you're looking at rather than leaving it ambiguous. */}
           <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>
-            {pickedDrill.groups[0]?.label.startsWith("Group ") && pickedDrill.groups.length > 1
-              ? "Rotation groups" : "Groups at this drill"}
+            {isRotation ? "Rotation groups" : "Groups at this drill"} · tap a name, or the whole group
           </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-            {pickedDrill.groups.map((g, gi) => {
-              const all = g.memberIds.length > 0 && g.memberIds.every(id => selected.has(id));
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8, marginBottom: 10 }}>
+            {groupsHere.map((g, gi) => {
+              const here = g.memberIds.filter(id => !absent.has(id));
+              const all = here.length > 0 && here.every(id => selected.has(id));
+              const picked = here.filter(id => selected.has(id)).length;
               return (
-                <button key={gi}
-                  onClick={() => setSelected(prev => {
-                    const next = new Set(prev);
-                    all ? g.memberIds.forEach(id => next.delete(id)) : g.memberIds.forEach(id => next.add(id));
-                    return next;
-                  })}
-                  style={{
-                    fontSize: 12, fontWeight: 600, padding: "7px 12px", borderRadius: 8, cursor: "pointer", fontFamily: "inherit",
-                    border: `1px solid ${all ? "var(--royal)" : "var(--border)"}`,
-                    background: all ? "var(--royal)" : "transparent",
-                    color: all ? "#fff" : "var(--text)",
-                  }}>
-                  {g.label} ({g.memberIds.length})
-                </button>
+                <div key={gi} style={{ border: `1px solid ${picked ? "var(--royal)" : "var(--border)"}`, borderRadius: 10, padding: 8, background: "var(--surface)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 6 }}>
+                    <span style={{ fontSize: 13, fontWeight: 700 }}>
+                      {g.label} <span style={{ fontWeight: 400, color: "var(--muted)" }}>({here.length})</span>
+                    </span>
+                    <button type="button"
+                      onClick={() => setSelected(prev => {
+                        const next = new Set(prev);
+                        all ? here.forEach(id => next.delete(id)) : here.forEach(id => next.add(id));
+                        return next;
+                      })}
+                      style={{ fontSize: 11, fontWeight: 600, padding: "4px 8px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
+                        border: `1px solid ${all ? "var(--royal)" : "var(--border)"}`,
+                        background: all ? "var(--royal)" : "transparent", color: all ? "#fff" : "var(--text)" }}>
+                      Whole group
+                    </button>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    {g.memberIds.map(nameBtn)}
+                  </div>
+                </div>
               );
             })}
           </div>
+          <button type="button" onClick={() => setShowEveryone(v => !v)}
+            style={{ background: "none", border: "none", color: "var(--muted)", fontSize: 11.5, cursor: "pointer", padding: 0, marginBottom: 12, fontFamily: "inherit" }}>
+            {showEveryone ? "Hide everyone else" : "Someone not in a group…"}
+          </button>
         </>
       )}
 
-      {rosters.map(r => {
+      {/* The plain list: a drill with no groups, free text, or someone
+          who wasn't put in a group. */}
+      {(groupsHere.length === 0 || showEveryone) && sections.map(sec => {
         const pool = pickedDrill?.poolIds;
-        const rosterPlayers = players
-          .filter(p => p.home_roster_id === r.id)
-          .filter(p => !pool || pool.includes(p.id));
-        if (!rosterPlayers.length) return null;
+        const ids = sec.ids.filter(id => !pool || pool.includes(id));
+        if (!ids.length) return null;
         return (
-          <div key={r.id} style={{ marginBottom: 14 }}>
-            {rosters.length > 1 && <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>{r.name}</div>}
+          <div key={sec.key} style={{ marginBottom: 14 }}>
+            {(sections.length > 1 || sec.key === "pool") && <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>{sec.title}</div>}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              {rosterPlayers.map(p => {
-                const on = selected.has(p.id);
-                return (
-                  <button key={p.id} type="button" onClick={() => toggleSelect(p.id)}
-                    style={{ padding: "10px 8px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer",
-                      background: on ? "var(--royal)" : "var(--surface2)", color: on ? "#fff" : "var(--text)",
-                      border: `1px solid ${on ? "var(--royal-light)" : "var(--border)"}` }}>
-                    {p.name}
-                  </button>
-                );
-              })}
+              {ids.map(nameBtn)}
             </div>
           </div>
         );
       })}
 
+      {error && <div style={{ fontSize: 12, color: "var(--tx-ff9b9b)", marginBottom: 8 }}>{error}</div>}
+
       <button type="button" onClick={submitLog} disabled={!selected.size || saving}
         style={{ width: "100%", background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "12px", fontWeight: 700, fontSize: 14, cursor: selected.size ? "pointer" : "default", opacity: selected.size ? 1 : 0.5, marginBottom: 20 }}>
-        {saving ? "Logging…" : `Log win${selected.size > 1 ? "s" : ""}`}
+        {saving ? "Logging…" : selected.size ? `Log ${selected.size} win${selected.size > 1 ? "s" : ""}` : "Log wins"}
       </button>
 
-      {groups.length > 0 && (
+      {logged.length > 0 && (
         <div>
           <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>Logged this practice</div>
-          {groups.map(g => (
+          {logged.map(g => (
             <div key={g.key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderTop: "1px solid var(--border)", fontSize: 13 }}>
               <span>{g.names.join(", ")}{g.drillName ? ` — ${g.drillName}` : ""}</span>
               <button type="button" onClick={() => undoGroup(g.ids)} style={{ background: "none", border: "1px solid var(--border)", color: "var(--muted)", borderRadius: 6, padding: "3px 10px", fontSize: 11, cursor: "pointer" }}>Undo</button>

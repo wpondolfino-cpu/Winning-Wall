@@ -19,12 +19,12 @@
 // are rather than leaving it to be discovered.
 
 import { useState, useEffect } from "react";
-import { SegmentDrill, PracticeBlock, setStationMembers, clearStationMembers, getRotationGroups, setRotationGroups, setBlockStationMode, setDrillSplitRule, rotationSchedule, getPracticeDrillLibrary, resolvedSplit, setSplitOverride, getOtherBlockGroups, getCurrentSeason } from "../../lib/practicePlanner";
+import { SegmentDrill, PracticeBlock, setStationMembers, clearStationMembers, getRotationGroups, setRotationGroups, setBlockStationMode, setDrillSplitRule, rotationSchedule, getPracticeDrillLibrary, resolvedSplit, setSplitOverride, getOtherBlockGroups, getCurrentSeason, practiceTeamOf } from "../../lib/practicePlanner";
 import { getPlans, getSlots, getPositions } from "../../lib/teamDesigner";
 import SplitChooser, { SplitPlayer } from "./SplitChooser";
 import { inputStyle } from "../../lib/inputStyle";
 
-interface PlayerLite { id: string; name: string; grade?: number | null; home_roster_id?: string | null; }
+interface PlayerLite { id: string; name: string; grade?: number | null; home_roster_id?: string | null; extra_roster_ids?: string[] | null; }
 type Rule = "none" | "teams" | "size" | "size_exact";
 
 interface Props {
@@ -92,7 +92,11 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
 
   const splitPlayers: SplitPlayer[] = attendees.map(p => ({
     id: p.id, name: p.name, grade: p.grade ?? null,
-    teamIds: p.home_roster_id ? [p.home_roster_id] : (tryoutTeams[p.id] ?? []),
+    // A swing player splits with the team they're here with (home first).
+    teamIds: (() => {
+      const t = practiceTeamOf(p, rosters.map(r => r.id)) ?? p.home_roster_id;
+      return t ? [t] : (tryoutTeams[p.id] ?? []);
+    })(),
     positionId: positionOf[p.id] ?? (tryoutProfile[p.id] ? positionOf[tryoutProfile[p.id]] : undefined) ?? null,
   }));
 

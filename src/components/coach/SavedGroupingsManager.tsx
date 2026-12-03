@@ -33,7 +33,8 @@ export default function SavedGroupingsManager({ roster, onClose }: Props) {
     setLoading(true);
     const [g, { data: p }, season] = await Promise.all([
       getSavedGroupings(roster.id),
-      supabase.from("profiles").select("id,name").eq("home_roster_id", roster.id).eq("role", "player"),
+      supabase.from("profiles").select("id,name").eq("role", "player")
+        .or(`home_roster_id.eq.${roster.id},extra_roster_ids.cs.{${roster.id}}`),
       getCurrentSeason(),
     ]);
     setGroupings(g); setPlayers(p ?? []); setCurrentSeasonId(season?.id ?? null);

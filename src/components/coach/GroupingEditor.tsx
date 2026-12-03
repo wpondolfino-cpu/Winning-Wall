@@ -10,7 +10,7 @@ import { supabase } from "../../lib/supabase";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, type CoachLite } from "../../lib/practicePlanner";
 
-interface PlayerLite { id: string; name: string; home_roster_id: string | null; grade?: number | null; }
+interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; grade?: number | null; }
 
 interface Props {
   drill: SegmentDrill;

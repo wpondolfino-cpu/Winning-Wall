@@ -15,7 +15,7 @@ import FamilyThread from "../parent/FamilyThread";
 import { fu, errText } from "../parent/familyUi";
 
 interface Team { id: string; name: string }
-interface Player { id: string; name: string; jersey: number | null; home_roster_id: string | null }
+interface Player { id: string; name: string; jersey: number | null; home_roster_id: string | null; extra_roster_ids?: string[] | null }
 
 function useTeams() {
   const [teams, setTeams] = useState<Team[]>([]);
@@ -117,7 +117,8 @@ export function FamilyChecklistAdmin() {
     try {
       const [{ items, marks }, { data: p }] = await Promise.all([
         getChecklist(rosterId),
-        supabase.from("profiles").select("id, name, jersey, home_roster_id").eq("role", "player").eq("home_roster_id", rosterId).order("name"),
+        supabase.from("profiles").select("id, name, jersey, home_roster_id, extra_roster_ids").eq("role", "player")
+          .or(`home_roster_id.eq.${rosterId},extra_roster_ids.cs.{${rosterId}}`).order("name"),
       ]);
       setItems(items); setMarks(marks); setPlayers((p ?? []) as Player[]);
     } catch (e) { setErr(errText(e)); }

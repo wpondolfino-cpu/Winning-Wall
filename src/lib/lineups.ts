@@ -75,6 +75,11 @@ export async function listLineupEvents(gameId: string): Promise<LineupEvent[]> {
   return (data ?? []) as LineupEvent[];
 }
 
+/** On this team: home, or a team they swing to (SQL 230). */
+function onTeam(p: any, rosterId: string | null): boolean {
+  return !!rosterId && (p.home_roster_id === rosterId || (p.extra_roster_ids ?? []).includes(rosterId));
+}
+
 /**
  * Who's available for this game: the roster's own players, plus anyone
  * called up for this specific game (flagged, so the bench shows them
@@ -89,7 +94,7 @@ export async function listGamePlayers(rosterId: string | null, gameId?: string):
 
   const { data, error } = await supabase
     .from("profiles")
-    .select("id, name, jersey, home_roster_id")
+    .select("id, name, jersey, home_roster_id, extra_roster_ids")
     .eq("role", "player")
     .order("jersey", { ascending: true, nullsFirst: false });
 
@@ -100,12 +105,13 @@ export async function listGamePlayers(rosterId: string | null, gameId?: string):
 
   const rows = (data ?? []) as any[];
   const mapped: LineupPlayer[] = rows
-    .filter((p) => !rosterId || p.home_roster_id === rosterId || calledUp.has(p.id))
+    // Home team, a team they swing to (SQL 230), or called up for this game.
+    .filter((p) => !rosterId || onTeam(p, rosterId) || calledUp.has(p.id))
     .map((p) => ({
       id: p.id,
       name: p.name ?? "",
       jersey: p.jersey ?? null,
-      called_up: !!rosterId && p.home_roster_id !== rosterId && calledUp.has(p.id),
+      called_up: !!rosterId && !onTeam(p, rosterId) && calledUp.has(p.id),
     }));
 
   // Roster players first, call-ups after, each by jersey then name.
@@ -132,13 +138,13 @@ export async function listCallUpIds(gameId: string): Promise<Set<string>> {
  */
 export async function listCallUpCandidates(rosterId: string | null): Promise<(LineupPlayer & { fromRoster: string })[]> {
   const [{ data, error }, { data: rosters }] = await Promise.all([
-    supabase.from("profiles").select("id, name, jersey, home_roster_id").eq("role", "player"),
+    supabase.from("profiles").select("id, name, jersey, home_roster_id, extra_roster_ids").eq("role", "player"),
     supabase.from("rosters").select("id, name"),
   ]);
   if (error) throw new Error(`Couldn't load players: ${error.message}`);
   const rosterName = new Map(((rosters ?? []) as any[]).map((r) => [r.id, r.name as string]));
   return ((data ?? []) as any[])
-    .filter((p) => p.home_roster_id !== rosterId)
+    .filter((p) => !onTeam(p, rosterId))
     .map((p) => ({
       id: p.id,
       name: p.name ?? "",

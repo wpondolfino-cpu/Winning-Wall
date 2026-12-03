@@ -2194,13 +2194,17 @@ export interface RosterGroup {
 export async function getRosterShareGroups(): Promise<RosterGroup[]> {
   const [{ data: rosters }, { data: players }] = await Promise.all([
     supabase.from("rosters").select("id,name,color").eq("status", "active").order("sort_order", { ascending: true }),
-    supabase.from("profiles").select("id,home_roster_id").eq("role", "player").not("home_roster_id", "is", null),
+    supabase.from("profiles").select("id,home_roster_id,extra_roster_ids").eq("role", "player"),
   ]);
+  // Swing players (SQL 230) are in each team they play for.
   const byRoster = new Map<string, string[]>();
   for (const p of (players ?? []) as any[]) {
-    const list = byRoster.get(p.home_roster_id) ?? [];
-    list.push(p.id);
-    byRoster.set(p.home_roster_id, list);
+    for (const rid of [p.home_roster_id, ...(p.extra_roster_ids ?? [])]) {
+      if (!rid) continue;
+      const list = byRoster.get(rid) ?? [];
+      if (!list.includes(p.id)) list.push(p.id);
+      byRoster.set(rid, list);
+    }
   }
   return ((rosters ?? []) as any[])
     .map((r) => ({ id: r.id, name: r.name, color: r.color, memberIds: byRoster.get(r.id) ?? [] }))
