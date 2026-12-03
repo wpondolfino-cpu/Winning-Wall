@@ -646,3 +646,4 @@ html[data-theme="light"] .shot-icon { filter: brightness(0) opacity(0.85); }
   .ge-seg { flex-wrap: wrap; overflow: visible; align-self: stretch; }
   .ge-seg button { flex: 1 1 45%; border-bottom: 1px solid var(--border); }
 }
+.ge-step { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; padding: 0; font-family: inherit; }
