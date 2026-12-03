@@ -44,6 +44,10 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   const [groupSizeDraft, setGroupSizeDraft] = useState<string | null>(null);
   const [numGroupsDraft, setNumGroupsDraft] = useState<string | null>(null);
   const [dragPlayer, setDragPlayer] = useState<{ id: string; from: string | null } | null>(null);
+  // Repeat players: a player can be in more than one group (lineups,
+  // rotations). Dragging into another group copies instead of moving. Turns
+  // itself on when a drill already has someone in two groups.
+  const [repeat, setRepeat] = useState(false);
   const [showSaveBox, setShowSaveBox] = useState(false);
   const [newArrangementName, setNewArrangementName] = useState("");
   const [savingArrangement, setSavingArrangement] = useState(false);
@@ -194,7 +198,15 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   }, [load]);
 
   const assignedIds = new Set(groups.flatMap(g => g.member_ids));
+  // How many groups each player is in (only above 1 with repeat players on).
+  const useCount: Record<string, number> = {};
+  groups.forEach(g => g.member_ids.forEach(id => { useCount[id] = (useCount[id] ?? 0) + 1; }));
+  const hasRepeats = Object.values(useCount).some(n => n > 1);
+  useEffect(() => { if (hasRepeats) setRepeat(true); }, [hasRepeats]);
   const bench = attendees.filter(p => !assignedIds.has(p.id));
+  // With repeat players on, everyone else stays on the bench too (greyed,
+  // with how many groups they're in) so they can go into another lineup.
+  const benchUsed = repeat ? attendees.filter(p => assignedIds.has(p.id)) : [];
   // Assigned players who aren't among today's attendees. Covers a saved
   // arrangement loaded with someone out sick and one loaded with someone
   // who left the team -- the cause doesn't change what the coach does next,
@@ -394,9 +406,14 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   async function handleDrop(to: string | null, toTeam?: number, beforeId?: string) {
     setDragTeam(null); setDropAt(null);
     if (!dragPlayer) return;
-    const { id: playerId, from } = dragPlayer;
+    const { id: playerId } = dragPlayer;
+    let from = dragPlayer.from;
     if (from === to) { setDragPlayer(null); return; }
     const isTryout = Boolean(tryoutIds?.has(playerId));
+    // Repeat players: into another group is a copy, so they stay where they were.
+    if (repeat && to && from) from = null;
+    // Already in that group: nothing to do.
+    if (to && groupsRef.current.find(g => g.id === to)?.member_ids.includes(playerId)) { setDragPlayer(null); return; }
     // Show the move right away; the saves follow.
     const moved = groupsRef.current.map(g =>
       g.id === from ? { ...g, member_ids: g.member_ids.filter(id => id !== playerId) }
@@ -473,78 +490,92 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
         </div>
         <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 14 }}>Drag a player (or tap them, then tap where they go) to move them between groups or the bench. Generate replaces the current split; manual moves stick until you generate again. Everything saves as you go — there’s nothing to submit.</div>
 
-        {/* How Generate splits everyone up. */}
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
-          <span style={{ ...fieldLabel, marginBottom: 0 }}>Split</span>
-          {([["teams", "Mix teams"], ...(teams.length > 1 ? [["roster", "By team"]] as const : []), ["grade", "By grade"], ["gradeMix", "Grades mixed evenly"]] as const).map(([k, label]) => (
-            <button key={k} onClick={() => setSplitBy(k)}
-              style={{ ...inputStyle, padding: "5px 11px", fontSize: 12, cursor: "pointer",
-                ...(splitBy === k ? { background: "var(--royal)", color: "#fff", border: "1px solid var(--royal)" } : {}) }}>{label}</button>
-          ))}
-          {(splitBy === "grade" || splitBy === "gradeMix") && noGradeCount > 0 && (
-            <span style={{ fontSize: 11, color: "var(--gold-text)" }}>{noGradeCount} with no grade will stay on the bench</span>
-          )}
-        </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "flex-end", marginBottom: 14, flexWrap: "wrap" }}>
-          {splitBy === "roster" ? (
-            <div style={{ fontSize: 12, color: "var(--muted)", paddingBottom: 8 }}>
-              One group per team: {teams.map(t => t.name).join(", ")}. Swing players go with their home team.
+        {/* Settings: two lines of labeled controls, then the actions. */}
+        <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "4px 14px 12px", marginBottom: 12, background: "var(--surface2)" }}>
+          <div className="ge-line">
+            <div className="ge-field">
+              <span className="ge-label">Split</span>
+              <div className="ge-seg">
+                {([["teams", "Mix teams"], ...(teams.length > 1 ? [["roster", "By team"]] as const : []), ["grade", "By grade"], ["gradeMix", "Grades mixed"]] as const).map(([k, label]) => (
+                  <button key={k} onClick={() => setSplitBy(k)} className={splitBy === k ? "on" : ""}>{label}</button>
+                ))}
+              </div>
+              {(splitBy === "grade" || splitBy === "gradeMix") && noGradeCount > 0 && (
+                <span style={{ fontSize: 11, color: "var(--gold-text)" }}>{noGradeCount} with no grade will stay on the bench</span>
+              )}
             </div>
-          ) : splitBy === "grade" ? (
-            <div style={{ fontSize: 12, color: "var(--muted)", paddingBottom: 8 }}>One group per grade: Seniors, Juniors, Sophomores, Freshmen.</div>
-          ) : (<>
-          <div>
-            <div style={fieldLabel}># of groups</div>
-            <input type="number" min={1}
-              value={numGroupsDraft ?? String(numGroups)}
-              onChange={e => setNumGroupsDraft(e.target.value)}
-              onBlur={e => { setNumGroups(Math.max(1, parseInt(e.target.value) || numGroups)); setNumGroupsDraft(null); }}
-              style={{ ...inputStyle, width: 60 }} />
+            <div className="ge-field">
+              <span className="ge-label">Groups</span>
+              {splitBy === "roster" ? (
+                <div className="ge-inline ge-note">One per team: {teams.map(t => t.name).join(", ")}. Swing players go with their home team.</div>
+              ) : splitBy === "grade" ? (
+                <div className="ge-inline ge-note">One per grade: Seniors, Juniors, Sophomores, Freshmen.</div>
+              ) : (
+                <div className="ge-inline">
+                  <input type="number" min={1} aria-label="Number of groups"
+                    value={numGroupsDraft ?? String(numGroups)}
+                    onChange={e => setNumGroupsDraft(e.target.value)}
+                    onBlur={e => { setNumGroups(Math.max(1, parseInt(e.target.value) || numGroups)); setNumGroupsDraft(null); }}
+                    className="ge-num" />
+                  <span className="ge-note">groups of</span>
+                  <input type="number" min={1} aria-label="Group size"
+                    value={groupSizeDraft ?? String(groupSize)}
+                    onChange={e => setGroupSizeDraft(e.target.value)}
+                    onBlur={e => { setGroupSize(Math.max(1, parseInt(e.target.value) || groupSize)); setGroupSizeDraft(null); }}
+                    className="ge-num" />
+                  {/* One number per group: 3 groups of 15 reads "15v15v15". */}
+                  <span className="ge-note">· {Array(numGroups).fill(groupSize).join("v")}</span>
+                </div>
+              )}
+            </div>
           </div>
-          <div>
-            <div style={fieldLabel}>Group size</div>
-            <input type="number" min={1}
-              value={groupSizeDraft ?? String(groupSize)}
-              onChange={e => setGroupSizeDraft(e.target.value)}
-              onBlur={e => { setGroupSize(Math.max(1, parseInt(e.target.value) || groupSize)); setGroupSizeDraft(null); }}
-              style={{ ...inputStyle, width: 60 }} />
+          <div className="ge-line">
+            {/* Teams inside each group, e.g. three hoops each playing 4 v 4. */}
+            <div className="ge-field">
+              <span className="ge-label">Teams in each group</span>
+              <div className="ge-inline">
+                <div className="ge-seg">
+                  {([["none", "None"], ["size", "Groups of"], ["teams", "Split into"]] as const).map(([k, label]) => (
+                    <button key={k} onClick={() => changeTeamRule(k, teamN)} className={teamRule === k ? "on" : ""}>{label}</button>
+                  ))}
+                </div>
+                {teamRule !== "none" && (<>
+                  <input type="number" min={1} aria-label={teamRule === "teams" ? "Teams per group" : "Players per team"}
+                    value={teamNDraft ?? String(teamN)}
+                    onChange={e => setTeamNDraft(e.target.value)}
+                    onBlur={e => { const n = Math.max(1, parseInt(e.target.value) || teamN); setTeamNDraft(null); if (n !== teamN) changeTeamRule(teamRule, n); }}
+                    onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                    className="ge-num" />
+                  <span className="ge-note">{teamRule === "teams" ? "teams" : "players"}</span>
+                </>)}
+              </div>
+            </div>
+            <div className="ge-field">
+              <span className="ge-label">Repeat players</span>
+              <div className="ge-inline">
+                <button role="switch" aria-checked={repeat} aria-label="Players can be in more than one group"
+                  onClick={() => setRepeat(r => !r)} className={`ge-switch${repeat ? " on" : ""}`} />
+                <span className="ge-note">{repeat ? "On: dragging copies a player into another group" : "Off: each player in one group"}</span>
+              </div>
+            </div>
           </div>
-          <div style={{ fontSize: 11, color: "var(--muted)", paddingBottom: 8 }}>
-            {/* One number per group: 3 groups of 15 reads "15v15v15". */}
-            {Array(numGroups).fill(groupSize).join("v")}
+          <div className="ge-actions">
+            <button onClick={handleGenerate} disabled={busy} style={{ ...primaryBtn, opacity: busy ? 0.6 : 1, cursor: busy ? "wait" : "pointer" }}>{busy ? "Saving…" : "Generate"}</button>
+            {groups.length > 0 && (
+              <button onClick={handleClear} disabled={busy} style={{ ...inputStyle, width: "auto", padding: "8px 14px", cursor: busy ? "wait" : "pointer" }}>Clear groups</button>
+            )}
+            <span style={{ flex: 1 }} />
+            {/* Always shown, even with nothing saved yet -- a button that
+                vanishes when the list is empty is how you end up saving a
+                grouping and then being unable to find it. */}
+            <button onClick={openPicker} style={{ ...inputStyle, width: "auto" }}>📂 Pick saved group</button>
+            {groups.length > 0 && rosterId && (
+              <button onClick={() => { setShowSaveBox(v => !v); setSaveMsg(null); }} style={{ ...inputStyle, width: "auto" }}>
+                💾 Save these groups
+              </button>
+            )}
           </div>
-          </>)}
-          <button onClick={handleGenerate} disabled={busy} style={{ ...primaryBtn, opacity: busy ? 0.6 : 1, cursor: busy ? "wait" : "pointer" }}>{busy ? "Saving…" : "Generate"}</button>
-          {groups.length > 0 && (
-            <button onClick={handleClear} disabled={busy} style={{ ...inputStyle, width: "auto", padding: "8px 14px", cursor: busy ? "wait" : "pointer" }}>Clear groups</button>
-          )}
-          {/* Always shown, even with nothing saved yet -- a button that
-              vanishes when the list is empty is how you end up saving a
-              grouping and then being unable to find it. */}
-          <button onClick={openPicker} style={inputStyle}>📂 Pick saved group</button>
-          {groups.length > 0 && rosterId && (
-            <button onClick={() => { setShowSaveBox(v => !v); setSaveMsg(null); }} style={inputStyle}>
-              💾 Save these groups
-            </button>
-          )}
-        </div>
-
-        {/* Teams inside each group, e.g. three hoops each playing 4 v 4. */}
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
-          <span style={{ ...fieldLabel, marginBottom: 0 }}>Teams in each group</span>
-          {([["none", "None"], ["size", "Groups of"], ["teams", "Split into"]] as const).map(([k, label]) => (
-            <button key={k} onClick={() => changeTeamRule(k, teamN)}
-              style={{ ...inputStyle, padding: "5px 11px", fontSize: 12, cursor: "pointer",
-                ...(teamRule === k ? { background: "var(--royal)", color: "#fff", border: "1px solid var(--royal)" } : {}) }}>{label}</button>
-          ))}
-          {teamRule !== "none" && (<>
-            <input type="number" min={1} value={teamNDraft ?? String(teamN)}
-              onChange={e => setTeamNDraft(e.target.value)}
-              onBlur={e => { const n = Math.max(1, parseInt(e.target.value) || teamN); setTeamNDraft(null); if (n !== teamN) changeTeamRule(teamRule, n); }}
-              onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-              style={{ ...inputStyle, width: 52 }} />
-            <span style={{ fontSize: 11, color: "var(--muted)" }}>{teamRule === "teams" ? "teams" : "players"} · drag a name to move it between teams</span>
-          </>)}
+          {teamRule !== "none" && <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 8 }}>Drag a name to move it between teams.</div>}
         </div>
 
         {showPicker && (
@@ -717,6 +748,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
                                 background: excusedIds.has(pid) ? "rgba(226,75,74,0.12)" : "var(--surface)",
                                 color: excusedIds.has(pid) ? "var(--tx-ff9b9b)" : "var(--text)" }}>
                               <span style={outStyle(pid)}>{nameOf(pid)}</span>
+                              {repeat && (useCount[pid] ?? 0) > 1 && <b style={{ marginLeft: 5, fontSize: 10.5, color: "var(--royal-light, #8fa8ff)" }}>×{useCount[pid]}</b>}
                             </div>
                           ))}
                         </div>
@@ -760,6 +792,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
                             display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6,
                           }}>
                           <span style={outStyle(pid)}>{nameOf(pid)}</span>
+                          {repeat && (useCount[pid] ?? 0) > 1 && <b style={{ marginLeft: 5, fontSize: 10.5, color: "var(--royal-light, #8fa8ff)" }}>×{useCount[pid]}</b>}
                           {excused && bench.length > 0 && (
                             <select onChange={e => { if (e.target.value) handleQuickSwap(g.id, pid, e.target.value); e.target.value = ""; }} defaultValue=""
                               style={{ fontSize: 10, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 4, color: "var(--text)" }}>
@@ -788,7 +821,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
 
             <div onDragOver={e => e.preventDefault()} onDrop={() => handleDrop(null)} onClick={tapZone(() => handleDrop(null))}
               style={{ background: "var(--surface2)", border: "1px dashed var(--border)", borderRadius: 10, padding: 10, cursor: dragPlayer ? "pointer" : undefined }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 6 }}>Bench / unassigned ({bench.length})</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 6 }}>{repeat ? `Bench · ${bench.length} not used yet` : `Bench / unassigned (${bench.length})`}</div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {bench.map(p => (
                   <div key={p.id} draggable onDragStart={() => handleDragStart(p.id, null)} onDragEnd={() => setDragPlayer(null)}
@@ -797,7 +830,15 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
                     {p.name}
                   </div>
                 ))}
-                {bench.length === 0 && <div style={{ fontSize: 11, color: "var(--muted)" }}>Everyone's assigned.</div>}
+                {bench.length === 0 && !benchUsed.length && <div style={{ fontSize: 11, color: "var(--muted)" }}>Everyone's assigned.</div>}
+                {benchUsed.map(p => (
+                  <div key={p.id} draggable onDragStart={() => handleDragStart(p.id, null)} onDragEnd={() => setDragPlayer(null)}
+                    onClick={e => tapPlayer(e, p.id, null, null, () => handleDrop(null))}
+                    title={`In ${useCount[p.id] ?? 0} group${useCount[p.id] === 1 ? "" : "s"}. Drag into another to use them again.`}
+                    style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6, background: "var(--surface)", cursor: "grab", opacity: 0.6, ...(picked(p.id) ? pickedStyle : {}), color: "var(--muted)" }}>
+                    {p.name} <b style={{ color: "var(--royal-light, #8fa8ff)" }}>×{useCount[p.id] ?? 0}</b>
+                  </div>
+                ))}
               </div>
             </div>
           </>
@@ -807,7 +848,6 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   );
 }
 
-const fieldLabel: React.CSSProperties = { fontSize: 11, color: "var(--muted)", marginBottom: 4 };
 const inputStyle: React.CSSProperties = {
   background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8,
   padding: "7px 10px", color: "var(--text)", fontSize: 12, fontFamily: "inherit", outline: "none",
