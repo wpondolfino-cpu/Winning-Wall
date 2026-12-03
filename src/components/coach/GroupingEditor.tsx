@@ -48,6 +48,11 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   // rotations). Dragging into another group copies instead of moving. Turns
   // itself on when a drill already has someone in two groups.
   const [repeat, setRepeat] = useState(false);
+  // With repeat players on, a drop into another group moves (as always),
+  // then offers "Copy instead" for a few seconds: one tap puts them back
+  // where they were too, in the same spot.
+  const [lastMove, setLastMove] = useState<{ playerId: string; from: string; fromIndex: number; fromTeam: number | null; isTryout: boolean; toLabel: string; fromLabel: string } | null>(null);
+  const lastMoveTimer = useRef<number | null>(null);
   const [showSaveBox, setShowSaveBox] = useState(false);
   const [newArrangementName, setNewArrangementName] = useState("");
   const [savingArrangement, setSavingArrangement] = useState(false);
@@ -410,9 +415,14 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
     let from = dragPlayer.from;
     if (from === to) { setDragPlayer(null); return; }
     const isTryout = Boolean(tryoutIds?.has(playerId));
-    // Repeat players: into another group is a copy, so they stay where they were.
-    if (repeat && to && from) from = null;
-    // Already in that group: nothing to do.
+    // Repeat players: remember where they came from, for "Copy instead".
+    const fromGroup = from ? groupsRef.current.find(g => g.id === from) : undefined;
+    const fromIndex = fromGroup ? fromGroup.member_ids.indexOf(playerId) : -1;
+    const fromGi = from ? groupsRef.current.findIndex(g => g.id === from) : -1;
+    const fromTeam = fromGi >= 0 && teamRule !== "none"
+      ? frozenTeams(groupsRef.current, teamRule, teamN, overridesRef.current)[String(fromGi)]?.findIndex(t => t.includes(playerId)) ?? null
+      : null;
+    // Already in that group (a copy is there): nothing to do.
     if (to && groupsRef.current.find(g => g.id === to)?.member_ids.includes(playerId)) { setDragPlayer(null); return; }
     // Show the move right away; the saves follow.
     const moved = groupsRef.current.map(g =>
@@ -440,10 +450,47 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
     if (from) await removeGroupMember(from, playerId, isTryout);
     if (to) await addGroupMember(to, playerId, isTryout);
     setDragPlayer(null);
-    // Like teams: a group that's just been emptied goes away.
-    if (from && moved.find(g => g.id === from)?.member_ids.length === 0) {
+    if (repeat && from && to && fromGroup) {
+      const toGroup = groupsRef.current.find(g => g.id === to);
+      setLastMove({ playerId, from, fromIndex, fromTeam: fromTeam != null && fromTeam >= 0 ? fromTeam : null, isTryout,
+        toLabel: toGroup?.group_label ?? "the new group", fromLabel: fromGroup.group_label ?? "their old group" });
+      if (lastMoveTimer.current) window.clearTimeout(lastMoveTimer.current);
+      lastMoveTimer.current = window.setTimeout(() => setLastMove(null), 10000);
+    }
+    // Like teams: a group that's just been emptied goes away (kept with
+    // repeat players on, so "Copy instead" has somewhere to go back to).
+    if (!repeat && from && moved.find(g => g.id === from)?.member_ids.length === 0) {
       const { error } = await removeGroup(drill.id, from);
       if (error) setSaveMsg("Couldn't remove the empty group: " + error);
+    }
+    await load(); onChanged(); flashSaved();
+  }
+
+  /** "Copy instead": puts the player back where they were moved from, same spot. */
+  async function copyInstead() {
+    const m = lastMove;
+    if (!m) return;
+    setLastMove(null);
+    if (lastMoveTimer.current) window.clearTimeout(lastMoveTimer.current);
+    const g = groupsRef.current.find(x => x.id === m.from);
+    if (!g || g.member_ids.includes(m.playerId)) return;
+    const order = [...g.member_ids];
+    order.splice(Math.max(0, Math.min(m.fromIndex, order.length)), 0, m.playerId);
+    const nextGroups = groupsRef.current.map(x => x.id === m.from ? { ...x, member_ids: order } : x);
+    setGroups(nextGroups); groupsRef.current = nextGroups;
+    const { error } = await addGroupMember(m.from, m.playerId, m.isTryout);
+    if (error) { setSaveMsg("Couldn't copy: " + error); await load(); return; }
+    await setGroupMemberOrder(m.from, order, tryoutIds);
+    if (teamRule !== "none") {
+      const gi = groupsRef.current.findIndex(x => x.id === m.from);
+      const next = frozenTeams(groupsRef.current, teamRule, teamN, overridesRef.current);
+      const parts = (next[String(gi)] ?? []).map(t => t.filter(id => id !== m.playerId));
+      if (!parts.length) parts.push([]);
+      const t = m.fromTeam != null && m.fromTeam < parts.length ? m.fromTeam : parts.length - 1;
+      parts[t] = [...parts[t], m.playerId];
+      next[String(gi)] = parts;
+      setOverrides(next); overridesRef.current = next;
+      await setAllSplitOverrides(drill.id, next);
     }
     await load(); onChanged(); flashSaved();
   }
@@ -555,7 +602,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
               <div className="ge-inline">
                 <button role="switch" aria-checked={repeat} aria-label="Players can be in more than one group"
                   onClick={() => setRepeat(r => !r)} className={`ge-switch${repeat ? " on" : ""}`} />
-                <span className="ge-note">{repeat ? "On: dragging copies a player into another group" : "Off: each player in one group"}</span>
+                <span className="ge-note">{repeat ? "On: after a move, tap Copy instead to keep them in both" : "Off: each player in one group"}</span>
               </div>
             </div>
           </div>
@@ -656,6 +703,19 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
         {unavailableCount > 0 && (
           <div style={{ fontSize: 12, color: "var(--tx-c9a227)", marginBottom: 10 }}>
             ⚠ {unavailableCount} assigned {unavailableCount === 1 ? "player isn't" : "players aren't"} here today (crossed out). They won't print. Swap them out if the groups need evening up.
+          </div>
+        )}
+
+        {lastMove && !dragPlayer && (
+          <div role="status" style={{ position: "sticky", top: 0, zIndex: 3, display: "flex", alignItems: "center", gap: 8, background: "#1c2742", color: "#eef2ff",
+                                       border: "1px solid rgba(147,180,255,0.45)", borderRadius: 9, padding: "8px 12px", marginBottom: 10, fontSize: 12.5 }}>
+            <span style={{ flex: 1 }}>Moved <b>{nameOf(lastMove.playerId)}</b> to {lastMove.toLabel}.</span>
+            <button onClick={copyInstead}
+              style={{ background: "#3b5bdb", border: "none", color: "#fff", borderRadius: 6, padding: "5px 11px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
+              Copy instead
+            </button>
+            <button onClick={() => setLastMove(null)} aria-label="Dismiss"
+              style={{ background: "none", border: "none", color: "#eef2ff", fontSize: 14, cursor: "pointer", padding: "0 2px" }}>✕</button>
           </div>
         )}
 
