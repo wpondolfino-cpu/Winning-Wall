@@ -8,7 +8,7 @@
 
 import { supabase } from "../../lib/supabase";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, type CoachLite } from "../../lib/practicePlanner";
+import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, practiceTeamOf, type CoachLite } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; grade?: number | null; }
 
@@ -24,19 +24,21 @@ interface Props {
   /** Names of people out today, so a group they're still in shows them crossed out. */
   outNames?: Record<string, string>;
   rosterId: string | null;       // where a newly saved arrangement is filed
+  /** The practice's teams, in order, for "By team" (one group per team). */
+  teams?: { id: string; name: string }[];
   onGroupingsChanged?: () => void; // the saved list changed — parent refetches
   savedGroupings: SavedGrouping[]; // relevant to the roster(s) in this segment
   onClose: () => void;
   onChanged: () => void;
 }
 
-export default function GroupingEditor({ drill, attendees, excusedIds, outNames = {}, rosterId, tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged }: Props) {
+export default function GroupingEditor({ drill, attendees, excusedIds, outNames = {}, rosterId, teams = [], tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged }: Props) {
   const [groups, setGroups]     = useState<SegmentDrillGroup[]>([]);
   const [loading, setLoading]   = useState(true);
   const [groupSize, setGroupSize] = useState(drill.group_size ?? 5);
   // How Generate splits: across teams (the original), one group per grade,
   // or the chosen number of groups with grades spread evenly.
-  const [splitBy, setSplitBy] = useState<"teams" | "grade" | "gradeMix">("teams");
+  const [splitBy, setSplitBy] = useState<"teams" | "grade" | "gradeMix" | "roster">("teams");
   const noGradeCount = attendees.filter(p => p.grade == null || p.grade < 9 || p.grade > 12).length;
   const [numGroups, setNumGroups] = useState(drill.num_groups ?? 2);
   const [groupSizeDraft, setGroupSizeDraft] = useState<string | null>(null);
@@ -210,7 +212,23 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
     if (busy) return;
     setBusy(true);
     try {
-      if (splitBy === "grade") {
+      if (splitBy === "roster") {
+        // One group per team, in the practice's team order. A swing player
+        // goes with their home team when it's here, else the team they
+        // swing to; anyone on neither (a tryout kid, say) gets their own group.
+        const ids = teams.map(t => t.id);
+        const generated: string[][] = teams.map(() => []);
+        const rest: string[] = [];
+        for (const p of attendees) {
+          const t = practiceTeamOf(p, ids);
+          if (t) generated[ids.indexOf(t)].push(p.id); else rest.push(p.id);
+        }
+        const labels = teams.map(t => t.name);
+        if (rest.length) { generated.push(rest); labels.push("No team"); }
+        const keep = generated.map((g, i) => ({ g, l: labels[i] })).filter(x => x.g.length);
+        const { error } = await saveGeneratedGroups(drill.id, keep.map(x => x.g), tryoutIds, keep.map(x => x.l));
+        if (error) { setSaveMsg(`Groups didn't fully save (${error}). Tap Generate again.`); await load(); return; }
+      } else if (splitBy === "grade") {
         const { groups: generated, labels } = generateGroupsByGrade(attendees);
         const { error } = await saveGeneratedGroups(drill.id, generated, tryoutIds, labels);
         if (error) { setSaveMsg(`Groups didn't fully save (${error}). Tap Generate again.`); await load(); return; }
@@ -458,17 +476,21 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
         {/* How Generate splits everyone up. */}
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
           <span style={{ ...fieldLabel, marginBottom: 0 }}>Split</span>
-          {([["teams", "Mix teams"], ["grade", "By grade"], ["gradeMix", "Grades mixed evenly"]] as const).map(([k, label]) => (
+          {([["teams", "Mix teams"], ...(teams.length > 1 ? [["roster", "By team"]] as const : []), ["grade", "By grade"], ["gradeMix", "Grades mixed evenly"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setSplitBy(k)}
               style={{ ...inputStyle, padding: "5px 11px", fontSize: 12, cursor: "pointer",
                 ...(splitBy === k ? { background: "var(--royal)", color: "#fff", border: "1px solid var(--royal)" } : {}) }}>{label}</button>
           ))}
-          {splitBy !== "teams" && noGradeCount > 0 && (
+          {(splitBy === "grade" || splitBy === "gradeMix") && noGradeCount > 0 && (
             <span style={{ fontSize: 11, color: "var(--gold-text)" }}>{noGradeCount} with no grade will stay on the bench</span>
           )}
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "flex-end", marginBottom: 14, flexWrap: "wrap" }}>
-          {splitBy === "grade" ? (
+          {splitBy === "roster" ? (
+            <div style={{ fontSize: 12, color: "var(--muted)", paddingBottom: 8 }}>
+              One group per team: {teams.map(t => t.name).join(", ")}. Swing players go with their home team.
+            </div>
+          ) : splitBy === "grade" ? (
             <div style={{ fontSize: 12, color: "var(--muted)", paddingBottom: 8 }}>One group per grade: Seniors, Juniors, Sophomores, Freshmen.</div>
           ) : (<>
           <div>
