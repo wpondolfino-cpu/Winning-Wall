@@ -653,3 +653,15 @@ html[data-theme="light"] .shot-icon { filter: brightness(0) opacity(0.85); }
   .pw-actions { width: 100%; justify-content: stretch !important; }
   .pw-actions > button { flex: 1 1 auto; padding: 8px 10px !important; font-size: 12.5px !important; white-space: nowrap; }
 }
+
+/* Team start / end boxes: iPhone time boxes ignore width unless their
+   native look is turned off, which is what made them spill over. */
+.tt-time { -webkit-appearance: none; appearance: none; display: block; width: 100% !important; min-width: 0 !important; max-width: 120px;
+  box-sizing: border-box; height: 34px; padding: 4px 6px !important; font-size: 13px !important; text-align: center; line-height: 24px; }
+.tt-time::-webkit-date-and-time-value { text-align: center; }
+
+/* Stations | One after another, under a team section with 2+ drills (SQL 232). */
+.pb-runmode { display: flex; width: fit-content; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; margin-bottom: 6px; max-width: 100%; }
+.pb-runmode button { background: transparent; border: none; color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 600; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
+.pb-runmode button + button { border-left: 1px solid var(--border); }
+.pb-runmode button.on { background: var(--royal); color: #fff; }

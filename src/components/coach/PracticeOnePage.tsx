@@ -298,12 +298,13 @@ export default function PracticeOnePage({ practice: p, pageW, pageH, formatDate,
         : letters.length === 1 ? `group ${letters[0]}`
         : d.groups.length && d.groups.every(g => /^Team \d+$/.test(g.label)) ? `${d.groups.length} teams`
         : d.groups.length ? `${d.groups.length} group${d.groups.length === 1 ? "" : "s"}` : "";
-      const subLine = [groupNote, extraLabel(d.label), seg.rosterName].filter(Boolean).join(" · ");
+      // One after another (SQL 232): its own start and minutes.
+      const subLine = [d.at && i > 0 ? `${d.at} · ${d.duration_minutes} min` : d.seq ? `${d.duration_minutes} min` : "", groupNote, extraLabel(d.label), seg.rosterName].filter(Boolean).join(" · ");
       return (
         <tr key={`${bi}-${i}`}>
           {i === 0 && timeCell(b, all.length)}
           <td style={cell}>
-            <span style={{ fontWeight: 700 }}>{d.title}</span>{d.film ? " 🎥" : ""}
+            <span style={{ fontWeight: 700 }}>{d.seq ? `${d.seq}. ` : ""}{d.title}</span>{d.film ? " 🎥" : ""}
             {subLine && <div style={sub}>{subLine}</div>}
           </td>
           <td style={cell}>{notesCell(d.goal_text)}</td>

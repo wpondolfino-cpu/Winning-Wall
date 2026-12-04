@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { supabase } from "../../lib/supabase";
-import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, notifyPracticesDeleted, practiceTeamOf, clock12, type TeamTimes, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, markAttendanceTaken, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags } from "../../lib/practicePlanner";
+import { Roster, PracticeWeek, Practice, PracticeBlock, BlockSegment, SegmentDrill, AttendanceOverride, SavedGrouping, getRosters, getPracticeWeeks, createPracticeWeek, suggestNextWeekName, getPractice, createPractice, updatePractice, setPracticeStatus, deletePractice, notifyPracticesDeleted, practiceTeamOf, clock12, type TeamTimes, duplicatePractice, getPracticeBlocks, getPracticeTemplates, PracticeTemplate, createBlock, updateBlock, deleteBlock, reorderBlocks, getSegments, createSegment, deleteSegment, getSegmentDrills, createSegmentDrill, updateSegmentDrill, deleteSegmentDrill, autoSplitSegmentDrillDurations, reorderSegmentDrills, getAttendanceOverrides, setAttendanceOverride, clearAttendanceOverride, setAbsenceExcused, computeEffectiveAttendees, computeBlockTimes, totalDurationMinutes, formatDuration, columnTotals, getSavedGroupings, getAssignableCoaches, CoachLite, getGroupCountsForDrills, TryoutPlayer, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, setGroupsConfirmed, markAttendanceTaken, savePracticeAsTemplate, applyTemplateToPractice, deletePracticeTemplate, renamePracticeTemplate, updatePracticeDrill, createPracticeDrillCategory, getSegmentDrillGroups, updateGroupPlaceAndCoaches, getPracticeDrillCategories, PracticeDrillCategory, getPlaysForLinking, getPracticeDrillTags, isSequence, sequenceTimes, setSegmentRunMode, copyDrillGroups } from "../../lib/practicePlanner";
 import VideoField from "../shared/VideoField";
 import TagChipPicker from "./TagChipPicker";
 import { gradeFromGradYear } from "../../lib/teamDesigner";
@@ -301,6 +301,30 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   }, [practiceId]);
 
   useEffect(() => { load(); }, [load]);
+
+  /** Stations or one after another, for a team section with 2+ drills (SQL 232). */
+  async function setRunMode(seg: BlockSegment, mode: "stations" | "sequence") {
+    if ((seg.run_mode ?? "stations") === mode) return;
+    setSegByBlock(prev => ({ ...prev, [seg.block_id]: (prev[seg.block_id] ?? []).map(x => x.id === seg.id ? { ...x, run_mode: mode } : x) }));
+    const { error } = await setSegmentRunMode(seg.id, mode);
+    if (error) {
+      alert(/run_mode/.test(error) ? "Run SQL 232 first, then try again." : "Couldn't switch: " + error);
+      setSegByBlock(prev => ({ ...prev, [seg.block_id]: (prev[seg.block_id] ?? []).map(x => x.id === seg.id ? { ...x, run_mode: seg.run_mode } : x) }));
+      return;
+    }
+    noteChange(mode === "sequence" ? "One after another" : "Stations");
+  }
+
+  /** "Same as Blob off" on a drill row: the drill before's groups and teams. */
+  async function handleSameAs(from: SegmentDrill, to: SegmentDrill, blockId: string) {
+    const { error } = await copyDrillGroups(from.id, to.id);
+    if (error) { alert("Couldn't copy the groups: " + error); return; }
+    const counts = await getGroupCountsForDrills([to.id]);
+    setGroupCounts(prev => ({ ...prev, [to.id]: counts[to.id] ?? 0 }));
+    await refreshBlock(blockId);
+    void loadGroupCoaches([to.id]);
+    noteChange("Groups");
+  }
 
   async function refreshBlock(blockId: string) {
     const segs = await getSegments(blockId);
@@ -949,7 +973,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
       for (const sg of segByBlock[b.id] ?? []) {
         for (const d of [...(drillsBySeg[sg.id] ?? [])].sort((x, y) => x.order_index - y.order_index)) {
           const gs = groupMembersByDrill[d.id] ?? [];
-          const station = [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
+          const station = isSequence(sg) ? [] : [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
           const inIt = gs.length ? gs.flat() : station;
           const outIds = [...new Set(inIt.filter(id => needsFix.has(id)))];
           if (!outIds.length) continue;
@@ -1257,7 +1281,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
               For teams that arrive or leave at different times. Blank uses the start time and expected end above. Block times run from the start time.
             </div>
             {/* One line per team: name, start, end (headed once, so it fits a phone). */}
-            <div style={{ display: "grid", gridTemplateColumns: "minmax(60px, auto) minmax(0, 140px) minmax(0, 140px)", columnGap: 8, rowGap: 6, alignItems: "center" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 120px) minmax(0, 120px)", columnGap: 8, rowGap: 6, alignItems: "center" }}>
               <span />
               <span style={{ fontSize: 11, color: "var(--muted)" }}>Starts</span>
               <span style={{ fontSize: 11, color: "var(--muted)" }}>Ends</span>
@@ -1267,9 +1291,9 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                     <span style={{ width: 8, height: 8, borderRadius: "50%", background: r.color, display: "inline-block", flexShrink: 0 }} />{r.name}
                   </span>
                   <input type="time" aria-label={`${r.name} starts`} value={teamTimes[r.id]?.start ?? ""} onChange={e => setTeamTime(r.id, "start", e.target.value)}
-                    style={{ ...inputStyle, width: "100%", minWidth: 0, boxSizing: "border-box", padding: "6px 8px" }} />
+                    className="tt-time" style={{ ...inputStyle }} />
                   <input type="time" aria-label={`${r.name} ends`} value={teamTimes[r.id]?.end ?? ""} onChange={e => setTeamTime(r.id, "end", e.target.value)}
-                    style={{ ...inputStyle, width: "100%", minWidth: 0, boxSizing: "border-box", padding: "6px 8px" }} />
+                    className="tt-time" style={{ ...inputStyle }} />
                 </div>
               ))}
             </div>
@@ -1566,8 +1590,15 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
 
                     // A rotating block whose Station Groups hold someone out
                     // lights up every station in it, not just the button.
-                    const blockOut = drills.length > 1 ? rotFlags[block.id] : undefined;
-                    drills.forEach(d => {
+                    // One after another (SQL 232): numbered, each with its own
+                    // times and its own groups, and no station rotation.
+                    const seq = drills.length > 1 && isSequence(seg);
+                    const seqT = seq ? sequenceTimes(block.start, drills.map(x => x.duration_minutes)) : [];
+                    const seqTotal = drills.reduce((sum, x) => sum + x.duration_minutes, 0);
+                    const blockOut = drills.length > 1 && !seq ? rotFlags[block.id] : undefined;
+                    drills.forEach((d, di) => {
+                      const prevD = seq && di > 0 ? drills[di - 1] : null;
+                      const prevTitle = prevD ? (prevD.drill_id ? drillsById[prevD.drill_id]?.title ?? "the drill before" : prevD.label ?? "the drill before") : "";
                       const lit = !!(drillFlags[d.id] || blockOut);
                       const isVeryFirstRow = rowsRenderedSoFar === 0;
                       rowsRenderedSoFar++;
@@ -1586,6 +1617,10 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                   <span onClick={() => handleMoveDrill(seg.id, d.id, "down")} title="Move down"
                                     style={{ cursor: d.id === drills[drills.length - 1].id ? "default" : "pointer", opacity: d.id === drills[drills.length - 1].id ? 0.25 : 1, color: "var(--muted)", fontSize: 9, lineHeight: 1 }}>▼</span>
                                 </span>
+                              )}
+                              {seq && (
+                                <span title={`Drill ${di + 1} of ${drills.length}, one after another`}
+                                  style={{ flex: "0 0 auto", width: 18, height: 18, borderRadius: 9, background: "var(--royal)", color: "#fff", fontSize: 10.5, fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{di + 1}</span>
                               )}
                               {d.drill_id ? (
                                 <span role="button" tabIndex={0} title="Open this drill"
@@ -1633,6 +1668,9 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                 }}
                                 style={{ ...inputStyle, width: 40, padding: "2px 4px", fontSize: 10 }} />
                               <span style={{ fontSize: 9, color: "var(--muted)" }}>min</span>
+                              {seq && seqT[di] && (
+                                <span style={{ fontSize: 10.5, fontWeight: 700, color: "var(--gold-text)", marginLeft: 4, whiteSpace: "nowrap" }}>{seqT[di].start}–{seqT[di].end}</span>
+                              )}
                             </div>
                           </td>
                           <td className="pb-notes" style={{ padding: "10px", minWidth: 220, ...(lit ? { background: warnBg } : {}) }}>
@@ -1668,7 +1706,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             {/* A drill with its own groups keeps the Groups
                                 button even with a team rule: the rule then
                                 means "teams in each group", set in that box. */}
-                            {((block.station_mode === "rotating" && (drillsBySeg[seg.id] ?? []).length > 1)
+                            {/* One after another: every drill has its own groups. */}
+                            {!seq && ((block.station_mode === "rotating" && (drillsBySeg[seg.id] ?? []).length > 1)
                               || (d.split_rule && d.split_rule !== "none" && gCount === 0 && (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0)) ? (
                               <span style={{ fontSize: 11, color: "var(--muted)" }}>
                                 {d.split_rule === "teams" ? `${d.split_n ?? 2} teams`
@@ -1689,11 +1728,18 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                 ? `${gCount} group${gCount === 1 ? "" : "s"}${d.split_rule === "size" ? ` · teams of ${d.split_n ?? 2}`
                                     : d.split_rule === "size_exact" ? ` · teams of exactly ${d.split_n ?? 2}`
                                     : d.split_rule === "teams" ? ` · ${d.split_n ?? 2} teams each` : ""}`
-                                : (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0
+                                : !seq && (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0
                                   ? `${(d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length} at station`
                                   : "+ Groups"}
                               </>}
                             </button>
+                            )}
+                            {/* "Same as Blob off": the drill before's groups, one tap. */}
+                            {seq && prevD && gCount === 0 && (groupCounts[prevD.id] ?? 0) > 0 && (
+                              <button onClick={() => void handleSameAs(prevD, d, block.id)} title={`Copy the groups and teams from ${prevTitle}`}
+                                style={{ ...smallBtn, display: "block", marginTop: 4, fontSize: 10.5, color: "var(--royal-light)", borderColor: "var(--royal)" }}>
+                                ⧉ Same as {prevTitle}
+                              </button>
                             )}
                           </td>
                           <td className="pb-coach" data-label="Coach" style={{ padding: "10px", ...(lit ? { background: warnBg } : {}) }}>
@@ -1751,7 +1797,20 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                             segment has more than one drill, because that's
                             what makes them stations. */}
                         <td className="pb-stations" style={{ padding: "6px 10px", ...(blockOut ? { background: warnBg } : {}) }}>
+                          {/* Two or more drills: stations (at the same time,
+                              groups rotate) or one after another (same group). */}
                           {drills.length > 1 && (
+                            <div className="pb-runmode" role="radiogroup" aria-label="How these drills run">
+                              <button role="radio" aria-checked={!seq} className={!seq ? "on" : ""} onClick={() => void setRunMode(seg, "stations")}>Stations</button>
+                              <button role="radio" aria-checked={seq} className={seq ? "on" : ""} onClick={() => void setRunMode(seg, "sequence")}>One after another</button>
+                            </div>
+                          )}
+                          {seq && seqTotal !== block.duration_minutes && (
+                            <div style={{ fontSize: 10.5, fontWeight: 600, color: "var(--amber-text, #f0c96a)", marginTop: 4 }}>
+                              ⚠ Drills add up to {seqTotal} of {block.duration_minutes} min
+                            </div>
+                          )}
+                          {drills.length > 1 && !seq && (
                             <button id={`pb-stations-${block.id}`} onClick={() => setStationsTarget({ segment: seg, drills, block })}
                               title={rotFlags[block.id] ? `Out: ${rotFlags[block.id].out.join(", ")}` : undefined}
                               style={{ background: "var(--gold)", color: "#1a1a1a", border: "none", borderRadius: 7, padding: "6px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
@@ -2026,7 +2085,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             // With a station split saved, this drill's groups come out of
             // that station's people — otherwise the whole practice, as
             // before.
-            const station = [
+            // One after another: the whole section, every drill.
+            const station = isSequence(groupingTarget.segment) ? [] : [
               ...(groupingTarget.drill.station_member_ids ?? []),
               ...(groupingTarget.drill.station_tryout_member_ids ?? []),
             ];
@@ -2050,6 +2110,16 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
               ? savedGroupingsCache[groupingTarget.segment.roster_id] ?? []
               : rosterIds.flatMap(id => savedGroupingsCache[id] ?? [])
           }
+          sameAs={(() => {
+            // The drill before this one, when they run one after another and it has groups.
+            const seg = (segByBlock[groupingTarget.segment.block_id] ?? []).find(x => x.id === groupingTarget.segment.id) ?? groupingTarget.segment;
+            const list = drillsBySeg[seg.id] ?? [];
+            if (!isSequence(seg) || list.length < 2) return null;
+            const i = list.findIndex(x => x.id === groupingTarget.drill.id);
+            const prev = i > 0 ? list[i - 1] : null;
+            if (!prev || !(groupCounts[prev.id] ?? 0)) return null;
+            return { id: prev.id, title: prev.drill_id ? drillsById[prev.drill_id]?.title ?? "the drill before" : prev.label ?? "the drill before" };
+          })()}
           onClose={() => { setGroupingTarget(null); noteChange("Groups"); }}
           onChanged={() => {
             getGroupCountsForDrills([groupingTarget.drill.id]).then(counts => {

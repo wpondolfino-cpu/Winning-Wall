@@ -10,7 +10,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import PracticePlanView from "./PracticePlanView";
 import PracticeTrash from "./PracticeTrash";
 import { uncoveredCounts } from "../../lib/practicePlan";
-import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, notifyPracticesDeleted, teamTimesLabel, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
+import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, notifyPracticesDeleted, teamTimesLines, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
 import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/pdfDataExport";
 import { inputStyle } from "../../lib/inputStyle";
 import PracticeBuilder from "./PracticeBuilder";
@@ -722,7 +722,10 @@ export default function PracticeWeeksList(props: Props) {
                             {/* Team times go under the date, not beside it, so a phone row doesn't squeeze. */}
                             <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                               <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>{formatDate(p.practice_date)} @ {time12(p.start_time)}</div>
-                              {(() => { const lbl = teamTimesLabel(p, activeRosters); return lbl ? <span style={{ fontSize: 11, color: "var(--muted)", marginTop: 1 }}>{lbl}</span> : null; })()}
+                              {/* One line per team, Varsity on top, then JV, then Freshman. */}
+                              {teamTimesLines(p, activeRosters).map(line => (
+                                <span key={line} style={{ fontSize: 11, color: "var(--muted)", marginTop: 1, whiteSpace: "nowrap" }}>{line}</span>
+                              ))}
                             </div>
                             <span style={{
                               fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5, whiteSpace: "nowrap",

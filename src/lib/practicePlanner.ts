@@ -114,6 +114,32 @@ export interface BlockSegment {
   block_id: string;
   scope_type: "roster" | "combined";
   roster_id: string | null;
+  /**
+   * How this section's drills run when it has more than one (SQL 232).
+   * stations: at the same time, groups rotate (the default).
+   * sequence: one after another, with the same group.
+   */
+  run_mode?: "stations" | "sequence";
+}
+
+/** Whether a section's drills run one after another (SQL 232). */
+export function isSequence(seg: { run_mode?: string | null } | null | undefined): boolean {
+  return seg?.run_mode === "sequence";
+}
+
+/**
+ * Start and end of each drill run one after another, from the block's
+ * start ("3:50 PM"): [{start: "3:50", end: "3:57"}, ...].
+ */
+export function sequenceTimes(blockStart: string, durations: number[]): { start: string; end: string }[] {
+  const m = blockStart.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+  if (!m) return durations.map(() => ({ start: "", end: "" }));
+  let h = Number(m[1]) % 12;
+  if ((m[3] ?? "").toUpperCase() === "PM") h += 12;
+  if (!m[3] && Number(m[1]) >= 12) h = Number(m[1]);
+  let cur = h * 60 + Number(m[2]);
+  const fmt = (t: number) => { const hh = Math.floor(t / 60) % 24; return `${((hh + 11) % 12) + 1}:${String(t % 60).padStart(2, "0")}`; };
+  return durations.map(d => { const start = fmt(cur); cur += d; return { start, end: fmt(cur) }; });
 }
 
 export interface SegmentDrill {
@@ -421,14 +447,24 @@ export function hasTeamTimes(p: Timed): boolean {
   const all = p.roster_ids.map(id => teamTime(p, id));
   return all.some(t => t.start !== all[0].start || t.end !== all[0].end);
 }
-/** "Varsity 3:00 PM · JV 3:30–5:00 PM", or null when every team shares the practice's time. */
-export function teamTimesLabel(p: Timed, rosters: { id: string; name: string }[]): string | null {
-  if (!hasTeamTimes(p)) return null;
-  return p.roster_ids.map(id => {
+/**
+ * One "Varsity 3:00–5:30 PM" per team, in the teams' own order (as on the
+ * Rosters page: Varsity, JV, Freshman), or [] when every team shares the
+ * practice's time.
+ */
+export function teamTimesLines(p: Timed, rosters: { id: string; name: string }[]): string[] {
+  if (!hasTeamTimes(p)) return [];
+  const pos = (id: string) => { const i = rosters.findIndex(r => r.id === id); return i < 0 ? 999 : i; };
+  return [...p.roster_ids].sort((a, b) => pos(a) - pos(b)).map(id => {
     const t = teamTime(p, id);
     const name = rosters.find(r => r.id === id)?.name ?? "Team";
     return `${name} ${clock12(t.start)}${t.end ? `–${clock12(t.end)}` : ""}`;
-  }).join(" · ");
+  });
+}
+/** "Varsity 3:00 PM · JV 3:30–5:00 PM", or null when every team shares the practice's time. */
+export function teamTimesLabel(p: Timed, rosters: { id: string; name: string }[]): string | null {
+  const lines = teamTimesLines(p, rosters);
+  return lines.length ? lines.join(" · ") : null;
 }
 
 // ── Swing players (SQL 230) ─────────────────────────────────
@@ -1626,6 +1662,7 @@ export async function copyPracticeContents(
     for (const seg of await getSegments(block.id)) {
       const { id: newSegId } = await createSegment(newBlockId, seg.scope_type, seg.roster_id);
       if (!newSegId) continue;
+      if (isSequence(seg)) await setSegmentRunMode(newSegId, "sequence");
       if (!withDrills) continue;
       for (const d of await getSegmentDrills(seg.id)) {
         const { id: newDrillId } = await createSegmentDrill(newSegId, {
@@ -1724,6 +1761,12 @@ export async function createSegment(blockId: string, scopeType: "roster" | "comb
     .insert({ block_id: blockId, scope_type: scopeType, roster_id: scopeType === "roster" ? rosterId : null })
     .select("id").single();
   return { id: data?.id ?? null, error: error?.message ?? null };
+}
+
+/** Stations or one after another, for a section with 2+ drills (SQL 232). */
+export async function setSegmentRunMode(id: string, mode: "stations" | "sequence"): Promise<{ error: string | null }> {
+  const { error } = await supabase.from("block_segments").update({ run_mode: mode }).eq("id", id);
+  return { error: error?.message ?? null };
 }
 
 export async function deleteSegment(id: string): Promise<{ error: string | null }> {
@@ -2385,6 +2428,25 @@ function carryTeams(overrides: Record<string, string[][]> | null | undefined, pl
   return out;
 }
 
+/**
+ * "Same as Blob off": gives a drill the groups of another drill in the
+ * same practice -- labels, players, places, coaches, and the teams
+ * inside each group. Whatever groups the drill had are replaced.
+ */
+export async function copyDrillGroups(fromDrillId: string, toDrillId: string): Promise<{ error: string | null }> {
+  const { data: src } = await supabase.from("segment_drills").select("split_rule, split_n, split_overrides").eq("id", fromDrillId).single();
+  const groups = await getSegmentDrillGroups(fromDrillId);
+  if (!groups.length) return { error: "That drill has no groups yet." };
+  const { error: clearErr } = await clearSegmentDrillGroups(toDrillId);
+  if (clearErr) return { error: clearErr };
+  const { placed } = await copyGroupsTo(toDrillId, groups);
+  const teams = carryTeams((src as any)?.split_overrides, placed);
+  const { error } = await supabase.from("segment_drills").update({
+    split_rule: (src as any)?.split_rule ?? "none", split_n: (src as any)?.split_n ?? null, split_overrides: teams,
+  }).eq("id", toDrillId);
+  return { error: error?.message ?? null };
+}
+
 /** Sets a group's place and coaches (from the drill's Coach window). */
 export async function updateGroupPlaceAndCoaches(groupId: string, patch: { location?: string | null; coach_ids?: string[] }): Promise<{ error: string | null }> {
   const { error } = await supabase.from("segment_drill_groups").update(patch).eq("id", groupId);
@@ -2821,8 +2883,14 @@ export interface PrintDrill {
   diagram?: import("./plays").Play | null;
   /** The play linked to the drill (SQL 217), to watch alongside it. */
   play?: import("./plays").Play | null;
+  /** One after another (SQL 232): its number in the section and its own times, "3:57"–"4:10". */
+  seq?: number; at?: string; until?: string;
 }
-export interface PrintSegment { rosterName: string | null; drills: PrintDrill[]; }
+export interface PrintSegment {
+  rosterName: string | null; drills: PrintDrill[];
+  /** The drills run one after another, with the same group (SQL 232). */
+  sequence?: boolean;
+}
 /**
  * A rotating block, written out in full.
  *
@@ -2933,9 +3001,13 @@ export async function getWinnableDrills(practiceId: string): Promise<WinnableDri
     // On a rotating block the useful unit is the rotation group: "Group B
     // won" is the natural thing to log, and it's the same people at every
     // station.
-    const rotating = block.station_mode === "rotating";
-    const rotGroups = rotating ? rots.filter(r => r.block_id === block.id) : [];
+    const blockRotating = block.station_mode === "rotating";
     for (const seg of segsByBlock.get(block.id) ?? []) {
+      // Drills one after another (SQL 232) keep their own groups, and the
+      // whole section is in each one.
+      const rotating = blockRotating && !isSequence(seg);
+      const rotGroups = rotating ? rots.filter(r => r.block_id === block.id) : [];
+      const seq = isSequence(seg);
       for (const d of (drillsBySeg.get(seg.id) ?? []).slice().sort((a, b) => a.order_index - b.order_index)) {
         const lib = d.drill_id ? libById[d.drill_id] : undefined;
         const station = [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
@@ -2953,7 +3025,7 @@ export async function getWinnableDrills(practiceId: string): Promise<WinnableDri
           label: d.drill_id ? d.label : null,   // an outline's words are its title; don't show them twice
           groups: offered,
           // Rotating stations see the whole block, so no pool narrowing.
-          poolIds: !rotating && station.length ? station : null,
+          poolIds: !rotating && !seq && station.length ? station : null,
         });
       }
     }
@@ -3036,14 +3108,18 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
     for (const seg of segs) {
       const drills = drillsBySegId.get(seg.id) ?? [];
       const drillPrintData: PrintDrill[] = [];
-      for (const d of drills) {
+      // One after another: each drill gets its own number and times, and
+      // a station's people don't apply (it's the whole section each time).
+      const seq = isSequence(seg) && drills.length > 1;
+      const seqTimes = seq ? sequenceTimes(block.start, drills.map(d => d.duration_minutes)) : [];
+      for (const [di, d] of drills.entries()) {
         let groups = groupsByDrill.get(d.id) ?? [];
         // A station with no groups of its own still has people at it, and
         // the printout is where you find out who. Rather than writing the
         // station's members out as a real group — which splitting the
         // station into 4v4 would then overwrite — it's synthesised here,
         // so station_member_ids stays the only record of who's where.
-        const stationMembers = [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
+        const stationMembers = seq ? [] : [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
         // A split rule wins over any manual groups left on the drill. The
         // rule is what the Stations dialog shows and what the row reports,
         // so the sheet has to agree with it — otherwise old groups from
@@ -3076,6 +3152,7 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
           film: !!d.film,
           diagram: d.drill_id ? drillDiagramById[d.drill_id] ?? null : null,
           play: d.drill_id ? linkedPlayByDrill[d.drill_id] ?? null : null,
+          ...(seq ? { seq: di + 1, at: seqTimes[di].start, until: seqTimes[di].end } : {}),
         });
         // stash raw groups temporarily on the drill for name-filling after batch lookup
         (drillPrintData[drillPrintData.length - 1] as any)._rawGroups = groups;
@@ -3084,13 +3161,15 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
       segPrintData.push({
         rosterName: seg.scope_type === "roster" && seg.roster_id ? (rosterNameById[seg.roster_id] ?? null) : null,
         drills: drillPrintData,
+        ...(seq ? { sequence: true } : {}),
       });
     }
     // A rotating block is written out in full: the grid of who's where
     // each round, then every station's exact split by name. A coach at one
     // station shouldn't have to apply a rule in their head.
     let rotation: PrintRotation | undefined;
-    if ((block as any).station_mode === "rotating") {
+    // Drills one after another don't rotate.
+    if ((block as any).station_mode === "rotating" && !(segs[0] && isSequence(segs[0]))) {
       const rotGroups = rotByBlock.get(block.id) ?? [];
       const rotDrills = segs.length ? (drillsBySegId.get(segs[0].id) ?? []) : [];
       if (rotGroups.length > 0 && rotDrills.length > 0) {

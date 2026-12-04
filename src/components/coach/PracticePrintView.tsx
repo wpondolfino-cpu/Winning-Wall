@@ -399,6 +399,11 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
                   if (b.rotation) units = rotationRows(b, bi);
                   else units = rows.map((row, ri) => {
                     const gs = row.drill.groups.map((g, gi) => ({ ...g, tag: groupTag(g.label, gi) }));
+                    // One after another (SQL 232): the same groups as the
+                    // drill before print once, then "same groups".
+                    const before = row.drill.seq && row.drill.seq > 1 ? row.seg.drills[row.drill.seq - 2] : null;
+                    const groupsKey = (d: typeof row.drill) => JSON.stringify(d.groups.map(g => [g.label, g.memberNames, g.teams ?? null, g.place ?? null]));
+                    const sameGroups = !!before && gs.length > 0 && groupsKey(before) === groupsKey(row.drill);
                     const letters = gs.map(g => g.tag).filter(isLetter);
                     const letterCell = letters.length === 0 ? "" : letters.length === 1 ? letters[0] : `${letters[0]}–${letters[letters.length - 1]}`;
                     const last = ri === rows.length - 1;
@@ -406,10 +411,11 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
                     const out = [
                       <tr key={`${bi}-${ri}`} style={{ borderBottom: gs.length && !noGroups ? "none" : line, verticalAlign: "top" }}>
                         <td style={{ padding: "6px 8px", fontWeight: 700 }}>
-                          {ri === 0 ? timeRange(b) : null}
+                          {ri === 0 ? timeRange(b) : row.drill.at ? <span style={{ fontWeight: 600, color: "#555" }}>{row.drill.at}</span> : null}
                         </td>
                         <td style={{ padding: "6px 8px" }}>
-                          {row.drill.title}{row.drill.film ? " 🎥" : ""}
+                          {row.drill.seq ? <b>{row.drill.seq}. </b> : null}{row.drill.title}{row.drill.film ? " 🎥" : ""}
+                          {row.drill.seq ? <span style={{ fontSize: 10.5, color: "#666" }}> ({row.drill.duration_minutes})</span> : null}
                           {extraLabel(row.drill.label) && <div style={{ fontSize: 10.5, color: "#666" }}>{extraLabel(row.drill.label)}</div>}
                           {row.seg.rosterName && <div style={{ fontSize: 10.5, color: "#666" }}>{row.seg.rosterName}</div>}
                         </td>
@@ -423,7 +429,14 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
                         </td>
                       </tr>,
                     ];
-                    if (gs.length && !noGroups) out.push(
+                    if (gs.length && !noGroups && sameGroups) out.push(
+                      <tr key={`${bi}-${ri}-groups`} style={{ borderBottom: line }}>
+                        <td colSpan={5} style={{ padding: "0 8px 7px 18px", fontSize: 11.5, color: "#444", fontStyle: "italic" }}>
+                          Same groups as {before!.seq}. {before!.title}
+                        </td>
+                      </tr>
+                    );
+                    else if (gs.length && !noGroups) out.push(
                       <tr key={`${bi}-${ri}-groups`} style={{ borderBottom: line }}>
                         <td colSpan={5} style={{ padding: "0 8px 7px 18px" }}>
                           {cardGrid(gs.map((g, gi) => ({

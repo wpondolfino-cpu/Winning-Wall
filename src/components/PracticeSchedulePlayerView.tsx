@@ -76,8 +76,8 @@ export default function PracticeSchedulePlayerView({ homeRosterId, practiceId }:
               {s.drills.map((d, di) => (
                 <div key={di} style={{ marginBottom: 8 }}>
                   <div style={{ fontSize: 14, fontWeight: 600 }}>
-                    {d.title}{d.film ? " 🎥" : ""}{d.label && <span style={{ color: "var(--muted)", fontWeight: 400 }}> — {d.label}</span>}
-                    <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: 12 }}> · {d.duration_minutes} min</span>
+                    {d.seq ? `${d.seq}. ` : ""}{d.title}{d.film ? " 🎥" : ""}{d.label && <span style={{ color: "var(--muted)", fontWeight: 400 }}> — {d.label}</span>}
+                    <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: 12 }}> · {d.at && d.until ? `${d.at}–${d.until} · ` : ""}{d.duration_minutes} min</span>
                   </div>
                   {d.goal_text && <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, whiteSpace: "pre-wrap" }}>{d.goal_text}</div>}
                   {/* The drill's diagram and the play linked to it: tap to open one, tap again to close. */}
@@ -97,7 +97,14 @@ export default function PracticeSchedulePlayerView({ homeRosterId, practiceId }:
                       </div>
                     );
                   })()}
-                  {d.groups.length > 0 && (
+                  {(() => {
+                    // One after another (SQL 232): the same groups as the drill before, said once.
+                    const before = d.seq && d.seq > 1 ? s.drills[d.seq - 2] : null;
+                    const key = (x: typeof d) => JSON.stringify(x.groups.map(g => [g.label, g.memberNames, g.teams ?? null]));
+                    return before && d.groups.length > 0 && key(before) === key(d);
+                  })() ? (
+                    <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4, fontStyle: "italic" }}>Same groups as {d.seq! - 1}. {s.drills[d.seq! - 2].title}</div>
+                  ) : d.groups.length > 0 && (
                     <div style={{ marginTop: 4 }}>
                       {d.groups.map((g, gi) => (
                         <div key={gi} style={{ fontSize: 11, color: "var(--muted)" }}>

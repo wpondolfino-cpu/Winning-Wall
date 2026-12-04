@@ -8,7 +8,7 @@
 
 import { supabase } from "../../lib/supabase";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, practiceTeamOf, type CoachLite } from "../../lib/practicePlanner";
+import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, practiceTeamOf, copyDrillGroups, type CoachLite } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; grade?: number | null; }
 
@@ -30,9 +30,11 @@ interface Props {
   savedGroupings: SavedGrouping[]; // relevant to the roster(s) in this segment
   onClose: () => void;
   onChanged: () => void;
+  /** Drills one after another (SQL 232): the drill before this one, to copy its groups. */
+  sameAs?: { id: string; title: string } | null;
 }
 
-export default function GroupingEditor({ drill, attendees, excusedIds, outNames = {}, rosterId, teams = [], tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged }: Props) {
+export default function GroupingEditor({ drill, attendees, excusedIds, outNames = {}, rosterId, teams = [], tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged, sameAs }: Props) {
   const [groups, setGroups]     = useState<SegmentDrillGroup[]>([]);
   const [loading, setLoading]   = useState(true);
   const [groupSize, setGroupSize] = useState(drill.group_size ?? 5);
@@ -279,6 +281,18 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   }
 
   /** Removes every group on this drill; everyone goes back to the bench. */
+  /** "Same as Blob off": the previous drill's groups and teams, in one tap. */
+  async function handleSameAs() {
+    if (busy || !sameAs) return;
+    if (groups.length > 0 && !window.confirm(`Replace these groups with the ones from ${sameAs.title}?`)) return;
+    setBusy(true);
+    try {
+      const { error } = await copyDrillGroups(sameAs.id, drill.id);
+      if (error) { setSaveMsg(error); return; }
+      await load(); onChanged(); flashSaved();
+    } finally { setBusy(false); }
+  }
+
   async function handleClear() {
     if (busy || groups.length === 0) return;
     if (!window.confirm("Clear all groups for this drill? Everyone goes back to the bench.")) return;
@@ -621,6 +635,12 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
           </div>
           <div className="ge-actions">
             <button onClick={handleGenerate} disabled={busy} style={{ ...primaryBtn, opacity: busy ? 0.6 : 1, cursor: busy ? "wait" : "pointer" }}>{busy ? "Saving…" : "Generate"}</button>
+            {sameAs && (
+              <button onClick={handleSameAs} disabled={busy} title={`Copy the groups and teams from ${sameAs.title}`}
+                style={{ ...inputStyle, width: "auto", padding: "8px 14px", borderColor: "var(--royal)", color: "var(--royal-light)", fontWeight: 600, cursor: busy ? "wait" : "pointer" }}>
+                ⧉ Same as {sameAs.title}
+              </button>
+            )}
             {groups.length > 0 && (
               <button onClick={handleClear} disabled={busy} style={{ ...inputStyle, width: "auto", padding: "8px 14px", cursor: busy ? "wait" : "pointer" }}>Clear groups</button>
             )}
