@@ -665,3 +665,12 @@ html[data-theme="light"] .shot-icon { filter: brightness(0) opacity(0.85); }
 .pb-runmode button { background: transparent; border: none; color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 600; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
 .pb-runmode button + button { border-left: 1px solid var(--border); }
 .pb-runmode button.on { background: var(--royal); color: #fff; }
+
+/* Phones: move a time block by tapping (no drag and drop on touch screens). */
+.pb-move { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.pb-move button { width: 38px; height: 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2, transparent); color: var(--text); font-size: 14px; padding: 0; cursor: pointer; }
+.pb-move button:disabled { opacity: 0.3; cursor: default; }
+.pb-move select { height: 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2, transparent); color: var(--text); font: inherit; font-size: 13px; padding: 0 8px; max-width: 140px; }
+/* Phones: drill ▲▼ big enough to tap. */
+.pb-drill-arrows.touch { gap: 4px !important; }
+.pb-drill-arrows.touch > span { display: flex; align-items: center; justify-content: center; width: 32px; height: 26px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px !important; }

@@ -559,6 +559,29 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     await reorderBlocks(blocks.filter(b => b.id !== blockId).map(b => b.id));
   }
 
+  // Phones and tablets can't drag: they get ▲ ▼ and a "Move…" list
+  // instead. Decided by the kind of screen, not its width, so a narrow
+  // window on a computer still drags.
+  const [touchScreen] = useState(() => {
+    try { return window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches; } catch { return false; }
+  });
+  async function moveBlockTo__raw(blockId: string, to: number) {
+    const from = blocks.findIndex(b => b.id === blockId);
+    if (from < 0 || to < 0 || to >= blocks.length || to === from) return;
+    const next = [...blocks];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setBlocks(next);
+    await reorderBlocks(next.map(b => b.id));
+  }
+  function moveBlockTo(blockId: string, to: number) { return tracked("Move block", () => moveBlockTo__raw(blockId, to)); }
+  /** "3:50 Shell defense", for the Move… list. */
+  function blockName(b: { id: string; start: string }) {
+    const firstDrill = (segByBlock[b.id] ?? []).flatMap(sg => drillsBySeg[sg.id] ?? [])[0];
+    const title = firstDrill ? (firstDrill.drill_id ? drillsById[firstDrill.drill_id]?.title : firstDrill.label) : null;
+    return `${b.start.replace(/\s*(AM|PM)$/i, "")} ${title || "Empty block"}`;
+  }
+
   function handleBlockDragStart(id: string) { setDragBlockId(id); }
   function handleBlockDragOver(overId: string, e: React.DragEvent) {
     e.preventDefault();
@@ -1544,10 +1567,28 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
 
                   const timeCell = (
                     <td className="pb-time" rowSpan={totalRows} style={{ padding: "10px", verticalAlign: "top", borderRight: "1px solid var(--border)", borderTop: blockIndex > 0 ? "2px solid var(--border)" : undefined }}>
-                      <div className="pb-time-inner" draggable onDragStart={() => handleBlockDragStart(block.id)} onDragOver={e => handleBlockDragOver(block.id, e)} onDragEnd={handleBlockDragEnd} style={{ cursor: "grab" }}>
+                      <div className="pb-time-inner" draggable={!touchScreen} onDragStart={() => handleBlockDragStart(block.id)} onDragOver={e => handleBlockDragOver(block.id, e)} onDragEnd={handleBlockDragEnd} style={{ cursor: touchScreen ? "default" : "grab" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 700, color: "var(--gold-text)", whiteSpace: "nowrap" }}>
-                          <span style={{ color: "var(--muted)" }}>⠿</span> {block.start}–{block.end}{block.water_break ? " 💧" : ""}
+                          {!touchScreen && <span style={{ color: "var(--muted)" }}>⠿</span>} {block.start}–{block.end}{block.water_break ? " 💧" : ""}
                         </div>
+                        {/* Phones: tap to move the block, no dragging. */}
+                        {touchScreen && timedBlocks.length > 1 && (
+                          <div className="pb-move">
+                            <button aria-label="Move block up" disabled={blockIndex === 0} onClick={() => void moveBlockTo(block.id, blockIndex - 1)}>▲</button>
+                            <button aria-label="Move block down" disabled={blockIndex === timedBlocks.length - 1} onClick={() => void moveBlockTo(block.id, blockIndex + 1)}>▼</button>
+                            <select aria-label="Move this block to" value="" onChange={e => { const to = Number(e.target.value); e.target.value = ""; if (!Number.isNaN(to)) void moveBlockTo(block.id, to); }}>
+                              <option value="" disabled>Move…</option>
+                              {blockIndex !== 0 && <option value={0}>To the start</option>}
+                              {timedBlocks.map((other, oi) => {
+                                // "After X": lands right after that block once this one is lifted out.
+                                if (other.id === block.id || oi === blockIndex - 1 || oi === timedBlocks.length - 1) return null;
+                                const to = oi < blockIndex ? oi + 1 : oi;
+                                return <option key={other.id} value={to}>After {blockName(other)}</option>;
+                              })}
+                              {blockIndex !== timedBlocks.length - 1 && <option value={timedBlocks.length - 1}>To the end</option>}
+                            </select>
+                          </div>
+                        )}
                         {teamMarks[blockIndex]?.map((m, i) => (
                           <div key={i} style={{ fontSize: 10.5, fontWeight: 700, color: m.kind === "arrives" ? "var(--success-text)" : "var(--amber-text)", marginTop: 2, whiteSpace: "nowrap" }}>
                             {m.kind === "arrives" ? "→" : "←"} {m.team} {m.kind} {m.at}
@@ -1611,7 +1652,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                           <td className="pb-drill" style={{ padding: "10px", ...(lit ? { background: warnBg, boxShadow: `inset 4px 0 0 ${warnLine}` } : {}) }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                               {drills.length > 1 && (
-                                <span style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                                <span className={touchScreen ? "pb-drill-arrows touch" : "pb-drill-arrows"} style={{ display: "flex", flexDirection: "column", gap: 1 }}>
                                   <span onClick={() => handleMoveDrill(seg.id, d.id, "up")} title="Move up"
                                     style={{ cursor: d.id === drills[0].id ? "default" : "pointer", opacity: d.id === drills[0].id ? 0.25 : 1, color: "var(--muted)", fontSize: 9, lineHeight: 1 }}>▲</span>
                                   <span onClick={() => handleMoveDrill(seg.id, d.id, "down")} title="Move down"
