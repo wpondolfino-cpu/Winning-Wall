@@ -29,6 +29,7 @@ import PracticeTodayPlan from "./PracticeTodayPlan";
 import PracticePrintView from "./PracticePrintView";
 import PracticeCoverList from "../quizzes/PracticeCoverList";
 import NotesBox from "./NotesBox";
+import CoachNotesBox from "./CoachNotesBox";
 import type { PracticeDrillLibraryDrill } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; grade?: number | null; }
@@ -1903,6 +1904,9 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
               </div>
             )}
           </div>
+
+          {/* ── Coach notes: Film / Stats / General (SQL 233), coaches only ── */}
+          {practice && !isTemplate && <CoachNotesBox practiceId={practice.id} />}
         </>
       )}
 

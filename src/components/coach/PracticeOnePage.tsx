@@ -429,7 +429,20 @@ export default function PracticeOnePage({ practice: p, pageW, pageH, formatDate,
               {bx.kind === "teams" ? teamsBody(bx) : linesBody(bx)}
             </div>
           ))}
-          {boxes.length === 0 && <div style={{ color: "#888" }}>No groups in this practice.</div>}
+          {boxes.length === 0 && !p.coachNotes && <div style={{ color: "#888" }}>No groups in this practice.</div>}
+          {/* Coach notes (SQL 233): Film, Stats, General, under the groups. */}
+          {p.coachNotes && (
+            <div style={{ marginBottom: "0.8em" }}>
+              <div style={{ fontWeight: 700, borderBottom: "1.5px solid #111", paddingBottom: 1, marginBottom: "0.3em" }}>Coach notes</div>
+              {([["Film", p.coachNotes.film], ["Stats", p.coachNotes.stats], ["General", p.coachNotes.general]] as const)
+                .filter(([, t]) => t.trim()).map(([label, t]) => (
+                  <div key={label} style={{ marginBottom: "0.35em", breakInside: "avoid" }}>
+                    <div style={{ fontWeight: 700, fontSize: "0.9em" }}>{label}</div>
+                    <div style={{ whiteSpace: "pre-wrap" }}>{t.trim()}</div>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

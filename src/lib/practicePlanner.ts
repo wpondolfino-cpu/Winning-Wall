@@ -2928,6 +2928,34 @@ export interface PrintPractice {
    * so they're left off.
    */
   drillDescriptions: { title: string; minutes: number; description: string | null; film: boolean; diagram?: import("./plays").Play | null; play?: import("./plays").Play | null }[];
+  /** Film / Stats / General notes (SQL 233), coaches only. Null when there are none or the reader isn't a coach. */
+  coachNotes?: CoachNotes | null;
+}
+
+// ── Coach notes (SQL 233) ───────────────────────────────────────
+// Film, Stats and General notes for one practice. Their own table, which
+// only the program's coaches can read: a published practice never shows
+// them to players or parents.
+
+export interface CoachNotes { film: string; stats: string; general: string; }
+
+export function hasCoachNotes(n: CoachNotes | null | undefined): n is CoachNotes {
+  return !!n && !!(n.film.trim() || n.stats.trim() || n.general.trim());
+}
+
+export async function getCoachNotes(practiceId: string): Promise<CoachNotes | null> {
+  const { data, error } = await supabase.from("practice_coach_notes")
+    .select("film, stats, general_notes").eq("practice_id", practiceId).maybeSingle();
+  if (error || !data) return null;
+  return { film: (data as any).film ?? "", stats: (data as any).stats ?? "", general: (data as any).general_notes ?? "" };
+}
+
+export async function saveCoachNotes(practiceId: string, notes: CoachNotes): Promise<{ error: string | null }> {
+  const { error } = await supabase.from("practice_coach_notes").upsert({
+    practice_id: practiceId, film: notes.film, stats: notes.stats, general_notes: notes.general,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: "practice_id" });
+  return { error: error ? (/practice_coach_notes/.test(error.message) ? "Run SQL 233 first." : error.message) : null };
 }
 
 /** "split into 2 teams" / "groups of 2" / "keep together", for the sheet. */
@@ -3278,6 +3306,8 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
       diagram: drillDiagramById[id] ?? null,
       play: linkedPlayByDrill[id] ?? null,
     })),
+    // Coaches only: anyone else gets nothing back from this table.
+    coachNotes: await getCoachNotes(practice.id).then(n => hasCoachNotes(n) ? n : null).catch(() => null),
   };
 }
 

@@ -468,6 +468,22 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
                 )}
             </table>
 
+            {/* Coach notes (SQL 233): under the schedule, before the descriptions. */}
+            {p.coachNotes && (
+              <div style={{ marginTop: 14, breakInside: "avoid", fontSize: 12.5, lineHeight: 1.4 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, borderBottom: "2px solid #111", paddingBottom: 3, marginBottom: 6 }}>Coach notes</div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(2.2in, 1fr))", gap: "6px 18px" }}>
+                  {([["Film", p.coachNotes.film], ["Stats", p.coachNotes.stats], ["General", p.coachNotes.general]] as const)
+                    .filter(([, t]) => t.trim()).map(([label, t]) => (
+                      <div key={label}>
+                        <div style={{ fontWeight: 700 }}>{label}</div>
+                        <div style={{ whiteSpace: "pre-wrap" }}>{t.trim()}</div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
           </div>
           )}
           </div>
