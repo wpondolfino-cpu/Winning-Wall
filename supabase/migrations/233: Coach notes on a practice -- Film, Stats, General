@@ -1,0 +1,40 @@
+-- 233: Coach notes on a practice -- Film, Stats, General.
+--
+-- Written at the bottom of the practice designer and printed under the
+-- groups. Kept in their own table, not on the practice row: players and
+-- parents can read a published practice, and these notes are for coaches
+-- only. Nobody but the program's coaches (and the platform admin) can
+-- read or change a row here, published or not.
+--
+-- One row per practice. Deleting the practice deletes its notes, and
+-- Recently deleted (229) snapshots and restores them with it.
+-- Duplicate and templates don't copy them: film notes belong to that day.
+--
+-- Safe to run more than once.
+
+create table if not exists public.practice_coach_notes (
+  practice_id   uuid primary key references public.practices(id) on delete cascade,
+  film          text not null default '' check (length(film)    <= 4000),
+  stats         text not null default '' check (length(stats)   <= 4000),
+  general_notes text not null default '' check (length(general_notes) <= 4000),
+  updated_by    uuid default auth.uid() references public.profiles(id) on delete set null,
+  updated_at    timestamptz not null default now()
+);
+
+alter table public.practice_coach_notes enable row level security;
+
+drop policy if exists practice_coach_notes_staff on public.practice_coach_notes;
+create policy practice_coach_notes_staff on public.practice_coach_notes for all
+  using (exists (
+    select 1 from public.practices p
+     where p.id = practice_id
+       and (public.is_platform_admin(auth.uid()) or public.is_program_staff(p.program_id, auth.uid()))
+  ))
+  with check (exists (
+    select 1 from public.practices p
+     where p.id = practice_id
+       and (public.is_platform_admin(auth.uid()) or public.is_program_staff(p.program_id, auth.uid()))
+  ));
+
+-- Check: the table exists with its one policy (expect 1 row).
+select tablename, policyname from pg_policies where tablename = 'practice_coach_notes';
