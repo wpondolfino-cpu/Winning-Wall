@@ -1,0 +1,30 @@
+-- 232: Drills one after another inside a time block.
+--
+-- A team section (block_segments row) with two or more drills used to
+-- mean stations: groups rotate through them at the same time. Now the
+-- coach can say they run one after another instead, with the same
+-- group: Blob off for 7 minutes, then Possessions for 13.
+--
+--   stations  (default) -- what every existing block already does
+--   sequence            -- drills run in order, each with its own time
+--
+-- Safe to run more than once. Nothing existing changes: every row
+-- starts as 'stations'.
+
+alter table public.block_segments
+  add column if not exists run_mode text not null default 'stations';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'block_segments_run_mode_check'
+      and conrelid = 'public.block_segments'::regclass
+  ) then
+    alter table public.block_segments
+      add constraint block_segments_run_mode_check check (run_mode in ('stations', 'sequence'));
+  end if;
+end $$;
+
+-- Check: every section should read 'stations' straight after running this.
+select run_mode, count(*) as sections from public.block_segments group by run_mode;
