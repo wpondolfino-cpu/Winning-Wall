@@ -5,7 +5,7 @@
 // same ones used in PlayCanvas.tsx's courtBackground() — if one changes,
 // check the other so the 2D and 3D courts stay the same shape.
 
-import type { CourtTemplate } from "../../lib/plays";
+import { convertCourtPoint, type CourtTemplate } from "../../lib/plays";
 
 export interface Pt { x: number; y: number }
 
@@ -69,12 +69,18 @@ export function courtLines(template: CourtTemplate): Pt[][] {
       rightArc,
     ];
   }
-  // half, baseline_oob, and sideline_oob all share the same half-court markings.
-  return halfCourtLines();
+  // half, baseline_oob, and sideline_oob all share the same half-court
+  // markings -- but the out-of-bounds drawings squeeze and shift the court
+  // to leave room past the line (PlayCanvas), so the lines move with it.
+  const lines = halfCourtLines();
+  if (template === "half") return lines;
+  return lines.map(poly => poly.map(pt => convertCourtPoint(pt, "half", template)));
 }
 
 /** Hoop marker position(s) in the same 600x420 space, for placing a 3D rim. */
 export function hoopPositions(template: CourtTemplate): Pt[] {
   if (template === "full") return [{ x: 20, y: 210 }, { x: 580, y: 210 }];
-  return [{ x: 300, y: 40 }];
+  // Where the rim is drawn on this court: the out-of-bounds drawings move
+  // it (baseline: down, sideline: right), so a Shot or Lob aims there.
+  return [convertCourtPoint({ x: 300, y: 40 }, "half", template)];
 }
