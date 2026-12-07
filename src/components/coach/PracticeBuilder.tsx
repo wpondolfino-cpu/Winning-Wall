@@ -501,7 +501,8 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
 
   // ── Blocks ───────────────────────────────────────────────────
 
-  async function handleAddBlock__raw() {
+  /** at: where the new block goes (0 = first); left out, it goes at the end. */
+  async function handleAddBlock__raw(at?: number) {
     const id = await ensurePracticeSaved();
     if (!id) return;
     const { id: blockId, error: blockErr } = await createBlock(id, 10);
@@ -514,7 +515,15 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     if (segErr || !segId) { alert("Block was created but the segment failed: " + (segErr ?? "unknown error")); return; }
     // station_mode defaults to fixed in the database; the local copy has to
     // say so too or it isn't a PracticeBlock.
-    setBlocks(prev => [...prev, { id: blockId, practice_id: id, order_index: prev.length, duration_minutes: 10, station_mode: "fixed" as const }]);
+    const added = { id: blockId, practice_id: id, order_index: blocks.length, duration_minutes: 10, station_mode: "fixed" as const };
+    if (at == null || at >= blocks.length) {
+      setBlocks(prev => [...prev, { ...added, order_index: prev.length }]);
+    } else {
+      // "+ Block below": slot it in, and save the new order the same way dragging does.
+      const next = [...blocks.slice(0, at), added, ...blocks.slice(at)].map((b, i) => ({ ...b, order_index: i }));
+      setBlocks(next);
+      await reorderBlocks(next.map(b => b.id));
+    }
     setSegByBlock(prev => ({ ...prev, [blockId]: [{ id: segId, block_id: blockId, scope_type: "combined", roster_id: null }] }));
     setDrillsBySeg(prev => ({ ...prev, [segId]: [] }));
   }
@@ -1567,7 +1576,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                   let rowsRenderedSoFar = 0;
 
                   const timeCell = (
-                    <td className="pb-time" rowSpan={totalRows} style={{ padding: "10px", verticalAlign: "top", borderRight: "1px solid var(--border)", borderTop: blockIndex > 0 ? "2px solid var(--border)" : undefined }}>
+                    <td className="pb-time" rowSpan={totalRows} style={{ padding: "10px", paddingBottom: 46, position: "relative", verticalAlign: "top", borderRight: "1px solid var(--border)", borderTop: blockIndex > 0 ? "2px solid var(--border)" : undefined }}>
                       <div className="pb-time-inner" draggable={!touchScreen} onDragStart={() => handleBlockDragStart(block.id)} onDragOver={e => handleBlockDragOver(block.id, e)} onDragEnd={handleBlockDragEnd} style={{ cursor: touchScreen ? "default" : "grab" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 700, color: "var(--gold-text)", whiteSpace: "nowrap" }}>
                           {!touchScreen && <span style={{ color: "var(--muted)" }}>⠿</span>} {block.start}–{block.end}{block.water_break ? " 💧" : ""}
@@ -1617,6 +1626,11 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                           <button onClick={() => toggleWater(block)} title={block.water_break ? "Water break after this block (tap to remove)" : "Add a water break after this block"}
                             style={{ ...smallBtn, fontSize: 11, padding: "1px 6px", opacity: block.water_break ? 1 : 0.45, filter: block.water_break ? "none" : "grayscale(1)",
                               ...(block.water_break ? { borderColor: "#1f6fb2", background: "rgba(31,111,178,0.10)" } : {}) }}>💧</button>
+                        </div>
+                        {/* A new empty block right under this one, no scrolling or dragging. */}
+                        <div className="pb-add-below">
+                          <button onClick={() => void handleAddBlock(blockIndex + 1)} title="Add a new time block right after this one"
+                            style={{ ...smallBtn, fontSize: 10.5, padding: "4px 8px", borderStyle: "dashed", whiteSpace: "nowrap" }}>+ New block</button>
                         </div>
                       </div>
                     </td>
@@ -1887,7 +1901,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             </table>
           </div>
 
-          <button onClick={handleAddBlock} style={{ ...secondaryBtn, width: "100%", padding: "10px", border: "1px dashed var(--border)" }}>
+          <button onClick={() => void handleAddBlock()} style={{ ...secondaryBtn, width: "100%", padding: "10px", border: "1px dashed var(--border)" }}>
             + Add time block
           </button>
 

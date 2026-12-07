@@ -674,3 +674,11 @@ html[data-theme="light"] .shot-icon { filter: brightness(0) opacity(0.85); }
 /* Phones: drill ▲▼ big enough to tap. */
 .pb-drill-arrows.touch { gap: 4px !important; }
 .pb-drill-arrows.touch > span { display: flex; align-items: center; justify-content: center; width: 32px; height: 26px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px !important; }
+
+/* "+ Block below" pinned to the bottom of a block's time box (computer).
+   On a phone the time box is a bar, so it just sits in the row. */
+.pb-table td.pb-time .pb-add-below { position: absolute; left: 10px; bottom: 10px; }
+@media (max-width: 760px) {
+  .pb-table td.pb-time { padding-bottom: 8px !important; }
+  .pb-table td.pb-time .pb-add-below { position: static; }
+}
