@@ -49,6 +49,12 @@ interface Props {
    * it's first saved so the drill can be linked to it.
    */
   drill?: { title: string; onCreated: (play: Play) => void };
+  /**
+   * Drawing a diagram that lives somewhere else (a quiz question, SQL 234):
+   * nothing is saved to Plays or a playbook. The save button hands the
+   * drawing back instead, and there's no autosave, category or playbook.
+   */
+  local?: { saveLabel?: string; onDone: (d: { title: string; court_template: CourtTemplate; frames: PlayFrame[] }) => void };
 }
 
 type Tool = "player" | "defender" | "ball" | ActionType | "erase" | "select" | "draw" | "handoff" | "text" | "zone" | "cone" | "coach" | "shot" | "loop" | "ghost" | "seal" | "keep" | "line" | "extraball" | "rotate" | null;
@@ -120,7 +126,7 @@ const MORE_TOOLS: { tool: Tool; label: string; icon: string }[] = [
 
 function cloneFrames(frames: PlayFrame[]): PlayFrame[] { return JSON.parse(JSON.stringify(frames)); }
 
-export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onClose, drill }: Props) {
+export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onClose, drill, local }: Props) {
   // While this screen is open, the header ? opens its help.
   useHelpTopic("playdesigner");
   const [title, setTitle] = useState(existingPlay?.title ?? drill?.title ?? "");
@@ -196,7 +202,7 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
     else {
       getPlayCategories().then(setPlayCategories).catch(console.error);
       getPlaybooks().then(setPlaybooks).catch(console.error);
-      if (existingPlay) getPlaybookIdsForPlay(existingPlay.id).then((ids) => setInBooks(new Set(ids))).catch(console.error);
+      if (existingPlay && !local) getPlaybookIdsForPlay(existingPlay.id).then((ids) => setInBooks(new Set(ids))).catch(console.error);
       if (!existingPlay || isDrill) getFormations().then(setFormations).catch(console.error);
     }
   }, [currentUserRole]);
@@ -935,6 +941,13 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
   }
 
   async function handleSave() {
+    // A quiz's own diagram: hand the drawing back, save nothing here.
+    if (local) {
+      const hasContent = frames.some((f) => f.players.length > 0 || f.actions.length > 0);
+      if (!hasContent) { showToast("Draw something first"); return; }
+      local.onDone({ title: title.trim() || "Diagram", court_template: courtTemplate, frames });
+      return;
+    }
     if (!title.trim()) { showToast("Give the play a title first"); return; }
     setSaving(true);
     const data: PlayData = isDrill ? { frames, labels: labelMode } : { frames };
@@ -999,6 +1012,7 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
   }
 
   async function saveNow(): Promise<void> {
+    if (local) return;                            // a quiz's own diagram never saves to Plays
     if (inFlightRef.current) { pendingRef.current = true; return inFlightRef.current; }
     const run = async () => {
       const vals = latestRef.current;
@@ -1370,18 +1384,18 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
             )}
             <div style={{ marginBottom: currentUserRole !== "player" ? 8 : 14 }}><VideoField value={videoUrl} onChange={setVideoUrl} placeholder="🎬 Game film — YouTube link"
               style={{ width: "100%", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", color: "var(--text)", fontSize: 13, fontFamily: "inherit", outline: "none", boxSizing: "border-box" }} /></div>
-            {currentUserRole !== "player" && !isDrill && (
+            {currentUserRole !== "player" && !isDrill && !local && (
               <select value={category} onChange={(e) => setCategory(e.target.value)}
                 style={{ width: "100%", marginBottom: 14, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", color: "var(--text)", fontSize: 13, fontFamily: "inherit", outline: "none" }}>
                 <option value="">No category</option>
                 {playCategories.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
               </select>
             )}
-            {!isDrill && playbookPicker}
+            {!isDrill && !local && playbookPicker}
             <div style={{ display: "flex", gap: 8 }}>
               <button onClick={() => setMobileStage("draw")} style={{ flex: 1, padding: 10 }}>Cancel</button>
               <button onClick={handleSave} disabled={saving} className="coach-add-btn" style={{ flex: 1, justifyContent: "center" }}>
-                {saving ? "Saving…" : "Confirm save"}
+                {saving ? "Saving…" : local ? (local.saveLabel ?? "Use this diagram") : "Confirm save"}
               </button>
             </div>
             {toast && <p style={{ fontSize: 13, color: "var(--gold)", marginTop: 10, textAlign: "center" }}>{toast}</p>}
@@ -1633,7 +1647,7 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
           <div style={{ display: "flex", gap: 12, marginTop: 16, fontSize: 12, flexWrap: "wrap" }}>
             {currentUserRole === "player" && <button onClick={() => setShowShare((v) => !v)} style={{ padding: "6px 10px" }}>Share with coach</button>}
             {onClose && <button onClick={handleClose} style={{ padding: "6px 10px" }}>Close</button>}
-            {existingPlay && <button onClick={handleDelete} style={{ padding: "6px 10px", color: "#ff7b7b" }}>🗑 {isDrill ? "Delete diagram" : "Delete play"}</button>}
+            {existingPlay && !local && <button onClick={handleDelete} style={{ padding: "6px 10px", color: "#ff7b7b" }}>🗑 {isDrill ? "Delete diagram" : "Delete play"}</button>}
           </div>
           {showShare && (
             <div style={{ marginTop: 8, padding: 10, background: "var(--surface2)", borderRadius: 8 }}>
@@ -1673,14 +1687,14 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
         )}
         <div style={{ marginBottom: 10 }}><VideoField value={videoUrl} onChange={setVideoUrl} placeholder="🎬 Game film — YouTube link, e.g. your team running this play"
           style={{ width: "100%", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, padding: "9px 12px", color: "var(--text)", fontSize: 13, fontFamily: "inherit", outline: "none", boxSizing: "border-box" }} /></div>
-        {currentUserRole !== "player" && !isDrill && (
+        {currentUserRole !== "player" && !isDrill && !local && (
           <select value={category} onChange={(e) => setCategory(e.target.value)}
             style={{ width: "100%", marginBottom: 10, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, padding: "9px 12px", color: "var(--text)", fontSize: 13, fontFamily: "inherit", outline: "none" }}>
             <option value="">No category</option>
             {playCategories.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </select>
         )}
-        {!isDrill && playbookPicker}
+        {!isDrill && !local && playbookPicker}
 
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: showMoreTools ? 6 : 8 }}>
           {(isDrill ? DRILL_PRIMARY_TOOLS : PRIMARY_TOOLS).map(({ tool: t, label, icon }) => (
@@ -1847,13 +1861,13 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
 
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
           <button onClick={handleSave} disabled={saving} className="coach-add-btn">
-            {saving ? "Saving…" : drill || existingPlay?.kind === "drill" ? "Save diagram" : "Save play"}
+            {saving ? "Saving…" : local ? (local.saveLabel ?? "Use this diagram") : drill || existingPlay?.kind === "drill" ? "Save diagram" : "Save play"}
           </button>
           {currentUserRole === "player" && (
             <button onClick={() => setShowShare((v) => !v)} style={{ padding: "8px 14px" }}>Share with coach</button>
           )}
           {onClose && <button onClick={handleClose} style={{ padding: "8px 14px" }}>Close</button>}
-          {existingPlay && <button onClick={handleDelete} style={{ padding: "8px 14px", color: "#ff7b7b" }}>🗑 {isDrill ? "Delete diagram" : "Delete play"}</button>}
+          {existingPlay && !local && <button onClick={handleDelete} style={{ padding: "8px 14px", color: "#ff7b7b" }}>🗑 {isDrill ? "Delete diagram" : "Delete play"}</button>}
         </div>
 
         {showShare && (

@@ -8,12 +8,19 @@
 // Fill in the read skips the player; steps and players that don't fit the
 // type are greyed out. The right answer comes from the drawing (except
 // "Your own question", where the coach writes it).
+//
+// The play can also be drawn right here (✏️ Draw a new diagram) -- it lives
+// in the quiz, not in Plays (SQL 234) -- or come from another quiz's
+// question ("Use diagram"), in which case it's fixed and the Play step is
+// skipped.
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import PlayEditor from "../plays/PlayEditor";
 import PlayCanvas, { CANVAS_W, CANVAS_H } from "../plays/PlayCanvas";
 import { Play, CourtTemplate, stepButtonText } from "../../lib/plays";
 import {
-  Quiz, QuestionDraft, PickType, getPlaysForPicker, stepFits, eligiblePlayers, buildChosenQuestion,
+  Quiz, QuestionDraft, PickType, getPlaysForPicker, stepFits, newId, eligiblePlayers, buildChosenQuestion,
 } from "../../lib/quizzes";
 import { inputStyle } from "../../lib/inputStyle";
 import { QuizPlayVisual } from "./QuizPlayVisual";
@@ -33,9 +40,13 @@ interface Props {
   quiz: Quiz;
   onAdd: (drafts: QuestionDraft[]) => Promise<void>;
   onCancel: () => void;
+  /** A drawing to ask about (from another question): the Play step is skipped. */
+  fixedPlay?: Play | null;
+  /** Open straight into the drawing tool. */
+  startDrawing?: boolean;
 }
 
-export default function PlayQuestionPicker({ quiz, onAdd, onCancel }: Props) {
+export default function PlayQuestionPicker({ quiz, onAdd, onCancel, fixedPlay, startDrawing }: Props) {
   const [type, setType] = useState<PickType | null>(null);
   const [plays, setPlays] = useState<Play[] | null>(null);
   const [playId, setPlayId] = useState<string | null>(null);
@@ -45,10 +56,22 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel }: Props) {
   const [drafts, setDrafts] = useState<QuestionDraft[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // ✏️ Draw a new diagram: the drawing tool, and what's been drawn here.
+  const [drawing, setDrawing] = useState<{ edit: Play | null } | null>(startDrawing ? { edit: null } : null);
+  const [drawn, setDrawn] = useState<Play | null>(fixedPlay ?? null);
 
   useEffect(() => { getPlaysForPicker(quiz).then(setPlays).catch(() => setPlays([])); }, [quiz]);
+  useEffect(() => { if (fixedPlay) { setDrawn(fixedPlay); setPlayId(fixedPlay.id); } }, [fixedPlay]);
 
-  const play = plays?.find(p => p.id === playId) ?? null;
+  const play = drawn && playId === drawn.id ? drawn : plays?.find(p => p.id === playId) ?? null;
+
+  /** The drawing tool hands back a drawing; it becomes this question's play. */
+  function applyDrawing(d: { title: string; court_template: CourtTemplate; frames: Play["data"]["frames"] }) {
+    const id = drawing?.edit?.id ?? `drawn:${newId()}`;
+    const p = { id, title: d.title, court_template: d.court_template, data: { frames: d.frames }, tags: [], video_url: null, category: null } as unknown as Play;
+    setDrawn(p); setPlayId(p.id); setStep(null); setPlayerId(null); setSkipPlayer(false);
+    setDrawing(null);
+  }
   const needsStep = type !== null && type !== "name_play";
   const needsPlayer = type !== null && !["name_play", "fill_read"].includes(type);
   const ownType = type === "own";
@@ -66,11 +89,12 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel }: Props) {
   const stage = !type ? "type" : !play ? "play" : needsStep && step === null ? "step"
     : needsPlayer && !playerId && !(ownType && skipPlayer) ? "player" : "review";
 
-  function restart() { setType(null); setPlayId(null); setStep(null); setPlayerId(null); setSkipPlayer(false); setDrafts(null); setError(null); }
+  function restart() { restartKeepingDrawing(); }
+  function restartKeepingDrawing() { setType(null); setStep(null); setPlayerId(null); setSkipPlayer(false); setDrafts(null); setError(null); if (!fixedPlay) setPlayId(null); }
   const back = () => {
-    if (stage === "review") { if (needsPlayer) { setPlayerId(null); setSkipPlayer(false); } else if (needsStep) setStep(null); else setPlayId(null); }
+    if (stage === "review") { if (needsPlayer) { setPlayerId(null); setSkipPlayer(false); } else if (needsStep) setStep(null); else if (fixedPlay) setType(null); else setPlayId(null); }
     else if (stage === "player") setStep(null);
-    else if (stage === "step") setPlayId(null);
+    else if (stage === "step") { if (fixedPlay) setType(null); else setPlayId(null); }
     else if (stage === "play") setType(null);
   };
 
@@ -130,7 +154,16 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel }: Props) {
       {stage === "play" && (
         <>
           <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Which play?</div>
-          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>This quiz's plays first, then the others you can open.</div>
+          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>Draw one just for this quiz, or pick a play. This quiz's plays first, then the others you can open.</div>
+          <button type="button" onClick={() => setDrawing({ edit: null })}
+            style={{ ...optionStyle("idle"), borderStyle: "dashed", borderColor: "var(--royal-light)", fontWeight: 600 }}>
+            ✏️ Draw a new diagram <span style={{ fontSize: 11, color: "var(--muted)", fontWeight: 400 }}>· a spacing look, an action -- kept in this quiz, not in Plays</span>
+          </button>
+          {drawn && (
+            <button type="button" onClick={() => setPlayId(drawn.id)} style={optionStyle("idle")}>
+              {drawn.title} <span style={{ fontSize: 11, color: "var(--muted)" }}>· drawn here · {drawn.data.frames.length} step{drawn.data.frames.length === 1 ? "" : "s"}</span>
+            </button>
+          )}
           {plays === null ? <div style={{ fontSize: 13, color: "var(--muted)" }}>Loading plays…</div>
             : plays.length === 0 ? <div style={{ fontSize: 13, color: "var(--muted)" }}>No plays you can open yet.</div>
             : (
@@ -147,7 +180,12 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel }: Props) {
 
       {stage === "step" && play && type && (
         <>
-          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Which step?</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+            <div style={{ fontSize: 15, fontWeight: 700 }}>Which step?</div>
+            {drawn && play.id === drawn.id && (
+              <button type="button" onClick={() => setDrawing({ edit: drawn })} style={smallBtn}>✏️ Edit drawing</button>
+            )}
+          </div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>Steps with nothing for this type are greyed out.</div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             {play.data.frames.map((f, i) => {
@@ -255,6 +293,18 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel }: Props) {
         {stage !== "type" && <button type="button" onClick={restart} style={secondaryBtn}>Start over</button>}
         <button type="button" onClick={onCancel} style={secondaryBtn}>Cancel</button>
       </div>
+
+      {drawing && createPortal(
+        <div style={{ position: "fixed", inset: 0, zIndex: 1300, background: "var(--black, #0b1020)", overflowY: "auto", padding: 12 }}>
+          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
+            Drawing for this quiz only -- it won't show up in Plays. Add steps for an action; one step is enough for a spacing look.
+          </div>
+          <PlayEditor existingPlay={drawing.edit ?? undefined} currentUserRole="coach"
+            local={{ saveLabel: "Use this diagram", onDone: applyDrawing }}
+            onClose={() => { setDrawing(null); if (startDrawing && !drawn) onCancel(); }} />
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

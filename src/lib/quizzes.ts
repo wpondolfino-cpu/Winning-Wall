@@ -149,7 +149,17 @@ export interface QuizQuestion {
   correct_point: TapPoint | null;   // tap_place only
   group_id: string | null;          // the parts of a two-part question share one
   group_part: number | null;
+  /** The whole drawing the question came from (SQL 234) -- coaches only, on the answer key. */
+  diagram: QuizDiagram | null;
 }
+
+/**
+ * The whole drawing a play question was made from: every step (SQL 234).
+ * Kept on the answer key, which only coaches can read -- the later steps
+ * would give away "where do you go" answers. Lets a diagram drawn in one
+ * quiz be reused for a different question, here or in another quiz.
+ */
+export interface QuizDiagram { title: string; court_template: string; frames: PlayFrame[]; }
 
 /** A question before it's saved: options by text, correct one by index. */
 export interface QuestionDraft {
@@ -168,6 +178,8 @@ export interface QuestionDraft {
   /** Two-part questions: shared id and which part. */
   groupId?: string | null;
   groupPart?: number | null;
+  /** The whole drawing it came from (SQL 234). */
+  diagram?: QuizDiagram | null;
 }
 
 export interface QuizBundle { quiz: Quiz; questions: QuizQuestion[]; }
@@ -576,6 +588,7 @@ export async function getQuizBundle(quizId: string): Promise<QuizBundle> {
       correct_point: keyBy.get(q.id)?.correct_point ?? null,
       group_id: q.group_id ?? null,
       group_part: q.group_part ?? null,
+      diagram: keyBy.get(q.id)?.diagram ?? null,
     })),
   };
 }
@@ -618,10 +631,13 @@ export async function addQuestions(quizId: string, drafts: QuestionDraft[], star
     const qid = qIdByOrder.get(startOrder + i)!;
     // correctIndex counts every option the coach typed; blanks were
     // skipped above, so find the option at that original position.
+    // The drawing only goes in when there is one, so this keeps working
+    // before SQL 234 adds the column.
+    const diagram = d.diagram ? { diagram: d.diagram } : {};
     if (d.qtype === "tap_place") {
-      return { question_id: qid, correct_option_id: null as string | null | undefined, correct_point: d.correctPoint ?? null, explanation: d.explanation?.trim() || null };
+      return { question_id: qid, correct_option_id: null as string | null | undefined, correct_point: d.correctPoint ?? null, explanation: d.explanation?.trim() || null, ...diagram };
     }
-    return { question_id: qid, correct_option_id: optId(qid, d.correctIndex), correct_point: null, explanation: d.explanation?.trim() || null };
+    return { question_id: qid, correct_option_id: optId(qid, d.correctIndex), correct_point: null, explanation: d.explanation?.trim() || null, ...diagram };
   }).filter(k => k.correct_option_id || k.correct_point);
   if (keyRows.length) {
     const { error: kErr } = await supabase.from("quiz_answer_keys").insert(keyRows);
@@ -708,7 +724,7 @@ export function questionToDraft(q: QuizQuestion): QuestionDraft {
     correctIndex: Math.max(0, q.options.findIndex(o => o.id === q.correct_option_id)),
     explanation: q.explanation, source: q.source, family: q.family, assigneeIds: q.assignee_ids,
     qtype: q.qtype, visual: q.visual, reveal: q.reveal, correctPoint: q.correct_point,
-    groupId: q.group_id, groupPart: q.group_part,
+    groupId: q.group_id, groupPart: q.group_part, diagram: q.diagram,
   };
 }
 
@@ -1164,6 +1180,13 @@ export function stepFits(type: PickType, play: Play, i: number): boolean {
  * otherPlays are the wrong answers for Name that play.
  */
 export function buildChosenQuestion(type: PickType, play: Play, stepIdx: number | null, playerId: string | null, otherPlays: Play[]): QuestionDraft[] {
+  // Every question keeps the whole drawing it came from (SQL 234), so it
+  // can be reused for another kind of question later.
+  const diagram: QuizDiagram = { title: play.title, court_template: play.court_template, frames: play.data?.frames ?? [] };
+  return buildChosenQuestionFrom(type, play, stepIdx, playerId, otherPlays).map(d => ({ ...d, diagram }));
+}
+
+function buildChosenQuestionFrom(type: PickType, play: Play, stepIdx: number | null, playerId: string | null, otherPlays: Play[]): QuestionDraft[] {
   const frames = play.data?.frames ?? [];
   const template = play.court_template;
   const i = stepIdx ?? 0;
@@ -1550,7 +1573,9 @@ export async function saveDraftQuestion(question: QuizQuestion, d: QuestionDraft
   if (oErr) throw oErr;
   const correctId = ((oRows ?? []) as any[]).find(o => o.sort_order === d.correctIndex)?.id;
   const { error: kErr } = await supabase.from("quiz_answer_keys")
-    .upsert({ question_id: question.id, correct_option_id: correctId, explanation: d.explanation?.trim() || null });
+    .upsert({ question_id: question.id, correct_option_id: correctId, explanation: d.explanation?.trim() || null,
+      // The options were replaced, and the old key with them: keep the drawing.
+      ...(question.diagram ? { diagram: question.diagram } : {}) });
   if (kErr) throw kErr;
 
   await supabase.from("quiz_question_assignees").delete().eq("question_id", question.id);
@@ -1598,6 +1623,82 @@ export async function moveQuestion(questions: QuizQuestion[], index: number, dir
   const order = questions.map(q => q.id);
   [order[index], order[j]] = [order[j], order[index]];
   await Promise.all(order.map((id, i) => supabase.from("quiz_questions").update({ sort_order: i }).eq("id", id)));
+}
+
+/**
+ * ⧉ Duplicate: copies a question (both parts of a two-part one) right
+ * under itself, with its answers, picture, drawing and assigned players.
+ * Drafts only.
+ */
+export async function duplicateQuestion(questions: QuizQuestion[], q: QuizQuestion): Promise<void> {
+  const parts = q.group_id ? questions.filter(x => x.group_id === q.group_id) : [q];
+  const lastIdx = Math.max(...parts.map(x => questions.findIndex(y => y.id === x.id)));
+  // Make room: everything after the original moves down by the copy's size.
+  await Promise.all(questions.map((x, i) =>
+    supabase.from("quiz_questions").update({ sort_order: i <= lastIdx ? i : i + parts.length }).eq("id", x.id)));
+  await addQuestions(q.quiz_id, copyDrafts(parts), lastIdx + 1);
+}
+
+/**
+ * Questions as drafts to add somewhere else: a two-part question's copy
+ * gets its own group, so it isn't tied to the original pair. Copies from
+ * another quiz go to everyone, since that quiz's players may not be this one's.
+ */
+/** A fresh id; crypto.randomUUID needs a secure page, so fall back. */
+export function newId(): string {
+  try { return crypto.randomUUID(); }
+  catch { return "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)); }
+}
+
+export function copyDrafts(questions: QuizQuestion[], opts: { keepAssignees?: boolean } = {}): QuestionDraft[] {
+  const regroup = new Map<string, string>();
+  return questions.map(q => {
+    const d = questionToDraft(q);
+    if (q.group_id) {
+      if (!regroup.has(q.group_id)) regroup.set(q.group_id, newId());
+      d.groupId = regroup.get(q.group_id)!;
+    }
+    if (opts.keepAssignees === false) d.assigneeIds = [];
+    return d;
+  });
+}
+
+/** ⧉ Copy from another quiz: adds the picked questions at the bottom. */
+export async function copyQuestionsInto(quizId: string, existing: QuizQuestion[], picked: QuizQuestion[], keepAssignees: boolean): Promise<number> {
+  // A two-part question only travels whole.
+  const all = new Map<string, QuizQuestion>();
+  for (const q of picked) all.set(q.id, q);
+  const start = existing.reduce((m, x) => Math.max(m, x.sort_order), -1) + 1;
+  const list = [...all.values()];
+  await addQuestions(quizId, copyDrafts(list, { keepAssignees }), start);
+  return list.length;
+}
+
+/** Other quizzes a coach can copy from (newest first), without this one. */
+export async function getQuizzesToCopyFrom(exceptId: string): Promise<QuizListItem[]> {
+  return (await getAllQuizzes()).filter(q => q.quiz.id !== exceptId);
+}
+
+/**
+ * A question's drawing as a play, to build a new question from it. The
+ * saved drawing when there is one (SQL 234); for older play questions,
+ * the play itself if it can still be opened; failing that, the steps the
+ * question shows.
+ */
+export async function diagramAsPlay(q: QuizQuestion): Promise<Play | null> {
+  const asPlay = (d: QuizDiagram): Play => ({
+    id: `quiz-diagram:${q.id}`, title: d.title || "Diagram", court_template: d.court_template as any,
+    data: { frames: d.frames }, tags: [], video_url: null, category: null,
+  } as unknown as Play);
+  if (q.diagram?.frames?.length) return asPlay(q.diagram);
+  const playId = q.family?.startsWith("play:") ? q.family.slice(5) : null;
+  if (playId) {
+    const { data } = await supabase.from("plays").select("*").eq("id", playId).maybeSingle();
+    if (data && (data as any).data?.frames?.length) return data as Play;
+  }
+  const v = q.visual;
+  if (!v?.frames?.length) return null;
+  return asPlay({ title: v.heading?.play ?? "Diagram", court_template: v.court_template, frames: [...(v.lead_frames ?? []), ...v.frames] });
 }
 
 export async function updateQuizSettings(quizId: string, patch: Partial<QuizSettings>) {

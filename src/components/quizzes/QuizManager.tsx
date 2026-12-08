@@ -18,8 +18,10 @@ import {
   getQuizzesForSheet, getQuiz, getQuizBundle, regeneratePlayQuiz, quizKind, PLAY_QTYPE_LABEL,
   rebuildScoutDraft, DEFAULT_SCOUT_PLAY_SETTINGS, PlayQuizSettings, PlayQType, createDraftForSheet, addQuestions, saveDraftQuestion,
   saveWording, deleteQuestion, moveQuestion, updateQuizSettings, publishQuiz, deleteQuiz,
-  draftQuestionsWithAi,
+  draftQuestionsWithAi, duplicateQuestion,
 } from "../../lib/quizzes";
+import CopyFromQuiz from "./CopyFromQuiz";
+import type { Play } from "../../lib/plays";
 import { getRoster, RosterPlayer } from "../../lib/plays";
 import { getRosters } from "../../lib/practicePlanner";
 import { inputStyle } from "../../lib/inputStyle";
@@ -55,6 +57,9 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
   const [editingId, setEditingId] = useState<string | null>(null);   // question id, or "new"
   const [previewing, setPreviewing] = useState(false);
   const [addingPlayQ, setAddingPlayQ] = useState(false);
+  // ⧉ Copy from another quiz, and a drawing brought over to ask about.
+  const [copying, setCopying] = useState(false);
+  const [playSeed, setPlaySeed] = useState<Play | null>(null);
   const [liveId, setLiveId] = useState<string | null>(null);
   const [aiCount, setAiCount] = useState(6);
   const [busy, setBusy] = useState<string | null>(null);
@@ -532,6 +537,11 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                   onEdit={() => setEditingId(q.id)}
                   onUp={() => run("move", async () => { await moveQuestion(bundle.questions, i, -1); await refresh(); })}
                   onDown={() => run("move", async () => { await moveQuestion(bundle.questions, i, 1); await refresh(); })}
+                  onDuplicate={() => run("dup", async () => {
+                    await duplicateQuestion(bundle.questions, q);
+                    await refresh();
+                    setNotice(q.group_id ? "Both parts copied right below. Tap ✎ to change the copy." : "Copied right below. Tap ✎ to change the copy.");
+                  })}
                   onDelete={() => run("del", async () => {
                     // The parts of a two-part question go together.
                     const parts = q.group_id ? bundle.questions.filter(x => x.group_id === q.group_id) : [q];
@@ -542,12 +552,19 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                 />
               ))}
 
+              {isDraft && copying && (
+                <CopyFromQuiz quizId={bundle.quiz.id} existing={bundle.questions}
+                  onCancel={() => setCopying(false)}
+                  onCopied={async n => { setCopying(false); await refresh(); setNotice(`${n} question${n === 1 ? "" : "s"} copied to the bottom.`); }}
+                  onUseDiagram={play => { setCopying(false); setPlaySeed(play); setAddingPlayQ(true); }} />
+              )}
               {isDraft && addingPlayQ && (
-                <PlayQuestionPicker quiz={bundle.quiz} onCancel={() => setAddingPlayQ(false)}
+                <PlayQuestionPicker key={playSeed?.id ?? "picker"} quiz={bundle.quiz} fixedPlay={playSeed}
+                  onCancel={() => { setAddingPlayQ(false); setPlaySeed(null); }}
                   onAdd={async (drafts) => {
                     const start = bundle.questions.reduce((m, x) => Math.max(m, x.sort_order), -1) + 1;
                     await addQuestions(bundle.quiz.id, drafts, start);
-                    setAddingPlayQ(false);
+                    setAddingPlayQ(false); setPlaySeed(null);
                     await refresh();
                     setNotice(drafts.length > 1 ? "Two-part question added at the bottom." : "Play question added at the bottom.");
                   }} />
@@ -567,8 +584,9 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
               {/* ── Draft actions ── */}
               {isDraft && (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
-                  <button type="button" onClick={() => { setAddingPlayQ(false); setEditingId("new"); }} style={secondaryBtn}>+ Add question</button>
-                  <button type="button" onClick={() => { setEditingId(null); setAddingPlayQ(true); }} style={secondaryBtn}>+ Play question</button>
+                  <button type="button" onClick={() => { setAddingPlayQ(false); setCopying(false); setEditingId("new"); }} style={secondaryBtn}>+ Add question</button>
+                  <button type="button" onClick={() => { setEditingId(null); setCopying(false); setPlaySeed(null); setAddingPlayQ(true); }} style={secondaryBtn}>+ Play question</button>
+                  <button type="button" onClick={() => { setEditingId(null); setAddingPlayQ(false); setCopying(true); }} style={secondaryBtn}>⧉ Copy from another quiz</button>
                   {scoutSheetId && bundle.questions.length > 0 && (
                     <button type="button" onClick={rebuildScout} disabled={!!busy} style={secondaryBtn}>
                       {busy === "rebuild" ? "Building…" : "↻ Rebuild from sheet"}
@@ -641,7 +659,7 @@ function endOfLocalDay(date: string): string {
 function QuestionRow(props: {
   q: QuizQuestion; index: number; nameOf: (id: string) => string;
   canEdit: boolean; canRearrange: boolean;
-  onEdit: () => void; onUp: () => void; onDown: () => void; onDelete: () => void;
+  onEdit: () => void; onUp: () => void; onDown: () => void; onDelete: () => void; onDuplicate: () => void;
 }) {
   const { q, index, nameOf, canEdit, canRearrange } = props;
   const correct = q.options.find(o => o.id === q.correct_option_id);
@@ -679,6 +697,7 @@ function QuestionRow(props: {
         <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
           {canRearrange && <button type="button" onClick={props.onUp} style={smallBtn} aria-label="Move up">↑</button>}
           {canRearrange && <button type="button" onClick={props.onDown} style={smallBtn} aria-label="Move down">↓</button>}
+          {canRearrange && <button type="button" onClick={props.onDuplicate} style={smallBtn} aria-label="Duplicate" title="Copy this question right below it">⧉</button>}
           <button type="button" onClick={props.onEdit} style={smallBtn} aria-label="Edit">✎</button>
           {canRearrange && <button type="button" onClick={props.onDelete} style={smallBtn} aria-label="Delete">✕</button>}
         </div>
