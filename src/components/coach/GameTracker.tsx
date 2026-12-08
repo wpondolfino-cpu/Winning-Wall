@@ -110,9 +110,15 @@ import { useEffect, useRef, useState } from "react";
 import { useHelpTopic } from "../../lib/help";
 import { registerNavGuard } from "../../lib/navGuard";
 import { supabase } from "../../lib/supabase";
+import PossessionEditor from "../game-stats/PossessionEditor";
 import {
   queuePossession,
   queueCount,
+  getGamePossessionsMerged,
+  deletePossession,
+  tidyGameOrder,
+  computeFinalScore,
+  describePossession,
   getLastSyncErrors,
   fetchDrawnPlaysForCategory,
   ensurePlayCallForPlay,
@@ -149,6 +155,8 @@ interface Props {
   format?: GameFormat;
   /** In an intrasquad practice both teams are ours, so "Us on defense" is wrong. */
   intrasquad?: boolean;
+  /** For the live score: "Attleboro 32 – 28 Taunton". */
+  opponent?: string;
 }
 
 type Step =
@@ -209,15 +217,28 @@ interface FlowSnapshot {
 const QUARTER_ACCENT: Record<number, string> = { 1: "#3b6fd6", 2: "#2f9e63", 3: "#c9932f", 4: "#c2402f" };
 const DEFENSE_ACCENT = "#c2703a";
 
-export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_GAME_FORMAT, intrasquad = false }: Props) {
+export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_GAME_FORMAT, intrasquad = false, opponent = "" }: Props) {
   // While this screen is open, the header ? opens its help.
   useHelpTopic("gametracker");
   const [playCalls, setPlayCalls] = useState<PlayCall[]>([]);
   const [drawnPlays, setDrawnPlays] = useState<Record<PlayCallCategory, DrawnPlay[]>>({ set: [], motion: [], blob: [], slob: [], zone: [], press_type: [] });
   const [unsynced, setUnsynced] = useState(0);
   const [syncErrorCount, setSyncErrorCount] = useState(0);
-  const [sequence, setSequence] = useState(1);
+  // Every possession of this game (synced, plus still queued on this
+  // device), in game order -- loaded when the tracker opens and when the
+  // period changes, so it picks up where the game left off instead of at
+  // "Possession 1". Drives the number, the live score, Undo and ◀ ▶.
   const [log, setLog] = useState<Possession[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  // ◀ ▶: which possession (index into log) is open for fixing; null = live.
+  const [editIdx, setEditIdx] = useState<number | null>(null);
+  const [ourName, setOurName] = useState(intrasquad ? "Team 1" : "Us");
+  const [lastScored, setLastScored] = useState<string | null>(null);
+  // New possessions are numbered after the game's highest number; the
+  // renumber step (SQL 236) puts a re-tracked period back in order later.
+  const sequence = log.reduce((m, p) => Math.max(m, p.sequence), 0) + 1;
+  // What the coach sees: its place in the game so far.
+  const displayNumber = log.filter((p) => p.quarter <= quarter).length + 1;
 
   const [team, setTeam] = useState<Team>("us");
   const [step, setStep] = useState<Step>("type");
@@ -270,6 +291,50 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [possessionInProgress]);
+
+  /** Reloads the game's possessions (after a fix, a delete, a period change). */
+  async function reloadLog() {
+    const { possessions } = await getGamePossessionsMerged(gameId);
+    setLog(possessions);
+    setLoaded(true);
+    return possessions;
+  }
+
+  // Opening the tracker, or switching period: tidy the numbering if a
+  // cleared period was re-tracked (only when nothing is waiting to sync
+  // here), then load the game -- and hand the ball to whoever's next.
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      await tidyGameOrder(gameId);
+      if (!live) return;
+      const list = await reloadLog();
+      if (!live) return;
+      setEditIdx(null);
+      const lastHere = [...list].filter((p) => p.quarter === quarter).pop();
+      if (lastHere) {
+        const dead = lastHere.possession_type === "non_possession_ft" && lastHere.ft_award_type !== "eog";
+        setTeam(dead ? lastHere.team : lastHere.team === "us" ? "opponent" : "us");
+      }
+    })();
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameId, quarter]);
+
+  // Our name for the score: the school (Attleboro), else the program.
+  useEffect(() => {
+    if (intrasquad) { setOurName("Team 1"); return; }
+    (async () => {
+      const { data: g } = await supabase.from("games").select("program_id").eq("id", gameId).maybeSingle();
+      const pid = (g as any)?.program_id;
+      if (!pid) return;
+      const { data: prog } = await supabase.from("programs").select("name, organizations(name, short_name)").eq("id", pid).maybeSingle();
+      const org = (prog as any)?.organizations;
+      const raw: string = org?.name || (prog as any)?.name || "";
+      const short = raw.replace(/\s+(High School|HS|Middle School|Academy|School)\b.*$/i, "").trim();
+      if (short) setOurName(short);
+    })().catch(() => undefined);
+  }, [gameId, intrasquad]);
 
   useEffect(() => {
     loadPlayCalls();
@@ -439,7 +504,8 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
     };
     await queuePossession(possession);
     setLog((l) => [...l, possession]);
-    setSequence((s) => s + 1);
+    if (possession.points) setLastScored(`+${possession.points} ${possession.team === "us" ? ourName : (intrasquad ? "Team 2" : opponent || "Them")}`);
+    else setLastScored(null);
     refreshUnsynced();
     // Possessions alternate, so committing one normally flips the toggle.
     // A technical or flagrant doesn't: the ball can go either way
@@ -518,15 +584,35 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
     setStep("action_branch");
   }
 
-  function undo() {
-    const last = log[log.length - 1];
-    setLog((l) => l.slice(0, -1));
-    setSequence((s) => Math.max(1, s - 1));
+  /**
+   * Undo: deletes the last possession entered (here and on the server).
+   * It used to only drop it from this screen's list, so the possession
+   * stayed saved and the next one collided with its number.
+   */
+  async function undo() {
+    const last = [...log].sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "")).pop();
+    if (!last) return;
+    if (!window.confirm(`Undo the last possession (${describePossession(last)})? It's deleted.`)) return;
+    setLog((l) => l.filter((p) => p.id !== last.id));
+    await deletePossession(last.id);
     // Mirrors the commit rule: only un-flip if committing that row flipped.
-    const wasDead = last && last.possession_type === "non_possession_ft" && last.ft_award_type !== "eog";
-    if (!wasDead) setTeam((t) => (t === "us" ? "opponent" : "us"));
-    // Local-log undo only -- once a possession has synced, correcting it
-    // is an edit on the report screen, not a live undo.
+    const wasDead = last.possession_type === "non_possession_ft" && last.ft_award_type !== "eog";
+    if (!wasDead) setTeam(last.team);
+    setLastScored(null);
+    refreshUnsynced();
+  }
+
+  /** ◀: the possession before the one open (or the latest, from live). */
+  function stepBack() {
+    if (!log.length) return;
+    if (editIdx === null && possessionInProgress
+      && !window.confirm("You're partway through entering a possession. Leave it to fix an earlier one? What you've tapped so far is lost.")) return;
+    if (editIdx === null) resetForNextPossession();
+    setEditIdx((i) => (i === null ? log.length - 1 : Math.max(0, i - 1)));
+  }
+  /** ▶: the next possession, and past the last one, back to live. */
+  function stepForward() {
+    setEditIdx((i) => (i === null ? null : i + 1 >= log.length ? null : i + 1));
   }
 
   async function addPlayCall(category: PlayCallCategory) {
@@ -731,12 +817,37 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
     >
       <style>{`
         .gt-grid { display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: 8px; }
+        .gt-nav { width: 36px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 13px; cursor: pointer; padding: 0; }
+        .gt-nav:disabled { opacity: 0.35; cursor: default; }
         @media (max-width: 480px) {
           .gt-grid { grid-template-columns: repeat(var(--cols-mobile), 1fr); }
         }
       `}</style>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-        <span style={{ fontSize: 13, color: "var(--muted)" }}>{periodLabel(format, quarter)} · Possession {sequence}</span>
+      {/* Live score: from every saved possession, so a mis-tap shows at once. */}
+      {(() => {
+        const score = computeFinalScore(log);
+        const them = intrasquad ? "Team 2" : opponent || "Them";
+        return (
+          <div className="gt-score" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 12, paddingBottom: 8, marginBottom: 10, borderBottom: "1px solid var(--border)" }}>
+            <span style={{ fontSize: 14, color: "var(--muted)", textAlign: "right", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ourName}</span>
+            <span style={{ fontSize: 28, fontWeight: 800, minWidth: 34, textAlign: "center" }}>{loaded ? score.us : "–"}</span>
+            <span style={{ color: "var(--muted)" }}>–</span>
+            <span style={{ fontSize: 28, fontWeight: 800, minWidth: 34, textAlign: "center" }}>{loaded ? score.them : "–"}</span>
+            <span style={{ fontSize: 14, color: "var(--muted)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{them}</span>
+          </div>
+        );
+      })()}
+      {lastScored && editIdx === null && <div style={{ textAlign: "center", fontSize: 12, color: "#2f9e63", marginTop: -6, marginBottom: 8 }}>{lastScored}</div>}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, gap: 8 }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button className="gt-nav" aria-label="Previous possession" disabled={!log.length || editIdx === 0} onClick={stepBack}>◀</button>
+          <span style={{ fontSize: 13, color: "var(--muted)" }}>
+            {editIdx === null
+              ? `${periodLabel(format, quarter)} · Possession ${displayNumber}`
+              : `${periodLabel(format, log[editIdx]?.quarter ?? quarter)} · Possession ${editIdx + 1} of ${log.length}`}
+          </span>
+          <button className="gt-nav" aria-label="Next possession" disabled={editIdx === null} onClick={stepForward}>▶</button>
+        </span>
         <span
           style={{ fontSize: 12, color: syncErrorCount ? "#c2402f" : unsynced ? "#e0a530" : "var(--muted)", cursor: syncErrorCount ? "pointer" : "default" }}
           onClick={syncErrorCount ? showSyncErrors : undefined}
@@ -745,6 +856,24 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
         </span>
       </div>
 
+      {editIdx !== null && log[editIdx] && (
+        <>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "8px 10px", borderRadius: 8, background: "rgba(240,192,64,0.14)", color: "var(--gold-text, #c9932f)", fontSize: 12, marginBottom: 10 }}>
+            <span>Fixing possession {editIdx + 1} · each change saves</span>
+            <button onClick={() => setEditIdx(null)} style={{ background: "transparent", border: "none", color: "inherit", textDecoration: "underline", cursor: "pointer", fontSize: 12, padding: 0 }}>
+              Back to live ({periodLabel(format, quarter)} · #{displayNumber})
+            </button>
+          </div>
+          <PossessionEditor key={log[editIdx].id} gameId={gameId} opponent={opponent} format={format} focusId={log[editIdx].id}
+            onChanged={async () => {
+              const list = await reloadLog();
+              setEditIdx((i) => (i === null ? null : list.length === 0 ? null : Math.min(i, list.length - 1)));
+              refreshUnsynced();
+            }} />
+        </>
+      )}
+
+      {editIdx === null && <>
       <div className="role-tabs">
         <button className={`role-tab ${team === "us" ? "active" : ""}`} onClick={() => setTeam("us")}>
           {intrasquad ? "Team 1 on offense" : "Us on offense"}
@@ -787,7 +916,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
             <Btn onClick={() => { pushHistory(); setPossessionType("press_break"); setStep("press_break_type"); }}>
               Press break
             </Btn>
-            <Btn subtitle="Not a possession" onClick={() => { pushHistory(); setStep("ft_award_type"); }}>
+            <Btn subtitle="EOG counts · tech doesn't" onClick={() => { pushHistory(); setStep("ft_award_type"); }}>
               EOG FTs/Tech
             </Btn>
           </Grid>
@@ -826,7 +955,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
           </Grid>
           <Grid cols={1} style={{ marginTop: 8 }}>
             {/* A technical on our bench means they shoot -- without this their FT totals come up short. */}
-            <Btn subtitle="Not a possession" onClick={() => { pushHistory(); setStep("ft_award_type"); }}>
+            <Btn subtitle="EOG counts · tech doesn't" onClick={() => { pushHistory(); setStep("ft_award_type"); }}>
               EOG FTs/Tech
             </Btn>
           </Grid>
@@ -1187,6 +1316,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
           </Grid>
         </Section>
       )}
+      </>}
     </div>
   );
 }

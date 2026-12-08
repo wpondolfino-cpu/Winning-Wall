@@ -71,6 +71,13 @@ interface Props {
   opponent: string;
   /** Period structure, so the filters read H1/H2 or S1/S2 rather than always Q1/Q2. Optional so any older call site still works. */
   format?: GameFormat;
+  /**
+   * Just this one possession, with no filters or header -- the tracker's
+   * ◀ ▶ shows it in place of the buttons so one part can be fixed live.
+   */
+  focusId?: string | null;
+  /** After a save or delete, so the tracker can refresh its score and list. */
+  onChanged?: () => void;
 }
 
 const TEAMS: Team[] = ["us", "opponent"];
@@ -86,7 +93,7 @@ const QUALITIES: ShotQuality[] = ["great", "good", "live", "tough"];
 const TURNOVER_TYPES: TurnoverType[] = ["live", "dead", "charge"];
 const TURNOVER_TYPE_LABELS: Record<TurnoverType, string> = { live: "live", dead: "dead", charge: "charge / offensive foul" };
 
-export default function PossessionEditor({ gameId, opponent, format = DEFAULT_GAME_FORMAT }: Props) {
+export default function PossessionEditor({ gameId, opponent, format = DEFAULT_GAME_FORMAT, focusId = null, onChanged }: Props) {
   const [possessions, setPossessions] = useState<Possession[]>([]);
   const [queuedIds, setQueuedIds] = useState<Set<string>>(new Set());
   const [syncErrors, setSyncErrors] = useState<{ id: string; message: string }[]>([]);
@@ -128,6 +135,7 @@ export default function PossessionEditor({ gameId, opponent, format = DEFAULT_GA
     await queuePossession(updated); // writes locally, then attempts to sync immediately (upsert by id)
     await load(); // refreshes queued/error state to reflect whether that attempt actually landed
     setSavingId(null);
+    onChanged?.();
   }
 
   async function remove(id: string) {
@@ -135,6 +143,7 @@ export default function PossessionEditor({ gameId, opponent, format = DEFAULT_GA
     await supabase.from("possessions").delete().eq("id", id); // harmless no-op if it was never actually synced
     await removeFromQueue(id);
     setPossessions((list) => list.filter((x) => x.id !== id));
+    onChanged?.();
   }
 
   async function retrySync() {
@@ -145,15 +154,17 @@ export default function PossessionEditor({ gameId, opponent, format = DEFAULT_GA
   const quartersPresent = useMemo(() => Array.from(new Set(possessions.map((p) => p.quarter))).sort((a, b) => a - b), [possessions]);
 
   const filtered = possessions.filter((p) => {
+    if (focusId) return p.id === focusId;
     if (quarterFilter !== "all" && p.quarter !== quarterFilter) return false;
     if (teamFilter !== "all" && p.team !== teamFilter) return false;
     return true;
   });
 
-  if (loading) return <div className="card">Loading possessions…</div>;
+  if (loading) return <div className={focusId ? undefined : "card"} style={focusId ? { fontSize: 13, color: "var(--muted)", padding: "8px 0" } : undefined}>Loading possessions…</div>;
 
   return (
-    <div className="card" style={{ width: "100%", maxWidth: 1400 }}>
+    <div className={focusId ? "pe-focus" : "card"} style={{ width: "100%", maxWidth: 1400 }}>
+      {!focusId && <>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
         <div style={{ fontSize: 13, color: "var(--muted)" }}>
           Editing possessions · vs {opponent}
@@ -174,8 +185,9 @@ export default function PossessionEditor({ gameId, opponent, format = DEFAULT_GA
         <button onClick={() => setTeamFilter("us")} style={pillStyle(teamFilter === "us")}>Us</button>
         <button onClick={() => setTeamFilter("opponent")} style={pillStyle(teamFilter === "opponent")}>Opponent</button>
       </div>
+      </>}
 
-      {filtered.length === 0 && <div style={{ fontSize: 13, color: "var(--muted)" }}>No possessions in this filter.</div>}
+      {filtered.length === 0 && <div style={{ fontSize: 13, color: "var(--muted)" }}>{focusId ? "That possession is gone (deleted or cleared)." : "No possessions in this filter."}</div>}
 
       {filtered.map((p) => {
         const isQueued = queuedIds.has(p.id);

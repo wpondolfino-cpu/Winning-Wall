@@ -19,8 +19,13 @@ export type Team = "us" | "opponent";
 // existing transition and half-court numbers -- press_break_type_id is
 // what durably marks the trip as a press break either way.
 // non_possession_ft: free throws that didn't come from an offensive
-// possession (end-of-game fouling, technicals, flagrants). Excluded from
-// every rate stat both top and bottom; still on the scoreboard and in FT%.
+// possession (end-of-game fouling, technicals, flagrants). Technicals and
+// flagrants are excluded from every rate stat both top and bottom; still on
+// the scoreboard and in FT%. End-of-game trips (ft_award_type 'eog') DO
+// count as possessions -- in the total and in every per-possession stat --
+// so a fouling stretch doesn't leave the other team with more trips. They
+// stay out of the look-type splits (half court, transition, BLOB, SLOB)
+// and out of FT rate.
 export type PossessionType = "transition" | "half_court" | "blob" | "slob" | "press" | "press_break" | "non_possession_ft";
 export type DefenseScheme = "man" | "zone";
 /** What our press on defence turned into -- mirrors PressBreakResult on the offence side. */
@@ -1117,6 +1122,75 @@ export async function syncQueue(): Promise<void> {
 }
 
 /** Sum of tracked points, computed straight from the possession log -- used to pre-fill "Finish game" so the coach isn't hand-counting, and doubles as a sanity check: if this looks way off from the real final score, something didn't sync. */
+// ── One game's possessions, live (tracker) ──────────────────────
+// The tracker used to start every visit at "Possession 1" with an empty
+// log. Now it reads the game: what's synced plus anything still waiting
+// in this device's queue (the queued copy wins -- it's newer).
+
+/** Game order: by period, then sequence. Matches the numbering once renumber_game_possessions (236) has run. */
+export function sortGameOrder(list: Possession[]): Possession[] {
+  return [...list].sort((a, b) => a.quarter - b.quarter || a.sequence - b.sequence);
+}
+
+/** Every possession of a game, synced and still queued on this device, in game order. */
+export async function getGamePossessionsMerged(gameId: string): Promise<{ possessions: Possession[]; queuedIds: Set<string> }> {
+  const [{ data }, queued] = await Promise.all([
+    supabase.from("possessions").select("*").eq("game_id", gameId),
+    getQueuedPossessions().catch(() => [] as Possession[]),
+  ]);
+  const byId = new Map(((data as Possession[]) ?? []).map((p) => [p.id, p]));
+  const mine = queued.filter((p) => p.game_id === gameId);
+  mine.forEach((p) => byId.set(p.id, p));
+  return { possessions: sortGameOrder([...byId.values()]), queuedIds: new Set(mine.map((p) => p.id)) };
+}
+
+/** Removes one possession everywhere: this device's queue and the server. */
+export async function deletePossession(id: string): Promise<{ error: string | null }> {
+  await removeFromQueue(id).catch(() => undefined);
+  const { error } = await supabase.from("possessions").delete().eq("id", id);
+  return { error: error?.message ?? null };
+}
+
+/**
+ * Puts a game's numbering back in period order (SQL 236) -- after a
+ * cleared period is tracked again, its new possessions were numbered after
+ * the later periods. Lineup changes move with their possessions. Only runs
+ * once nothing for the game is waiting on this device, so it never
+ * renumbers under a queued save. Does nothing when already in order.
+ */
+export async function tidyGameOrder(gameId: string): Promise<void> {
+  const queued = await getQueuedPossessions().catch(() => [] as Possession[]);
+  if (queued.some((p) => p.game_id === gameId)) return;
+  await supabase.rpc("renumber_game_possessions", { p_game: gameId }).then(() => undefined, () => undefined);
+}
+
+/**
+ * Clears a game's tracking (SQL 236): one period, or the whole game.
+ * Deletes its possessions and its lineup data (shifts, foul trouble), drops
+ * anything for it still queued on this device, and reopens the period(s)
+ * so they can be tracked again. The game itself -- opponent, roster, date,
+ * final score -- stays.
+ */
+export async function clearGameTracking(gameId: string, quarter: number | null, closedQuarters: number[]): Promise<{ error: string | null; possessions: number; closedQuarters: number[] }> {
+  const { data, error } = await supabase.rpc("clear_game_tracking", { p_game: gameId, p_quarter: quarter });
+  if (error) {
+    return { error: /clear_game_tracking/.test(error.message) ? "Run SQL 236 first, then try again." : error.message, possessions: 0, closedQuarters };
+  }
+  const queued = await getQueuedPossessions().catch(() => [] as Possession[]);
+  for (const p of queued) {
+    if (p.game_id === gameId && (quarter == null || p.quarter === quarter)) await removeFromQueue(p.id);
+  }
+  const next = quarter == null ? [] : closedQuarters.filter((q) => q !== quarter);
+  if (next.length !== closedQuarters.length) await supabase.from("games").update({ closed_quarters: next }).eq("id", gameId);
+  return { error: null, possessions: (data as any)?.possessions ?? 0, closedQuarters: next };
+}
+
+/** How many possessions (synced or queued here) a period -- or the whole game -- has, for the clear confirmation. */
+export async function countTracked(gameId: string, quarter: number | null): Promise<number> {
+  const { possessions } = await getGamePossessionsMerged(gameId);
+  return possessions.filter((p) => quarter == null || p.quarter === quarter).length;
+}
+
 export function computeFinalScore(possessions: Possession[]): { us: number; them: number } {
   return {
     us: possessions.filter((p) => p.team === "us").reduce((s, p) => s + p.points, 0),
@@ -1151,7 +1225,16 @@ if (typeof window !== "undefined") {
  * counts fully -- which is the whole point of the conversion.
  */
 export function isCountedPossession(p: Possession): boolean {
-  return p.possession_type !== "non_possession_ft";
+  // End-of-game free throws count as a possession (the coach's call, Dec
+  // 2026): fouled at the end, we shoot, they inbound -- leaving our trip
+  // out gave them one more possession per trip to the line. Technicals
+  // and flagrants still don't: nobody actually had the ball.
+  return p.possession_type !== "non_possession_ft" || p.ft_award_type === "eog";
+}
+
+/** An end-of-game free throw trip that stayed one (no offensive rebound turned it into a real look). */
+export function isEogFtTrip(p: Possession): boolean {
+  return p.possession_type === "non_possession_ft" && p.ft_award_type === "eog";
 }
 
 export function countedPossessions(possessions: Possession[]): Possession[] {
@@ -1293,6 +1376,12 @@ export function computeTeamStats(possessions: Possession[], team: Team, goals: S
   const earnedFtTrips = trips.filter((p) => p.outcome === "ft_trip" && p.ft_attempts != null);
   const ftAttemptedEarned =
     earnedFtTrips.reduce((s, p) => s + (p.ft_attempts ?? 0), 0) + trips.reduce((s, p) => s + p.absorbed_ft_attempts, 0);
+  // FT rate is about attacking, and being fouled on purpose at the end
+  // isn't that -- so it leaves end-of-game trips out even though they now
+  // count as possessions. True shooting keeps them (their points are in).
+  const ftAttemptedForRate = ftAttemptedEarned
+    - earnedFtTrips.filter(isEogFtTrip).reduce((s, p) => s + (p.ft_attempts ?? 0), 0);
+  const eogTrips = trips.filter(isEogFtTrip).length;
   // Type splits are per LOOK (see the Looks note near the top). A BLOB or
   // press break that flowed into a set is its own half-court look, so
   // half-court PPP needs no special case for them any more; a putback
@@ -1322,7 +1411,7 @@ export function computeTeamStats(possessions: Possession[], team: Team, goals: S
   const ftPct = ftAttempted ? (ftMade / ftAttempted) * 100 : 0;
   const tovPct = trips.length ? (turnovers / trips.length) * 100 : 0;
   const orebPct = orebOpportunities ? (orebFg / orebOpportunities) * 100 : 0;
-  const ftRate = fgaCount ? ftAttemptedEarned / fgaCount : 0;
+  const ftRate = fgaCount ? ftAttemptedForRate / fgaCount : 0;
   const paintTouchSinglePct = paintLooks.length ? (paintTouchSingle / paintLooks.length) * 100 : 0;
   const paintTouchBothPct = paintLooks.length ? (paintTouchBoth / paintLooks.length) * 100 : 0;
   const transitionPpp = transitionLooks.length ? lookPoints(transitionLooks) / transitionLooks.length : 0;
@@ -1338,7 +1427,7 @@ export function computeTeamStats(possessions: Possession[], team: Team, goals: S
     { key: "ppp", label: "PPP", value: round2(ppp), display: ppp.toFixed(2), sampleN: trips.length, sampleMin: 100 },
     { key: "second_chance_ppp", label: "Second chance PPP", value: round2(secondChancePpp), display: secondChancePpp.toFixed(2), sampleN: orebFg, sampleMin: 20 },
     // Possessions IS the sample, so flagging it would be circular.
-    { key: "possessions", label: "Possessions", value: trips.length },
+    { key: "possessions", label: "Possessions", value: trips.length, ...(eogTrips ? { raw: `incl. ${eogTrips} EOG FT trip${eogTrips === 1 ? "" : "s"}` } : {}) },
     { key: "ft_pct", label: "FT%", value: round1(ftPct), raw: `${ftMade}/${ftAttempted}`, sampleN: ftAttempted, sampleMin: 30 },
     { key: "transition_pct", label: "Transition %", value: round1(transitionPct), raw: `${transitionLooks.length}/${looks.length}`, sampleN: looks.length, sampleMin: 100 },
     { key: "oreb_pct", label: "OREB%", value: round1(orebPct), raw: `${orebFg}/${orebOpportunities}`, sampleN: orebOpportunities, sampleMin: 50 },

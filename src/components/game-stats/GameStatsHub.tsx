@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { finishGame, isGameFinal, computeFinalScore, reopenGame, endQuarter, reopenQuarter, nextOpenQuarter, syncQueue, listSavedReports, deleteSavedReport, listSeasons, gameFormat, periodsInPlay, periodLabel, halfLabel, addGamePeriod, removeLastPeriod, suggestedPeriodMinutes, addPeriodLabel, periodCount, overtimeCount, lengthsEditable, emptyRegulationPeriods, DEFAULT_GAME_FORMAT, type GameFormat, type GameType, type SavedReport, type Possession } from "../../lib/gameStats";
+import { finishGame, isGameFinal, computeFinalScore, reopenGame, endQuarter, reopenQuarter, nextOpenQuarter, syncQueue, listSavedReports, deleteSavedReport, listSeasons, gameFormat, periodsInPlay, periodLabel, halfLabel, addGamePeriod, removeLastPeriod, suggestedPeriodMinutes, addPeriodLabel, periodCount, overtimeCount, lengthsEditable, emptyRegulationPeriods, getGamePossessionsMerged, tidyGameOrder, clearGameTracking, countTracked, DEFAULT_GAME_FORMAT, type GameFormat, type GameType, type SavedReport, type Possession } from "../../lib/gameStats";
 import GamesHistory from "../coach/GamesHistory";
 import GameTracker from "../coach/GameTracker";
 import GameReport, { ReportScope } from "./GameReport";
@@ -67,6 +67,8 @@ export default function GameStatsHub({ currentUserRole, userId, initialGameId, i
   const [finalThem, setFinalThem] = useState("");
   const [notesDraft, setNotesDraft] = useState("");
   const [trackedCount, setTrackedCount] = useState<number | null>(null);
+  // Bumped after a clear so the tracker reloads from scratch.
+  const [trackerNonce, setTrackerNonce] = useState(0);
   const [reportSel, setReportSel] = useState<{ kind: "quarter"; quarter: number } | { kind: "half"; half: 1 | 2 } | { kind: "game" }>({ kind: "game" });
 
   // Every view that shows one game needs its row loaded. "shifts" was
@@ -98,8 +100,31 @@ export default function GameStatsHub({ currentUserRole, userId, initialGameId, i
         // left sitting on it with no pill selected.
         if ((((data as any)?.game_type) as GameType) === "practice") setReportSel({ kind: "quarter", quarter: 1 });
         setQuarter(nextOpenQuarter(closed, periodCount(fmt)));
+        // Pick up where the game left off: the period of the last possession
+        // entered, if it's still open (not just the first open period).
+        getGamePossessionsMerged(activeGameId).then(({ possessions }) => {
+          const last = [...possessions].sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "")).pop();
+          if (last && !closed.includes(last.quarter) && last.quarter <= periodCount(fmt)) setQuarter(last.quarter);
+        }).catch(() => undefined);
       });
   }, [activeGameId]);
+
+  /**
+   * Clear one period's tracking, or the whole game's (SQL 236): its
+   * possessions and lineup data go; the game stays. The period reopens and
+   * the tracker starts it over.
+   */
+  async function handleClear(gameId: string, q: number | null) {
+    const n = await countTracked(gameId, q);
+    const what = q == null ? "the whole game" : periodLabel(format, q);
+    const later = q == null ? "" : `\n\nPeriods after it renumber themselves once you track ${periodLabel(format, q)} again.`;
+    if (!window.confirm(`Clear ${what}? This deletes ${n} possession${n === 1 ? "" : "s"} and ${q == null ? "all" : "that period's"} lineup changes. The game itself stays.${later}\n\nThis can't be undone.`)) return;
+    const res = await clearGameTracking(gameId, q, closedQuarters);
+    if (res.error) { alert(res.error); return; }
+    setClosedQuarters(res.closedQuarters);
+    setQuarter(q ?? 1);
+    setTrackerNonce((x) => x + 1);
+  }
 
   async function startFinishing(gameId: string) {
     setFinishing(true);
@@ -112,6 +137,7 @@ export default function GameStatsHub({ currentUserRole, userId, initialGameId, i
     // best moment to catch a sync problem, since a stale pre-fill would
     // otherwise just look like a mystery instead of a clue.
     await syncQueue();
+    await tidyGameOrder(gameId);
     const { data } = await supabase.from("possessions").select("*").eq("game_id", gameId);
     const possessions = (data as Possession[]) ?? [];
     const score = computeFinalScore(possessions);
@@ -223,6 +249,8 @@ export default function GameStatsHub({ currentUserRole, userId, initialGameId, i
           onReopenQuarter={handleReopenQuarter}
           onAddPeriod={handleAddPeriod}
           onRemovePeriod={handleRemovePeriod}
+          onClear={handleClear}
+          trackerNonce={trackerNonce}
           finishing={finishing}
           setFinishing={setFinishing}
           finalUs={finalUs}
@@ -270,6 +298,8 @@ function GamesTab({
   onReopenQuarter,
   onAddPeriod,
   onRemovePeriod,
+  onClear,
+  trackerNonce,
   finishing,
   setFinishing,
   finalUs,
@@ -302,6 +332,8 @@ function GamesTab({
   onReopenQuarter: (gameId: string, q: number) => void;
   onAddPeriod: (gameId: string) => void;
   onRemovePeriod: (gameId: string) => void;
+  onClear: (gameId: string, q: number | null) => Promise<void>;
+  trackerNonce: number;
   finishing: boolean;
   setFinishing: (b: boolean) => void;
   finalUs: string;
@@ -316,6 +348,7 @@ function GamesTab({
   reportSel: { kind: "quarter"; quarter: number } | { kind: "half"; half: 1 | 2 } | { kind: "game" };
   setReportSel: (s: { kind: "quarter"; quarter: number } | { kind: "half"; half: 1 | 2 } | { kind: "game" }) => void;
 }) {
+  const [clearOpen, setClearOpen] = useState(false);
   if (view.mode === "list") {
     return (
       <div>
@@ -429,6 +462,7 @@ function GamesTab({
             <button onClick={() => onReopenQuarter(view.gameId, quarter)} style={backBtn}>Reopen {periodLabel(format, quarter)}</button>
           )}
           {!gameFinal && <button onClick={() => startFinishing(view.gameId)} style={backBtn}>Finish game</button>}
+          {!gameFinal && <button onClick={() => setClearOpen((v) => !v)} style={backBtn}>Clear…</button>}
           <GameFormatEditor
             gameId={view.gameId}
             format={format}
@@ -460,12 +494,35 @@ function GamesTab({
             )}
           </div>
         )}
+        {clearOpen && !gameFinal && (
+          <div className="card" style={{ width: "100%", maxWidth: 1400, marginBottom: 10, borderColor: "#8a2f2f" }}>
+            <div style={{ fontSize: 13, marginBottom: 8 }}>
+              Start over: clearing deletes the tracked possessions and lineup changes. The game itself (opponent, roster, final score) stays.
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>Clear one:</span>
+              {periodsInPlay(format).map((q) => (
+                <button key={q} style={{ ...backBtn, color: "#c2402f" }}
+                  onClick={async () => { if (!confirmNavAway()) return; await onClear(view.gameId, q); setClearOpen(false); }}>
+                  {periodLabel(format, q)}
+                </button>
+              ))}
+              <span style={{ width: 10 }} />
+              <button style={{ ...backBtn, color: "#fff", background: "#8a2f2f", borderColor: "#8a2f2f" }}
+                onClick={async () => { if (!confirmNavAway()) return; await onClear(view.gameId, null); setClearOpen(false); }}>
+                Clear all tracking
+              </button>
+              <button style={{ ...backBtn, background: "transparent" }} onClick={() => setClearOpen(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
         {quarterClosed ? (
           <div className="card" style={{ width: "100%", maxWidth: 1400 }}>
             {periodLabel(format, quarter)} is closed to new tracking. Use "Reopen {periodLabel(format, quarter)}" above if that happened too early, or switch to another period tab.
           </div>
         ) : (
-          <GameTracker gameId={view.gameId} userId={userId} quarter={quarter} format={format} intrasquad={gameType === "practice"} />
+          <GameTracker key={`${view.gameId}-${trackerNonce}`} gameId={view.gameId} userId={userId} quarter={quarter} format={format}
+            intrasquad={gameType === "practice"} opponent={activeOpponent} />
         )}
       </div>
     );
