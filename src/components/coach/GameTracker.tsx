@@ -898,7 +898,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
 
       {step === "type" && team === "us" && (
         <Section label="Possession type">
-          <Grid cols={3}>
+          <Grid cols={2}>
             <Btn onClick={() => { pushHistory(); setPossessionType("transition"); setStep("flags"); }}>Transition</Btn>
             <Btn
               onClick={() => {
@@ -910,6 +910,11 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
             >
               Half-court
             </Btn>
+          </Grid>
+          {/* BLOB and SLOB as a trip's first look too (e.g. they knock it
+              out under our basket), not only after a dead ball mid-trip. */}
+          <Grid cols={2} style={{ marginTop: 8 }}>
+            <Btn onClick={() => { pushHistory(); setPossessionType("blob"); setStep("oob_result"); }}>BLOB</Btn>
             <Btn onClick={() => { pushHistory(); setPossessionType("slob"); setStep("oob_result"); }}>SLOB</Btn>
           </Grid>
           <Grid cols={2} style={{ marginTop: 8 }}>
