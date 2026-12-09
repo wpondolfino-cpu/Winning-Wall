@@ -65,6 +65,8 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
   const [draftIn, setDraftIn] = useState<string[]>([]);
   const [draftOut, setDraftOut] = useState<string[]>([]);
   const [jersey, setJersey] = useState("");
+  // Periods folded away, and the jump bar's periods (in game order).
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   // Game clock for this five, typed in the same panel (m:ss, optional).
   const [draftClock, setDraftClock] = useState("");
 
@@ -472,6 +474,30 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
         </div>
       )}
 
+      {/* Jump to a period, or fold periods away. Sticks to the top while scrolling. */}
+      {(() => {
+        const periods = [...new Set(possessions.map((p) => p.quarter))].sort((a, b) => a - b);
+        if (periods.length < 2) return null;
+        const jump = (q: number) => {
+          setCollapsed((c) => { const n = new Set(c); n.delete(q); return n; });
+          setTimeout(() => document.getElementById(`shift-period-${q}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
+        };
+        const allFolded = periods.every((q) => collapsed.has(q));
+        return (
+          <div style={{ position: "sticky", top: 0, zIndex: 5, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "8px 0", background: "var(--bg, var(--surface))", borderBottom: "1px solid var(--border)" }}>
+            <span style={{ fontSize: 12, color: "var(--muted)", marginRight: 2 }}>Go to</span>
+            {periods.map((q) => (
+              <button key={q} onClick={() => jump(q)} style={{ ...iconBtn, color: "var(--text)", fontSize: 13, padding: "5px 12px" }}>
+                {periodLabel(format, q)}
+              </button>
+            ))}
+            <button onClick={() => setCollapsed(allFolded ? new Set() : new Set(periods))} style={{ ...iconBtn, marginLeft: "auto" }}>
+              {allFolded ? "Expand all" : "Collapse all"}
+            </button>
+          </div>
+        );
+      })()}
+
       <div>
         {possessions.map((p, i) => {
           const shift = sortedShifts.find((s) => s.start_sequence === p.sequence);
@@ -481,14 +507,30 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
           const bandIdx = covering != null ? (shiftIndex.get(covering) ?? 0) % 4 : 0;
           const foulsHere = events.filter((e) => e.sequence === p.sequence);
 
+          const folded = collapsed.has(p.quarter);
+          const periodHeader = newPeriod && (() => {
+            const inPeriod = possessions.filter((x) => x.quarter === p.quarter);
+            const subs = sortedShifts.filter((s) => s.quarter === p.quarter).length;
+            return (
+              <div id={`shift-period-${p.quarter}`}
+                onClick={() => setCollapsed((c) => { const n = new Set(c); if (n.has(p.quarter)) n.delete(p.quarter); else n.add(p.quarter); return n; })}
+                title={folded ? "Show this period" : "Fold this period away"}
+                style={{ display: "flex", alignItems: "center", gap: 8, margin: "12px 0 6px", cursor: "pointer", userSelect: "none", scrollMarginTop: 52 }}>
+                <span style={{ fontSize: 12, color: "var(--muted)", width: 12 }}>{folded ? "▸" : "▾"}</span>
+                <span style={{ fontSize: 13, color: "var(--text)", fontWeight: 600 }}>{periodLabel(format, p.quarter)}</span>
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                  {inPeriod.length} possession{inPeriod.length === 1 ? "" : "s"} · {subs} sub{subs === 1 ? "" : "s"}
+                  {folded && inPeriod.length ? ` · ends ${runningScore.get(inPeriod[inPeriod.length - 1].id) ?? ""}` : ""}
+                </span>
+                <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
+              </div>
+            );
+          })();
+          if (folded) return newPeriod ? <div key={p.id}>{periodHeader}</div> : null;
+
           return (
             <div key={p.id}>
-              {newPeriod && (
-                <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "12px 0 6px" }}>
-                  <span style={{ fontSize: 12, color: "var(--muted)" }}>{periodLabel(format, p.quarter)}</span>
-                  <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
-                </div>
-              )}
+              {periodHeader}
 
               {shift && (
                 <ShiftBand
