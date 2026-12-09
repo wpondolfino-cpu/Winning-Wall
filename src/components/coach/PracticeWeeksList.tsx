@@ -22,6 +22,9 @@ import PracticeDayAttendance from "./PracticeDayAttendance";
 import PracticeWinsTool from "./PracticeWinsTool";
 import AddToSharedLibrary from "../library/AddToSharedLibrary";
 import NewInSharedLibrary from "../library/NewInSharedLibrary";
+import TemplateInbox, { templateCodeFromUrl } from "./TemplateInbox";
+import TemplateSharePanel from "./TemplateSharePanel";
+import { getTemplateInbox } from "../../lib/templateSharing";
 
 interface WeekRowState {
   week: PracticeWeek;
@@ -42,7 +45,13 @@ export default function PracticeWeeksList(props: Props) {
   const [openPracticeId, setOpenPracticeId] = useState<string | null>(initialPracticeId);
   const [creatingNew, setCreatingNew] = useState(false);
   // Templates: the list on this page, and the one open for editing.
-  const [showTemplateList, setShowTemplateList] = useState(false);
+  // A share link (…&templatecode=TPL-7K4Q) opens Templates with the code filled in.
+  const [showTemplateList, setShowTemplateList] = useState(() => !!templateCodeFromUrl());
+  // Share panel open under this template (SQL 237).
+  const [sharingTemplateId, setSharingTemplateId] = useState<string | null>(null);
+  // Templates other teams sent, waiting -- shown on the Templates button.
+  const [templateInboxCount, setTemplateInboxCount] = useState(0);
+  useEffect(() => { getTemplateInbox().then(l => setTemplateInboxCount(l.length)).catch(() => undefined); }, [showTemplateList]);
   const [templateList, setTemplateList] = useState<PracticeTemplate[] | null>(null);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   // "Use": a new practice that copies this template in when it's created.
@@ -452,6 +461,12 @@ export default function PracticeWeeksList(props: Props) {
           )}
           <button onClick={() => setShowTemplateList(v => !v)} style={secondaryBtn}>
             📋 Templates{templateList ? ` (${templateList.length})` : ""}
+            {templateInboxCount > 0 && (
+              <span title={`${templateInboxCount} sent to your team`}
+                style={{ marginLeft: 6, background: "var(--royal)", color: "#fff", borderRadius: 9, padding: "0 6px", fontSize: 10.5, fontWeight: 700 }}>
+                📨 {templateInboxCount}
+              </span>
+            )}
           </button>
           <button onClick={() => setShowTrash(true)} style={secondaryBtn} title="Practices deleted in the last 30 days">🗑 Recently deleted</button>
           <button onClick={() => setCreatingNew(true)} style={primaryBtn}>+ New practice</button>
@@ -503,6 +518,7 @@ export default function PracticeWeeksList(props: Props) {
             Editing a template doesn't change practices already built from it.
           </div>
           <NewInSharedLibrary kinds={["template"]} onAdded={reloadTemplates} />
+          <TemplateInbox onAdded={() => { reloadTemplates(); getTemplateInbox().then(l => setTemplateInboxCount(l.length)).catch(() => undefined); }} />
           {templateList.length === 0 && (
             <div style={{ fontSize: 12, color: "var(--muted)", padding: "8px 0" }}>No templates yet.</div>
           )}
@@ -527,6 +543,8 @@ export default function PracticeWeeksList(props: Props) {
                 title={t.blockCount === 0 ? "Add some blocks to this template first" : "Start a new practice from this template"}
                 style={{ ...primaryBtn, opacity: t.blockCount === 0 ? 0.4 : 1 }}>Use</button>
               <button onClick={() => setEditingTemplateId(t.id)} style={secondaryBtn}>✎ Edit</button>
+              <button onClick={() => setSharingTemplateId(id => (id === t.id ? null : t.id))} style={secondaryBtn}
+                title="Send to another team at your school, or get a code for a coach at another school">📨 Share</button>
               <AddToSharedLibrary kind="template" id={t.id} compact />
               <button title="Delete this template"
                 onClick={async () => {
@@ -535,6 +553,9 @@ export default function PracticeWeeksList(props: Props) {
                   reloadTemplates();
                 }}
                 style={{ ...secondaryBtn, color: "var(--danger-text)" }}>✕</button>
+              {sharingTemplateId === t.id && (
+                <TemplateSharePanel templateId={t.id} title={t.template_name} onClose={() => setSharingTemplateId(null)} />
+              )}
             </div>
           ))}
         </div>
