@@ -25,7 +25,7 @@ import {
   type Shift, type LineupEvent, type LineupPlayer, type FoulLevel, type ShiftSide,
 } from "../../lib/lineups";
 import { periodLabel, describePossession, periodLengthSeconds, DEFAULT_GAME_FORMAT, type GameFormat, type Possession } from "../../lib/gameStats";
-import { validateAnchor, formatClock, parseClock } from "../../lib/lineupStats";
+import { validateAnchor, formatClock, parseClock, autoColonClock } from "../../lib/lineupStats";
 
 interface Props {
   gameId: string;
@@ -241,7 +241,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
     let secs: number | null = null;
     if (clockChanged && draftClock.trim()) {
       secs = parseClock(draftClock);
-      if (secs == null) { setError("Enter the clock as m:ss, like 4:32 -- or leave it blank."); return; }
+      if (secs == null) { setError("That isn't a clock time -- type 432 for 4:32, or leave it blank."); return; }
       const others = shifts
         .filter((x) => (panel.mode === "new" || x.id !== panel.shift.id) && x.quarter === quarter && x.start_clock_seconds != null)
         .map((x) => ({ sequence: x.start_sequence, seconds: x.start_clock_seconds! }));
@@ -315,7 +315,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
       return;
     }
     const secs = parseClock(answer);
-    if (secs == null) { setError("Enter the clock as m:ss, like 4:32."); return; }
+    if (secs == null) { setError("That isn't a clock time -- type 432 for 4:32."); return; }
     const others = shifts
       .filter((x) => x.id !== shift.id && x.quarter === shift.quarter && x.start_clock_seconds != null)
       .map((x) => ({ sequence: x.start_sequence, seconds: x.start_clock_seconds! }));
@@ -696,9 +696,9 @@ function SubPanel(props: {
           Clock
           <input
             value={props.clock}
-            onChange={(e) => props.setClock(e.target.value.replace(/[^\d:]/g, ""))}
+            onChange={(e) => props.setClock(autoColonClock(e.target.value))}
             onKeyDown={(e) => { if (e.key === "Enter" && props.balanced && props.changed && !props.busy) props.onConfirm(); }}
-            placeholder="m:ss"
+            placeholder="432"
             inputMode="numeric"
             title="Game clock when this five came on -- optional, tightens the minutes estimate"
             style={{ width: 64, padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", fontSize: 13 }}
