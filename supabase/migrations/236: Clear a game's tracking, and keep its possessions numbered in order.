@@ -1,0 +1,113 @@
+-- 236: Clear a game's tracking, and keep its possessions numbered in order.
+--
+-- clear_game_tracking(game, period)
+--   Deletes one period's possessions -- or the whole game's when period is
+--   null -- together with that stretch's lineup data (shifts and foul
+--   trouble). The game itself (opponent, roster, date, final score) stays.
+--   For "I did a bad job live, let me start this quarter over".
+--
+-- renumber_game_possessions(game)
+--   Possessions are numbered 1, 2, 3... in game order, and lineups use
+--   those numbers. When a cleared period is tracked again, its new
+--   possessions are first numbered after the later periods (the tracker
+--   only knows "next number"). This puts the game back in period order --
+--   Q1, the re-tracked Q2, then Q3 and Q4 shuffle up, like practice blocks
+--   when a time changes -- and moves later lineup changes with their
+--   possessions. One transaction: all of it or none of it. Does nothing
+--   when the game is already in order. The app calls it when the tracker
+--   opens, when a period changes, and when the game is finished -- and
+--   only when nothing for the game is still waiting to sync on that device.
+--
+-- Both run as the caller (security invoker), so the usual coach-only and
+-- program rules on possessions, shifts and lineup_events apply.
+--
+-- Safe to run more than once.
+
+create or replace function public.clear_game_tracking(p_game uuid, p_quarter int default null)
+returns jsonb language plpgsql security invoker set search_path = public
+as $$
+declare v_poss int; v_shifts int; v_events int;
+begin
+  delete from public.possessions where game_id = p_game and (p_quarter is null or quarter = p_quarter);
+  get diagnostics v_poss = row_count;
+  delete from public.shifts where game_id = p_game and (p_quarter is null or quarter = p_quarter);
+  get diagnostics v_shifts = row_count;
+  delete from public.lineup_events where game_id = p_game and (p_quarter is null or quarter = p_quarter);
+  get diagnostics v_events = row_count;
+  return jsonb_build_object('possessions', v_poss, 'shifts', v_shifts, 'events', v_events);
+end $$;
+
+create or replace function public.renumber_game_possessions(p_game uuid)
+returns int language plpgsql security invoker set search_path = public
+as $$
+declare v_moved int;
+begin
+  -- Already in period order? Then there's nothing to do.
+  if not exists (
+    select 1 from public.possessions a
+    join public.possessions b on b.game_id = a.game_id and b.quarter > a.quarter and b.sequence < a.sequence
+    where a.game_id = p_game
+  ) and not exists (
+    -- ...and no gaps or a start other than 1 left behind by a clear.
+    select 1 from (
+      select sequence, row_number() over (order by quarter, sequence) as rn
+      from public.possessions where game_id = p_game
+    ) t where t.sequence <> t.rn
+  ) then
+    return 0;
+  end if;
+
+  -- Lineup changes first, while possessions still have their old numbers.
+  -- A shift starts at the first possession of its period at or after its
+  -- old start; one past the period's last possession if there's none.
+  -- Written negative for now so nothing collides with the unique
+  -- (game, start) rule halfway through; flipped back at the end.
+  with m as (
+    select id, quarter, sequence as old_seq, row_number() over (order by quarter, sequence) as new_seq
+    from public.possessions where game_id = p_game
+  ), target as (
+    select s.id, s.start_sequence as old_start,
+      coalesce(
+        (select min(m.new_seq) from m where m.quarter = s.quarter and m.old_seq >= s.start_sequence),
+        (select max(m.new_seq) + 1 from m where m.quarter <= s.quarter),
+        1
+      ) as new_start
+    from public.shifts s where s.game_id = p_game
+  ), spread as (
+    -- Two shifts landing on the same possession (an empty stretch) keep
+    -- their order and step apart by one rather than colliding.
+    select id, new_start + row_number() over (partition by new_start order by old_start) - 1 as new_start
+    from target
+  )
+  update public.shifts s set start_sequence = -spread.new_start from spread where spread.id = s.id;
+
+  with m as (
+    select quarter, sequence as old_seq, row_number() over (order by quarter, sequence) as new_seq
+    from public.possessions where game_id = p_game
+  )
+  update public.lineup_events e set sequence = -coalesce(
+    (select min(m.new_seq) from m where m.quarter = e.quarter and m.old_seq >= e.sequence),
+    (select max(m.new_seq) + 1 from m where m.quarter <= e.quarter),
+    1)
+  where e.game_id = p_game;
+
+  with m as (
+    select id, row_number() over (order by quarter, sequence) as new_seq
+    from public.possessions where game_id = p_game
+  )
+  update public.possessions p set sequence = -m.new_seq from m where m.id = p.id;
+  get diagnostics v_moved = row_count;
+
+  update public.possessions   set sequence = -sequence             where game_id = p_game and sequence < 0;
+  update public.shifts        set start_sequence = -start_sequence where game_id = p_game and start_sequence < 0;
+  update public.lineup_events set sequence = -sequence             where game_id = p_game and sequence < 0;
+  return v_moved;
+end $$;
+
+revoke all on function public.clear_game_tracking(uuid, int)    from public, anon;
+revoke all on function public.renumber_game_possessions(uuid)   from public, anon;
+grant execute on function public.clear_game_tracking(uuid, int)  to authenticated;
+grant execute on function public.renumber_game_possessions(uuid) to authenticated;
+
+-- Check: expect both functions listed.
+select proname from pg_proc where proname in ('clear_game_tracking', 'renumber_game_possessions') order by proname;
