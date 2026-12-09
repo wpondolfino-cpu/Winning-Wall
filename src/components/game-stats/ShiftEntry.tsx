@@ -24,7 +24,7 @@ import {
   assignPossessions, validateShifts, FOUL_LEVELS, SIDE_LABEL,
   type Shift, type LineupEvent, type LineupPlayer, type FoulLevel, type ShiftSide,
 } from "../../lib/lineups";
-import { periodLabel, describePossession, DEFAULT_GAME_FORMAT, type GameFormat, type Possession } from "../../lib/gameStats";
+import { periodLabel, describePossession, periodLengthSeconds, DEFAULT_GAME_FORMAT, type GameFormat, type Possession } from "../../lib/gameStats";
 import { validateAnchor, formatClock, parseClock } from "../../lib/lineupStats";
 
 interface Props {
@@ -65,6 +65,8 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
   const [draftIn, setDraftIn] = useState<string[]>([]);
   const [draftOut, setDraftOut] = useState<string[]>([]);
   const [jersey, setJersey] = useState("");
+  // Game clock for this five, typed in the same panel (m:ss, optional).
+  const [draftClock, setDraftClock] = useState("");
 
   const [rosters, setRosters] = useState<{ id: string; name: string }[]>([]);
   // Call-ups are per game, so the picker is opened from here rather than
@@ -166,6 +168,16 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
   const panelSequence = panel ? (panel.mode === "new" ? panel.sequence : panel.shift.start_sequence) : 0;
   const unavailable = panel ? opposingFive(panelSequence) : [];
 
+  /**
+   * A five that comes on at the first possession of a period starts with
+   * the full clock (8:00 for a high school quarter, the OT length in OT),
+   * so the clock box comes filled in. Anywhere else it's left blank.
+   */
+  function periodStartClock(sequence: number, quarter: number): string {
+    const first = possessions.filter((p) => p.quarter === quarter).reduce((m, p) => Math.min(m, p.sequence), Infinity);
+    return sequence === first ? formatClock(periodLengthSeconds(format, quarter)) : "";
+  }
+
   async function openNew(sequence: number, quarter: number) {
     const carried = fiveBefore(sequence);
     let seed = carried;
@@ -176,16 +188,17 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
     }
     setPanel({ mode: "new", sequence, quarter });
     setDraftOn(seed);
-    setDraftIn([]); setDraftOut([]); setJersey(""); setError(null);
+    setDraftIn([]); setDraftOut([]); setJersey(""); setDraftClock(periodStartClock(sequence, quarter)); setError(null);
   }
 
   function openEdit(shift: Shift) {
     setPanel({ mode: "edit", shift });
     setDraftOn(shift.player_ids);
     setDraftIn([]); setDraftOut([]); setJersey(""); setError(null);
+    setDraftClock(shift.start_clock_seconds != null ? formatClock(shift.start_clock_seconds) : periodStartClock(shift.start_sequence, shift.quarter));
   }
 
-  function closePanel() { setPanel(null); setDraftOn([]); setDraftIn([]); setDraftOut([]); setJersey(""); }
+  function closePanel() { setPanel(null); setDraftOn([]); setDraftIn([]); setDraftOut([]); setJersey(""); setDraftClock(""); }
 
   function toggle(id: string) {
     if (draftOn.includes(id)) { setDraftOn(draftOn.filter((x) => x !== id)); setDraftOut([...draftOut, id]); return; }
@@ -203,10 +216,12 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
 
   const nextFive = [...draftOn, ...draftIn];
   const balanced = nextFive.length === 5;
+  const originalClock = panel?.mode === "edit" && panel.shift.start_clock_seconds != null ? formatClock(panel.shift.start_clock_seconds) : "";
+  const clockChanged = !!panel && draftClock.trim() !== originalClock;
   const changed = (() => {
     if (!panel) return false;
     const key = nextFive.slice().sort().join(",");
-    if (panel.mode === "edit") return key !== panel.shift.player_ids.slice().sort().join(",");
+    if (panel.mode === "edit") return key !== panel.shift.player_ids.slice().sort().join(",") || clockChanged;
     // A new shift has to actually change something, or it just splits one
     // lineup's possessions across two identical rows. The very first shift
     // is exempt -- there's nothing carried forward for it to differ from.
@@ -217,15 +232,39 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
 
   async function confirm() {
     if (!panel || !balanced) return;
+    // The clock is checked before anything saves, so a typo doesn't leave
+    // the five saved and the clock not.
+    const quarter = panel.mode === "new" ? panel.quarter : panel.shift.quarter;
+    const sequence = panel.mode === "new" ? panel.sequence : panel.shift.start_sequence;
+    let secs: number | null = null;
+    if (clockChanged && draftClock.trim()) {
+      secs = parseClock(draftClock);
+      if (secs == null) { setError("Enter the clock as m:ss, like 4:32 -- or leave it blank."); return; }
+      const others = shifts
+        .filter((x) => (panel.mode === "new" || x.id !== panel.shift.id) && x.quarter === quarter && x.start_clock_seconds != null)
+        .map((x) => ({ sequence: x.start_sequence, seconds: x.start_clock_seconds! }));
+      const problem = validateAnchor(secs, quarter, format, others, sequence);
+      if (problem) { setError(problem); return; }
+    }
     setBusy(true); setError(null);
+    let shiftId: string | null = null;
     if (panel.mode === "new") {
       const { error: err, shift } = await createShift(gameId, panel.quarter, panel.sequence, nextFive, userId, side);
       if (err) { setError(err); setBusy(false); return; }
-      if (shift) setShifts((s) => [...s, shift]);
+      if (shift) { setShifts((s) => [...s, shift]); shiftId = shift.id; }
     } else {
-      const { error: err, shifts: next } = await updateShiftFive(panel.shift.id, nextFive, shifts);
+      shiftId = panel.shift.id;
+      const fiveChanged = nextFive.slice().sort().join(",") !== panel.shift.player_ids.slice().sort().join(",");
+      if (fiveChanged) {
+        const { error: err, shifts: next } = await updateShiftFive(panel.shift.id, nextFive, shifts);
+        if (err) { setError(err); setBusy(false); return; }
+        setShifts(next);
+      }
+    }
+    if (shiftId && clockChanged) {
+      const { error: err } = await setShiftClock(shiftId, secs);
       if (err) { setError(err); setBusy(false); return; }
-      setShifts(next);
+      setShifts((list) => list.map((x) => (x.id === shiftId ? { ...x, start_clock_seconds: secs } : x)));
     }
     setBusy(false);
     closePanel();
@@ -470,6 +509,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
                   on={draftOn} inList={draftIn} outList={draftOut}
                   jersey={jersey} setJersey={setJersey} onJerseyKey={onJerseyKey}
                   onToggle={toggle} onConfirm={confirm} onCancel={closePanel}
+                  clock={draftClock} setClock={setDraftClock}
                   balanced={balanced} changed={changed} busy={busy} count={nextFive.length}
                   rosterHint={rosterHint}
                   onFoul={recordFoul}
@@ -484,6 +524,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
                   on={draftOn} inList={draftIn} outList={draftOut}
                   jersey={jersey} setJersey={setJersey} onJerseyKey={onJerseyKey}
                   onToggle={toggle} onConfirm={confirm} onCancel={closePanel}
+                  clock={draftClock} setClock={setDraftClock}
                   balanced={balanced} changed={changed} busy={busy} count={nextFive.length}
                   rosterHint={rosterHint}
                   onFoul={recordFoul}
@@ -574,6 +615,8 @@ function SubPanel(props: {
   onJerseyKey: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   onToggle: (id: string) => void;
   onConfirm: () => void; onCancel: () => void;
+  /** Game clock when this five comes on (m:ss), saved with the five. */
+  clock: string; setClock: (s: string) => void;
   balanced: boolean; changed: boolean; busy: boolean; count: number;
   rosterHint: string | null;
   onFoul: (playerId: string, detail: FoulLevel) => void;
@@ -607,6 +650,19 @@ function SubPanel(props: {
             <span style={{ fontSize: 11, color: "var(--muted)" }}>type a number, Enter to move</span>
           </>
         )}
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)", marginLeft: "auto" }}>
+          Clock
+          <input
+            value={props.clock}
+            onChange={(e) => props.setClock(e.target.value.replace(/[^\d:]/g, ""))}
+            onKeyDown={(e) => { if (e.key === "Enter" && props.balanced && props.changed && !props.busy) props.onConfirm(); }}
+            placeholder="m:ss"
+            inputMode="numeric"
+            title="Game clock when this five came on -- optional, tightens the minutes estimate"
+            style={{ width: 64, padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", fontSize: 13 }}
+          />
+          <span style={{ fontSize: 11 }}>optional</span>
+        </label>
       </div>
 
       <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>
