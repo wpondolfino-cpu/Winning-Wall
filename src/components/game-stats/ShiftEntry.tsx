@@ -123,6 +123,18 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
   const assigned = useMemo(() => assignPossessions(possessions, shifts, side), [possessions, shifts, side]);
   const problems = useMemo(() => validateShifts(possessions, shifts, sides), [possessions, shifts, sides]);
   // The list paints one side at a time, so everything below is that side's.
+  // The score after each possession ("2–0"), in game order -- easier to
+  // find your place against the scorebook than a bare "2".
+  const runningScore = useMemo(() => {
+    const out = new Map<string, string>();
+    let us = 0, them = 0;
+    for (const p of [...possessions].sort((a, b) => a.quarter - b.quarter || a.sequence - b.sequence)) {
+      if (p.team === "us") us += p.points ?? 0; else them += p.points ?? 0;
+      out.set(p.id, `${us}–${them}`);
+    }
+    return out;
+  }, [possessions]);
+
   const sortedShifts = useMemo(
     () => shifts.filter((s) => (s.side ?? "us") === side).sort((a, b) => a.start_sequence - b.start_sequence),
     [shifts, side],
@@ -382,7 +394,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
       </div>
 
       {problems.length > 0 && (
-        <div style={{ background: "#2a1f10", border: "1px solid #7a5a20", borderRadius: 8, padding: "8px 10px", marginBottom: 10 }}>
+        <div style={{ background: "rgba(240,192,64,0.12)", border: "1px solid rgba(186,117,23,0.55)", borderRadius: 8, padding: "8px 10px", marginBottom: 10 }}>
           {problems.map((p, i) => (
             <div key={i} style={{ fontSize: 12, color: "var(--tx-e0b464)" }}>⚠ {p}</div>
           ))}
@@ -405,7 +417,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
                   onClick={() => toggleCallUp(c.id, up)}
                   style={{
                     fontSize: 13, padding: "5px 9px", borderRadius: 6, cursor: "pointer",
-                    background: up ? "#2a1f10" : "var(--surface)",
+                    background: up ? "rgba(240,192,64,0.14)" : "var(--surface)",
                     border: `1px solid ${up ? "#7a5a20" : "var(--border)"}`,
                     color: up ? "var(--tx-e0b464)" : "var(--muted)",
                   }}
@@ -493,7 +505,11 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
                 {/* Explicit colour: it was inheriting a dark text colour and
                     disappeared into the dark shift bands. */}
                 <span style={{ flex: 1, minWidth: 0, color: "var(--text)" }}>{describePossession(p)}</span>
-                <span style={{ width: 18, textAlign: "right", color: "var(--text)" }}>{p.points ?? 0}</span>
+                <span title={p.points ? `+${p.points} ${p.team === "us" ? "us" : "them"}` : "no points"}
+                  style={{ minWidth: 52, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
+                    color: p.points ? "var(--text)" : "var(--muted)", fontWeight: p.points ? 700 : 400 }}>
+                  {runningScore.get(p.id) ?? ""}
+                </span>
                 <button
                   onClick={() => (shift ? openEdit(shift) : openNew(p.sequence, p.quarter))}
                   title={shift ? "Edit this five" : "Sub before this possession"}
@@ -614,7 +630,7 @@ function SubPanel(props: {
       </div>
 
       {foulPlayer && (
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10, padding: "8px 10px", background: "#2a1f10", border: "1px solid #7a5a20", borderRadius: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10, padding: "8px 10px", background: "rgba(240,192,64,0.12)", border: "1px solid rgba(186,117,23,0.55)", borderRadius: 8 }}>
           <span style={{ fontSize: 12, color: "var(--tx-e0b464)" }}>Which foul for {labelFor(foulPlayer)}?</span>
           {FOUL_LEVELS.map((f) => (
             <span
@@ -687,9 +703,11 @@ function Chip({ label, kind, match, onClick }: {
     border: "1px solid transparent",
   };
   const styles: Record<string, React.CSSProperties> = {
-    on: { background: "#16305c", color: "var(--tx-cfe0ff)" },
-    out: { background: "#3a1a1a", color: "#e2a0a0", textDecoration: "line-through" },
-    in: { background: "#1c3a18", color: "#bfe6ac" },
+    // Tints + the page's own text colour: the old solid dark fills only
+    // read in dark mode (dark navy with blue text on a light page).
+    on: { background: "rgba(55,138,221,0.16)", border: "1px solid rgba(55,138,221,0.55)", color: "var(--text)" },
+    out: { background: "rgba(226,75,74,0.12)", border: "1px solid rgba(226,75,74,0.45)", color: "var(--muted)", textDecoration: "line-through" },
+    in: { background: "rgba(99,153,34,0.16)", border: "1px solid rgba(99,153,34,0.55)", color: "var(--text)" },
     bench: { background: "var(--surface)", borderColor: "var(--border)", color: "var(--muted)" },
     callup: { background: "var(--surface)", borderColor: "#7a5a20", color: "var(--tx-e0b464)" },
   };
