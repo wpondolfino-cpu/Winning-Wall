@@ -263,9 +263,24 @@ export function formatClock(seconds: number): string {
 
 export function parseClock(text: string): number | null {
   const m = text.trim().match(/^(\d{1,2}):(\d{2})$/);
-  if (m) return Number(m[1]) * 60 + Number(m[2]);
-  const plain = Number(text.trim());
-  return Number.isFinite(plain) && plain >= 0 ? Math.round(plain) : null;
+  if (m) return Number(m[2]) > 59 ? null : Number(m[1]) * 60 + Number(m[2]);
+  // Digits only, the way a clock is typed: "432" is 4:32 and "800" is
+  // 8:00 (the last two digits are seconds); one or two digits are seconds
+  // alone ("45" is 0:45).
+  const digits = text.trim();
+  if (/^\d{1,4}$/.test(digits)) {
+    if (digits.length <= 2) return Number(digits);
+    const secs = Number(digits.slice(-2));
+    if (secs > 59) return null;
+    return Number(digits.slice(0, -2)) * 60 + secs;
+  }
+  return null;
+}
+
+/** As a clock is typed, the colon goes in by itself: 4 → 4, 43 → 43, 432 → 4:32, 1000 → 10:00. */
+export function autoColonClock(typed: string): string {
+  const digits = typed.replace(/\D/g, "").replace(/^0+(?=\d{3})/, "").slice(0, 4);
+  return digits.length <= 2 ? digits : `${digits.slice(0, -2)}:${digits.slice(-2)}`;
 }
 
 // ── Shrinkage ────────────────────────────────────────────────────
