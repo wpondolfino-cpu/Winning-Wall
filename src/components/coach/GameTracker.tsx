@@ -1250,14 +1250,18 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
               Made
             </Btn>
             <Btn
-              onClick={() =>
-                commit("fg_made", {
-                  shot_type: pendingShot.shotType,
-                  points: pendingShot.shotType,
-                  shot_quality: "great",
-                  ft_attempts: 1,
-                  ft_made: 0,
-                })
+              onClick={() => {
+                // A missed and-1 free throw is a live ball, like any last
+                // free throw: ask about the offensive rebound, and on Yes the
+                // trip carries on (the basket and the miss stay on that look).
+                pushHistory();
+                setPendingCommit({
+                  outcome: "fg_made",
+                  detail: { shot_type: pendingShot.shotType, points: pendingShot.shotType, shot_quality: "great", ft_attempts: 1, ft_made: 0 },
+                  label: "missed and-1 FT",
+                });
+                setStep("oreb_check");
+              }
               }
             >
               Missed

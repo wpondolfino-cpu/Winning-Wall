@@ -486,8 +486,10 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
               >
                 <span style={{ fontFamily: "monospace", fontSize: 12, color: "var(--muted)", width: 34 }}>#{p.sequence}</span>
                 <span style={{ fontSize: 12, color: "var(--muted)", width: 56 }}>{p.team === "us" ? "Offense" : "Defense"}</span>
-                <span style={{ flex: 1, minWidth: 0 }}>{describePossession(p)}</span>
-                <span style={{ width: 18, textAlign: "right" }}>{p.points ?? 0}</span>
+                {/* Explicit colour: it was inheriting a dark text colour and
+                    disappeared into the dark shift bands. */}
+                <span style={{ flex: 1, minWidth: 0, color: "var(--text)" }}>{describePossession(p)}</span>
+                <span style={{ width: 18, textAlign: "right", color: "var(--text)" }}>{p.points ?? 0}</span>
                 <button
                   onClick={() => (shift ? openEdit(shift) : openNew(p.sequence, p.quarter))}
                   title={shift ? "Edit this five" : "Sub before this possession"}

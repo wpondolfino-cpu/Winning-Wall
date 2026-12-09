@@ -1341,12 +1341,19 @@ export function computeTeamStats(possessions: Possession[], team: Team, goals: S
   const fga = trips.filter((p) => p.outcome === "fg_made" || p.outcome === "fg_missed");
   const fga2 = fga.filter((p) => p.shot_type === 2);
   const fga3 = fga.filter((p) => p.shot_type === 3);
-  const made2 = fga2.filter((p) => p.outcome === "fg_made").length;
-  const made3 = fga3.filter((p) => p.outcome === "fg_made").length;
+  // A make earlier in the trip: an and-1 whose free throw missed and was
+  // rebounded keeps going, so its basket isn't the trip's final outcome --
+  // it lives on a rebounded look. Count it as a made shot too.
+  const earlierMakes = (shot: 2 | 3) => trips.reduce((s, p) =>
+    s + (p.looks ?? []).filter((l) => l.end === "rebounded" && l.outcome === "fg_made" && (shot === 3 ? l.shot_type === 3 : l.shot_type !== 3)).length, 0);
+  const reboundedMade2 = earlierMakes(2);
+  const reboundedMade3 = earlierMakes(3);
+  const made2 = fga2.filter((p) => p.outcome === "fg_made").length + reboundedMade2;
+  const made3 = fga3.filter((p) => p.outcome === "fg_made").length + reboundedMade3;
   const reboundedMissed2 = trips.reduce((s, p) => s + p.missed_fg2_count, 0);
   const reboundedMissed3 = trips.reduce((s, p) => s + p.missed_fg3_count, 0);
-  const fga2Count = fga2.length + reboundedMissed2;
-  const fga3Count = fga3.length + reboundedMissed3;
+  const fga2Count = fga2.length + reboundedMissed2 + reboundedMade2;
+  const fga3Count = fga3.length + reboundedMissed3 + reboundedMade3;
   const fgaCount = fga2Count + fga3Count;
   const turnovers = trips.filter((p) => p.outcome === "turnover").length;
   const liveTov = trips.filter((p) => p.outcome === "turnover" && p.turnover_type === "live").length;
