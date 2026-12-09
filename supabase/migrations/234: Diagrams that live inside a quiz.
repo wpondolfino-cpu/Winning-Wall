@@ -1,0 +1,25 @@
+-- 234: Diagrams that live inside a quiz.
+--
+-- A coach can now draw a diagram right in a quiz (spacing looks, 3-man
+-- actions) instead of saving it as a play in the Playbook, and copy
+-- questions -- or just their drawing -- from one quiz to another.
+--
+-- The whole drawing (every step) is kept with the question so it can be
+-- reopened or reused for a different kind of question later. It goes on
+-- the answer key, NOT on the question: players can read a question's
+-- picture, and the full drawing shows later steps -- for a "Where do you
+-- go" question, the answer itself. Answer keys are coaches-only (161,
+-- program scope 181), so the drawing is too.
+--
+--   { "title": "Zipper", "court_template": "half", "frames": [ ... ] }
+--
+-- Null for questions made before this, and for questions with no court.
+-- Like the rest of the key, it can't change once the quiz is published.
+--
+-- Safe to run more than once.
+
+alter table public.quiz_answer_keys add column if not exists diagram jsonb;
+
+-- Check: expect one row, diagram | jsonb.
+select column_name, data_type from information_schema.columns
+ where table_schema = 'public' and table_name = 'quiz_answer_keys' and column_name = 'diagram';
