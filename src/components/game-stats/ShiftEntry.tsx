@@ -38,7 +38,11 @@ interface Props {
   onRosterChange?: (rosterId: string | null) => void;
 }
 
-const BAND_BG = ["#12241f", "#191a2c", "#241a14", "#241521"];
+// See-through tints, not solid dark colours: the solid ones were made for
+// dark mode and turned the rows into dark blocks with unreadable text on a
+// light page. A tint sits on whatever the page is, so text stays readable
+// in either theme.
+const BAND_BG = ["rgba(47,110,86,0.14)", "rgba(74,70,160,0.14)", "rgba(138,75,40,0.14)", "rgba(138,58,86,0.14)"];
 const BAND_LINE = ["#2f6e56", "#4a46a0", "#8a4b28", "#8a3a56"];
 
 export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_GAME_FORMAT, intrasquad = false, onRosterChange }: Props) {
