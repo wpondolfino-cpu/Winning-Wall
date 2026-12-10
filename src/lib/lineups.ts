@@ -391,6 +391,50 @@ export function assignPossessions(possessions: Possession[], shifts: Shift[], si
   return out;
 }
 
+/**
+ * A colour for each shift by WHO is out there, not by position in the list:
+ * the starting five (the game's first shift) is always gold; any other five
+ * used more than once gets its own colour, every time it comes back; a five
+ * used only once takes one of two greys, alternating, so two one-off fives
+ * in a row still read as two. See-through tints, so text stays readable in
+ * either theme. Pass one squad's shifts, in game order.
+ */
+export const STARTER_COLOR = { bg: "rgba(239,159,39,0.16)", line: "#BA7517" };
+const REPEAT_COLORS = [
+  { bg: "rgba(127,119,221,0.16)", line: "#6A62C9" }, // purple
+  { bg: "rgba(29,158,117,0.16)", line: "#1D8A68" },  // teal
+  { bg: "rgba(216,90,48,0.15)", line: "#C4502A" },   // coral
+  { bg: "rgba(55,138,221,0.16)", line: "#2F7BC6" },  // blue
+  { bg: "rgba(212,83,126,0.15)", line: "#C04A73" },  // pink
+  { bg: "rgba(99,153,34,0.16)", line: "#5A8A1F" },   // green
+  { bg: "rgba(226,75,74,0.14)", line: "#C94443" },   // red
+  { bg: "rgba(160,120,60,0.16)", line: "#8F6A35" },  // brown
+];
+const ONE_OFF_COLORS = [
+  { bg: "rgba(136,135,128,0.07)", line: "#A9A8A1" },
+  { bg: "rgba(136,135,128,0.18)", line: "#6F6E69" },
+];
+export function lineupColors(orderedShifts: Shift[]): Map<string, { bg: string; line: string }> {
+  const out = new Map<string, { bg: string; line: string }>();
+  if (!orderedShifts.length) return out;
+  const uses = new Map<string, number>();
+  orderedShifts.forEach((s) => { const k = lineupKey(s.player_ids); uses.set(k, (uses.get(k) ?? 0) + 1); });
+  const starters = lineupKey(orderedShifts[0].player_ids);
+  const repeatColor = new Map<string, { bg: string; line: string }>();
+  let oneOff = 0;
+  orderedShifts.forEach((s) => {
+    const k = lineupKey(s.player_ids);
+    if (k === starters) { out.set(s.id, STARTER_COLOR); return; }
+    if ((uses.get(k) ?? 0) > 1) {
+      if (!repeatColor.has(k)) repeatColor.set(k, REPEAT_COLORS[repeatColor.size % REPEAT_COLORS.length]);
+      out.set(s.id, repeatColor.get(k)!);
+      return;
+    }
+    out.set(s.id, ONE_OFF_COLORS[oneOff++ % 2]);
+  });
+  return out;
+}
+
 /** A stable key for a set of five, so the same five in a different order groups together. */
 export function lineupKey(playerIds: string[]): string {
   return [...playerIds].sort().join("|");

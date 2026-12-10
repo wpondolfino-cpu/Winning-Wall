@@ -21,7 +21,7 @@ import {
   listShifts, listLineupEvents, listGamePlayers, lastStartingFive,
   createShift, updateShiftFive, deleteShift, addFoulTrouble, deleteLineupEvent, setGameRoster,
   listCallUpCandidates, addCallUp, removeCallUp, setShiftClock, setPossessionShift,
-  assignPossessions, validateShifts, FOUL_LEVELS, SIDE_LABEL,
+  assignPossessions, validateShifts, lineupColors, FOUL_LEVELS, SIDE_LABEL,
   type Shift, type LineupEvent, type LineupPlayer, type FoulLevel, type ShiftSide,
 } from "../../lib/lineups";
 import { periodLabel, describePossession, periodLengthSeconds, DEFAULT_GAME_FORMAT, type GameFormat, type Possession } from "../../lib/gameStats";
@@ -38,12 +38,10 @@ interface Props {
   onRosterChange?: (rosterId: string | null) => void;
 }
 
-// See-through tints, not solid dark colours: the solid ones were made for
-// dark mode and turned the rows into dark blocks with unreadable text on a
-// light page. A tint sits on whatever the page is, so text stays readable
-// in either theme.
-const BAND_BG = ["rgba(47,110,86,0.14)", "rgba(74,70,160,0.14)", "rgba(138,75,40,0.14)", "rgba(138,58,86,0.14)"];
-const BAND_LINE = ["#2f6e56", "#4a46a0", "#8a4b28", "#8a3a56"];
+// Shift colours come from lineupColors (lib/lineups): starters gold, each
+// repeat five its own colour, one-off fives alternating greys. See-through
+// tints, so text stays readable in either theme.
+const NO_COLOR = { bg: "transparent", line: "transparent" };
 
 export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_GAME_FORMAT, intrasquad = false, onRosterChange }: Props) {
   const [possessions, setPossessions] = useState<Possession[]>([]);
@@ -380,7 +378,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
   }
 
   const assignedCount = assigned.size;
-  const shiftIndex = new Map(sortedShifts.map((s, i) => [s.id, i]));
+  const colorOf = lineupColors(sortedShifts);
 
   return (
     <div className="card" style={{ width: "100%", maxWidth: 1400 }}>
@@ -504,7 +502,7 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
           const prev = i > 0 ? possessions[i - 1] : null;
           const newPeriod = !prev || prev.quarter !== p.quarter;
           const covering = assigned.get(p.id);
-          const bandIdx = covering != null ? (shiftIndex.get(covering) ?? 0) % 4 : 0;
+          const band = covering != null ? colorOf.get(covering) ?? NO_COLOR : NO_COLOR;
           const foulsHere = events.filter((e) => e.sequence === p.sequence);
 
           const folded = collapsed.has(p.quarter);
@@ -535,8 +533,8 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
               {shift && (
                 <ShiftBand
                   shift={shift}
-                  color={BAND_BG[(shiftIndex.get(shift.id) ?? 0) % 4]}
-                  line={BAND_LINE[(shiftIndex.get(shift.id) ?? 0) % 4]}
+                  color={(colorOf.get(shift.id) ?? NO_COLOR).bg}
+                  line={(colorOf.get(shift.id) ?? NO_COLOR).line}
                   labelFor={label}
                   onEdit={() => openEdit(shift)}
                   onClock={() => editClock(shift)}
@@ -578,8 +576,8 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
               <div
                 style={{
                   display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", fontSize: 13,
-                  borderLeft: `3px solid ${covering ? BAND_LINE[bandIdx] : "transparent"}`,
-                  background: covering ? BAND_BG[bandIdx] : "transparent",
+                  borderLeft: `3px solid ${band.line}`,
+                  background: band.bg,
                   borderBottom: "1px solid var(--border)",
                 }}
               >

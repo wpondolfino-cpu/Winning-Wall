@@ -25,7 +25,7 @@ import {
 } from "../../lib/gameStats";
 import { useLineupData, playerLabeller } from "../../lib/useLineupData";
 import {
-  computeComboRows, computeOnOff, computeTogetherApart, readiness,
+  computeComboRows, computeOnOff, computeTogetherApart, readiness, shiftBreakdown, formatClock,
   COMBO_LEVELS, SAMPLE_GATES,
   type ComboLevel, type ComboRow, type ComboResult, type GameSlice, type OnOffRow,
 } from "../../lib/lineupStats";
@@ -38,7 +38,7 @@ interface Props {
 type Group = "overview" | "factors" | "playtype" | "shots" | "onoff";
 
 const LINEUP_EXPLAINERS: Record<string, { what: string; how: string }> = {
-  poss: { what: "Offensive possessions with {subject} on the floor, and what share of the team's total that is.", how: "count of our trips while they were on / all our trips" },
+  poss: { what: "Every trip with {subject} on the floor, at both ends — our possessions plus theirs, the same count the Shifts screen shows — and what share of all the game's trips that is. In the Four factors, Play type and Shots views it's just the side you're looking at. Tap a row for the split.", how: "our trips + their trips while they were on / all trips"},
   min: { what: "Minutes on the floor. In a period where every shift has a clock time, these are the real shift times, to the second. A period missing a time (or any view with garbage time left out or clutch only) is estimated instead: the period's length spread across its possessions, rounded to 15 seconds and shown with a ~.", how: "each shift's clock time minus the next shift's; otherwise possessions x seconds-per-possession" },
   net: { what: "Points scored minus points allowed, per 100 possessions, pulled toward the team average based on how little we've seen {subject}. Expand a row for the raw figure.", how: "(n x raw + k x team) / (n + k), k estimated from the season" },
   offppp: { what: "Points we scored per offensive possession with {subject} on the floor.", how: "our points / our possessions" },
@@ -136,7 +136,16 @@ export default function LineupReport({ gameIds }: Props) {
   }, []);
 
   // Full names when each row is one player; last names when a row lists several.
-  const name = useMemo(() => playerLabeller(players, level === 1 ? "full" : "last"), [players, level]);
+  // Initials only where two players in THESE games share a last name.
+  const inGames = useMemo(() => {
+    const ids = new Set(slices.flatMap((s) => s.shifts.flatMap((sh) => sh.player_ids)));
+    return players.filter((p) => ids.has(p.id));
+  }, [players, slices]);
+  const name = useMemo(() => playerLabeller(inGames, level === 1 ? "full" : "last"), [inGames, level]);
+  const fullName = useMemo(() => playerLabeller(inGames, "full"), [inGames]);
+  // Every lineup a player was part of. Not shown at Individual, where it would leave one row.
+  const [withPlayer, setWithPlayer] = useState("");
+  useEffect(() => { if (withPlayer && !inGames.some((p) => p.id === withPlayer)) setWithPlayer(""); }, [inGames, withPlayer]);
 
   const filters = { excludeGarbage, clutchOnly, foulsByPlayer: fouls };
 
@@ -250,7 +259,7 @@ export default function LineupReport({ gameIds }: Props) {
     const extra = side === "offense" ? r.offenseExtra : r.defenseExtra;
     const stats = side === "offense" ? r.offense : r.defense;
     switch (key) {
-      case "poss": return r.offPossessions;
+      case "poss": return group === "overview" ? r.totalPossessions : side === "offense" ? r.offPossessions : r.defPossessions;
       case "min": return r.floorSeconds ?? r.estMinutes * 60;
       case "shifts": return r.shifts;
       case "fouls": return r.fouls;
@@ -266,7 +275,7 @@ export default function LineupReport({ gameIds }: Props) {
     }
   }
 
-  const sorted = [...rows].sort((a, b) => {
+  const sorted = [...rows].filter((r) => level === 1 || !withPlayer || r.playerIds.includes(withPlayer)).sort((a, b) => {
     // Unqualified rows stay at the bottom whatever the sort -- otherwise a
     // 12-possession lineup tops every column it happens to lead.
     if (a.qualified !== b.qualified) return a.qualified ? -1 : 1;
@@ -340,10 +349,23 @@ export default function LineupReport({ gameIds }: Props) {
         <span style={{ marginLeft: "auto", fontSize: 11 }}>k = {Math.round(k)}</span>
       </div>
 
+      {level !== 1 && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10, fontSize: 12, color: "var(--muted)" }}>
+          <span>With player</span>
+          <select value={withPlayer} onChange={(e) => { setWithPlayer(e.target.value); setExpanded(null); }} style={{ fontSize: 13, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}>
+            <option value="">Everyone</option>
+            {[...inGames].sort((a, b) => fullName(a.id).localeCompare(fullName(b.id))).map((p) => (
+              <option key={p.id} value={p.id}>{fullName(p.id)}</option>
+            ))}
+          </select>
+          {withPlayer && <span>{sorted.length} {COMBO_LEVELS.find((c) => c.value === level)?.label.toLowerCase()} group{sorted.length === 1 ? "" : "s"} with {name(withPlayer)}</span>}
+        </div>
+      )}
+
       {colorOn && !sorted.some((r) => r.qualified) && (
         <div style={{ fontSize: 12, color: "var(--tx-c9a227)", marginBottom: 8, lineHeight: 1.6 }}>
           Nothing is colored yet — no {COMBO_LEVELS.find((c) => c.value === level)?.label.toLowerCase()} group
-          has reached {SAMPLE_GATES[level].possessions} possessions across {SAMPLE_GATES[level].games} games.
+          has reached {SAMPLE_GATES[level].possessions} of our possessions across {SAMPLE_GATES[level].games} games.
           Color is held back below that on purpose: marking a small sample green would undo the point of the threshold.
         </div>
       )}
@@ -359,6 +381,8 @@ export default function LineupReport({ gameIds }: Props) {
               side={side}
               level={level}
               name={name}
+              highlight={withPlayer}
+              clutchOnly={clutchOnly}
               open={expanded === r.key}
               onToggle={() => setExpanded(expanded === r.key ? null : r.key)}
               slices={slices}
@@ -376,7 +400,7 @@ export default function LineupReport({ gameIds }: Props) {
         {level === 5
           ? "A 5-man row means exactly that five on the floor."
           : `An ${level === 1 ? "individual" : `${level}-man group`} row means ${level === 1 ? "that player" : "all of them"} on the floor, whoever else is out there.`}
-        {" "}Rows below {SAMPLE_GATES[level].possessions} possessions or {SAMPLE_GATES[level].games} games are marked and sorted last — treat them as directional.
+        {" "}Rows below {SAMPLE_GATES[level].possessions} of our possessions or {SAMPLE_GATES[level].games} games are marked and sorted last — treat them as directional.
         {" "}Tap a column heading for what it means, the arrow beside it to sort, or a row for its detail.
       </div>
     </div>
@@ -469,9 +493,9 @@ function columnsFor(group: Group, level: ComboLevel): { key: string; label: stri
   ];
 }
 
-function Row({ row, group, side, level, name, open, onToggle, slices, excludeGarbage, perGame, narrow, onOff, colorFor }: {
+function Row({ row, group, side, level, name, highlight, clutchOnly, open, onToggle, slices, excludeGarbage, perGame, narrow, onOff, colorFor }: {
   row: ComboRow; group: Group; side: "offense" | "defense"; level: ComboLevel;
-  name: (id: string) => string; open: boolean; onToggle: () => void;
+  name: (id: string) => string; highlight: string; clutchOnly: boolean; open: boolean; onToggle: () => void;
   slices: GameSlice[]; excludeGarbage: boolean;
   perGame: boolean; narrow: boolean;
   onOff: OnOffRow | null;
@@ -488,7 +512,11 @@ function Row({ row, group, side, level, name, open, onToggle, slices, excludeGar
   const cnt = (n: number) => (per > 1 ? Math.round((n / per) * 10) / 10 : n);
 
   function cell(key: string) {
-    if (key === "poss") return `${cnt(row.offPossessions)}${group === "overview" && !perGame ? ` (${row.possessionShare}%)` : ""}`;
+    if (key === "poss") {
+      // Overview: both ends, like the Shifts screen. Side views: that side only.
+      if (group === "overview") return `${cnt(row.totalPossessions)}${!perGame ? ` (${row.tripShare ?? row.possessionShare}%)` : ""}`;
+      return String(cnt(side === "offense" ? row.offPossessions : row.defPossessions));
+    }
     if (key === "min") {
       if (!row.estMinutes && !row.floorSeconds) return "—";
       if (row.minutesExact && row.floorSeconds != null) {
@@ -524,7 +552,12 @@ function Row({ row, group, side, level, name, open, onToggle, slices, excludeGar
       <div onClick={onToggle} style={{ display: "flex", gap: 8, alignItems: "center", padding: "9px 10px", fontSize: 13, cursor: "pointer" }}>
         <span style={{ flex: 1, minWidth: 0, ...dim }}>
           {!row.qualified && <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: "#c9a227", marginRight: 6 }} />}
-          {row.playerIds.map(name).join(" · ")}
+          {row.playerIds.map((id, i) => (
+            <Fragment key={id}>
+              {i > 0 && " · "}
+              {id === highlight && level !== 1 ? <b style={{ color: "var(--accent, #3a5fd0)" }}>{name(id)}</b> : name(id)}
+            </Fragment>
+          ))}
         </span>
         {cols.map((c) => {
           const tint = colorFor(row, c.key);
@@ -539,9 +572,10 @@ function Row({ row, group, side, level, name, open, onToggle, slices, excludeGar
       {open && (
         <div style={{ padding: "8px 10px 12px", background: "var(--surface2)", fontSize: 12, color: "var(--muted)", lineHeight: 1.7 }}>
           <div>
-            {row.games} game{row.games === 1 ? "" : "s"} · {row.offPossessions} offensive and {row.defPossessions} defensive possessions ·
+            {row.games} game{row.games === 1 ? "" : "s"} · {row.totalPossessions} possessions: {row.offPossessions} ours, {row.defPossessions} theirs ·
             {" "}{row.pointsFor} for, {row.pointsAgainst} against
           </div>
+          <StintList slices={slices} playerIds={row.playerIds} excludeGarbage={excludeGarbage} clutchOnly={clutchOnly} />
           {row.rawNet != null && (
             <div style={{ marginTop: 2 }}>
               <span style={{ color: "var(--text)" }}>Raw net {row.rawNet > 0 ? "+" : ""}{row.rawNet}</span>
@@ -586,11 +620,41 @@ function Row({ row, group, side, level, name, open, onToggle, slices, excludeGar
           {level === 2 && <TogetherApart slices={slices} a={row.playerIds[0]} b={row.playerIds[1]} name={name} excludeGarbage={excludeGarbage} />}
           {!row.qualified && (
             <div style={{ color: "var(--tx-c9a227)", marginTop: 6 }}>
-              Below the {SAMPLE_GATES[level].possessions}-possession / {SAMPLE_GATES[level].games}-game threshold — directional only.
+              Below {SAMPLE_GATES[level].possessions} of our possessions / {SAMPLE_GATES[level].games}-game threshold — directional only.
             </div>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Each shift behind a row: when it came on and went off, and the trips
+ * it was credited (ours · theirs). The quickest way to check the table
+ * against the game: a long stint with few trips, or a short one with
+ * many, is usually a shift marked a possession or two off.
+ */
+function StintList({ slices, playerIds, excludeGarbage, clutchOnly }: {
+  slices: GameSlice[]; playerIds: string[]; excludeGarbage: boolean; clutchOnly: boolean;
+}) {
+  const stints = useMemo(() => shiftBreakdown(slices, playerIds, { excludeGarbage, clutchOnly }), [slices, playerIds, excludeGarbage, clutchOnly]);
+  if (!stints.length) return null;
+  const multi = slices.filter((s) => s.shifts.length).length > 1;
+  const clock = (s: number | null) => (s == null ? "?" : formatClock(s));
+  return (
+    <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+      <div style={{ marginBottom: 2 }}>Shifts{excludeGarbage || clutchOnly ? " (trips as filtered above)" : ""}</div>
+      <div style={{ display: "grid", gridTemplateColumns: `${multi ? "64px " : ""}44px 116px auto`, gap: "0 10px", fontVariantNumeric: "tabular-nums" }}>
+        {stints.map((s, i) => (
+          <Fragment key={i}>
+            {multi && <span>Game {s.gameIndex + 1}</span>}
+            <span>{s.periodName}</span>
+            <span>{clock(s.clockOn)} → {clock(s.clockOff)}</span>
+            <span style={{ color: "var(--text)" }}>{s.ours} ours · {s.theirs} theirs</span>
+          </Fragment>
+        ))}
+      </div>
     </div>
   );
 }

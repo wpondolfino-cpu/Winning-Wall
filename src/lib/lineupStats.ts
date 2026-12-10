@@ -25,6 +25,7 @@ import {
   countedPossessions,
   countedLooks,
   periodLengthSeconds,
+  periodLabel,
   type GameFormat,
   type Possession,
   type StatGoal,
@@ -351,6 +352,8 @@ export interface ComboRow {
   defPossessions: number;
   totalPossessions: number;
   possessionShare: number;
+  /** Share of every trip in the games (ours and theirs) this group was on the floor for. */
+  tripShare?: number;
   estMinutes: number;
   /** Seconds on the floor, unrounded (to the second). */
   floorSeconds?: number;
@@ -490,6 +493,76 @@ export function exactShiftSeconds(
   bad.forEach((p) => periods.delete(p));
   shifts.forEach((s) => { if (!periods.has(s.quarter)) byShift.delete(s.id); });
   return { byShift, periods };
+}
+
+/** One stint of a group on the floor, for checking the table against the game. */
+export interface ShiftStint {
+  gameIndex: number;
+  period: number;
+  /** "Q1", "OT1", "1st half" -- the game's own name for the period. */
+  periodName: string;
+  /** Clock when this five came on / went off, in seconds; null when not entered. */
+  clockOn: number | null;
+  clockOff: number | null;
+  /** Trips credited to this stint: our offense, their offense. */
+  ours: number;
+  theirs: number;
+}
+
+/**
+ * Every shift a group was on the floor for, in game order, with its clock
+ * on and off and the trips it was credited. The same rules as the table
+ * (counted trips, garbage time left out when asked), so the two add up.
+ */
+export function shiftBreakdown(
+  slices: GameSlice[],
+  playerIds: string[],
+  opts: { excludeGarbage?: boolean; clutchOnly?: boolean } = {},
+): ShiftStint[] {
+  const out: ShiftStint[] = [];
+  slices.forEach((slice, gameIndex) => {
+    if (!slice.shifts.length) return;
+    const ctx = possessionContexts(slice.possessions);
+    const counted = countedPossessions(slice.possessions).filter((p) => {
+      const c = ctx.get(p.id);
+      if (opts.excludeGarbage && c?.garbage) return false;
+      if (opts.clutchOnly && !c?.clutch) return false;
+      return true;
+    });
+    const assigned = assignPossessionSides(counted, slice.shifts);
+    const tally = new Map<string, { ours: number; theirs: number }>();
+    counted.forEach((p) => {
+      const ends = assigned.get(p.id);
+      if (!ends) return;
+      if (ends.off) { const t = tally.get(ends.off) ?? { ours: 0, theirs: 0 }; t.ours++; tally.set(ends.off, t); }
+      if (ends.def) { const t = tally.get(ends.def) ?? { ours: 0, theirs: 0 }; t.theirs++; tally.set(ends.def, t); }
+    });
+    const byPeriod = new Map<string, Shift[]>();
+    slice.shifts.forEach((s) => {
+      const k = `${s.quarter}|${s.side ?? "us"}`;
+      if (!byPeriod.has(k)) byPeriod.set(k, []);
+      byPeriod.get(k)!.push(s);
+    });
+    const stints: (ShiftStint & { seq: number })[] = [];
+    byPeriod.forEach((list) => {
+      const len = periodLengthSeconds(slice.format, list[0].quarter);
+      const sorted = [...list].sort((a, b) =>
+        a.start_sequence - b.start_sequence || (b.start_clock_seconds ?? len) - (a.start_clock_seconds ?? len));
+      sorted.forEach((s, i) => {
+        if (!playerIds.every((id) => s.player_ids.includes(id))) return;
+        const next = sorted[i + 1];
+        const t = tally.get(s.id) ?? { ours: 0, theirs: 0 };
+        stints.push({
+          gameIndex, period: s.quarter, periodName: periodLabel(slice.format, s.quarter), seq: s.start_sequence,
+          clockOn: s.start_clock_seconds ?? (i === 0 ? len : null),
+          clockOff: next ? next.start_clock_seconds : 0,
+          ours: t.ours, theirs: t.theirs,
+        });
+      });
+    });
+    stints.sort((a, b) => a.period - b.period || a.seq - b.seq).forEach(({ seq: _s, ...st }) => out.push(st));
+  });
+  return out;
 }
 
 export interface GameSlice {
@@ -642,6 +715,7 @@ export function computeComboRows(
     defPossessions: b.def.length,
     totalPossessions: n,
     possessionShare: totalTeamOff ? Math.round((b.off.length / totalTeamOff) * 100) : 0,
+    tripShare: teamOff.length + teamDef.length ? Math.round((n / (teamOff.length + teamDef.length)) * 100) : 0,
     estMinutes: Math.round((b.seconds / 60) * 10) / 10,
     floorSeconds: Math.round(b.seconds),
     minutesExact: b.seconds > 0 && b.estimated === 0,
