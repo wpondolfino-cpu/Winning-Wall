@@ -22,6 +22,7 @@
 import {
   computeShotQuality,
   computeTeamStats,
+  computeExtraPossessions,
   countedPossessions,
   countedLooks,
   periodLengthSeconds,
@@ -384,7 +385,27 @@ export interface ComboRow {
 function statMap(possessions: Possession[], team: "us" | "opponent", goals: StatGoal[]): Record<string, number> {
   const out: Record<string, number> = {};
   computeTeamStats(possessions, team, goals).forEach((r) => { out[r.key] = r.value; });
+  // The team report works these two out on their own (shot quality from
+  // graded looks, extra possessions from both teams at once), so they're
+  // added here or the lineup columns would always be blank.
+  const q = computeShotQuality(possessions, team).qualityPct;
+  if (q != null) out.quality_shot_pct = q;
   return out;
+}
+
+/**
+ * Extra possessions while a group was on the floor: (our OREB + their
+ * turnovers) - (their OREB + our turnovers), over its trips at both ends.
+ * Null with no trips at one end, where it would just count one side.
+ */
+function withExtraPossessions(
+  offense: Record<string, number>, defense: Record<string, number>,
+  off: Possession[], def: Possession[],
+): void {
+  if (!off.length || !def.length) return;
+  const extra = computeExtraPossessions([...off, ...def]);
+  offense.extra_possessions = extra.us;
+  defense.extra_possessions = extra.opponent;
 }
 
 /**
@@ -728,8 +749,12 @@ export function computeComboRows(
     rawNet: rawNet != null ? Math.round(rawNet) : null,
     adjNet: rawNet != null ? Math.round(shrink(rawNet, n, teamNet, k)) : null,
     qualified: b.off.length >= gate.possessions && b.games.size >= gate.games,
-    offense: statMap(b.off, "us", goals),
-    defense: statMap(b.def, "opponent", goals),
+    ...(() => {
+      const offense = statMap(b.off, "us", goals);
+      const defense = statMap(b.def, "opponent", goals);
+      withExtraPossessions(offense, defense, b.off, b.def);
+      return { offense, defense };
+    })(),
     offenseExtra: extraStats(b.off, "us"),
     defenseExtra: extraStats(b.def, "opponent"),
     fouls: b.playerIds.reduce((n, id) => n + (foulsByPlayer.get(id) ?? 0), 0),
@@ -740,8 +765,12 @@ export function computeComboRows(
     rows, teamOffPPP, teamDefPPP, k, gamesCounted: gamesCounted.size,
     minutesFrom: exactPeriodsUsed ? (estimatedPeriodsUsed ? "mixed" : "clock") : "estimate",
     teamNet: Math.round(teamNet),
-    teamOffense: statMap(teamOff, "us", goals),
-    teamDefense: statMap(teamDef, "opponent", goals),
+    ...(() => {
+      const teamOffense = statMap(teamOff, "us", goals);
+      const teamDefense = statMap(teamDef, "opponent", goals);
+      withExtraPossessions(teamOffense, teamDefense, teamOff, teamDef);
+      return { teamOffense, teamDefense };
+    })(),
     teamOffenseExtra: extraStats(teamOff, "us"),
     teamDefenseExtra: extraStats(teamDef, "opponent"),
   };
