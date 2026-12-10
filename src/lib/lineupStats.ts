@@ -352,6 +352,10 @@ export interface ComboRow {
   totalPossessions: number;
   possessionShare: number;
   estMinutes: number;
+  /** Seconds on the floor, unrounded (to the second). */
+  floorSeconds?: number;
+  /** True when every second came from shift clock times, nothing estimated. */
+  minutesExact?: boolean;
   games: number;
   shifts: number;
   pointsFor: number;
@@ -436,6 +440,56 @@ export interface ComboResult {
   teamDefenseExtra: Record<string, number | null>;
   k: number;
   gamesCounted: number;
+  /** Where the minutes came from: shift clock times, possessions, or some of each. */
+  minutesFrom?: "clock" | "estimate" | "mixed";
+}
+
+/**
+ * Seconds each shift was on the floor, from the clock times typed in, for
+ * every period where those times cover the whole period. Each shift runs
+ * from its own time to the next shift's (the last one to 0:00); a period's
+ * first shift with no time counts from the start of the period. A period
+ * with a missing time, or times that run backwards, is left out, and its
+ * minutes are estimated from possessions instead.
+ */
+export function exactShiftSeconds(
+  shifts: Shift[],
+  fmt: GameFormat,
+  /** Each period's first possession, so an untimed first shift is only taken to start the period when it really does. */
+  firstSeqByPeriod: Map<number, number> = new Map(),
+): { byShift: Map<string, number>; periods: Set<number> } {
+  const byShift = new Map<string, number>();
+  const periods = new Set<number>();
+  const groups = new Map<string, Shift[]>();
+  shifts.forEach((s) => {
+    const k = `${s.quarter}|${s.side ?? "us"}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k)!.push(s);
+  });
+  const bad = new Set<number>();
+  groups.forEach((list, k) => {
+    const period = Number(k.split("|")[0]);
+    const len = periodLengthSeconds(fmt, period);
+    // Same possession, two subs (a dead ball, then another): the earlier
+    // clock -- the higher time -- came first.
+    const sorted = [...list].sort((a, b) =>
+      a.start_sequence - b.start_sequence || (b.start_clock_seconds ?? len) - (a.start_clock_seconds ?? len));
+    const first = firstSeqByPeriod.get(period);
+    const opensPeriod = first == null || sorted[0].start_sequence <= first;
+    const clocks = sorted.map((s, i) => s.start_clock_seconds ?? (i === 0 && opensPeriod ? len : null));
+    if (clocks.some((c) => c == null || c < 0 || c > len)) { bad.add(period); return; }
+    const secs: number[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const end = i + 1 < sorted.length ? clocks[i + 1]! : 0;
+      if (clocks[i]! < end) { bad.add(period); return; }
+      secs.push(clocks[i]! - end);
+    }
+    sorted.forEach((s, i) => byShift.set(s.id, secs[i]));
+    periods.add(period);
+  });
+  bad.forEach((p) => periods.delete(p));
+  shifts.forEach((s) => { if (!periods.has(s.quarter)) byShift.delete(s.id); });
+  return { byShift, periods };
 }
 
 export interface GameSlice {
@@ -469,11 +523,16 @@ export function computeComboRows(
     games: Set<string>;
     shifts: Set<string>;
     seconds: number;
+    /** The part of `seconds` estimated from possessions rather than shift clock times. */
+    estimated: number;
   };
   const buckets = new Map<string, Bucket>();
   const foulsByPlayer = opts.foulsByPlayer ?? new Map<string, number>();
 
   let teamOff: Possession[] = [];
+  const exactAdds: { slice: GameSlice; byShift: Map<string, number> }[] = [];
+  let exactPeriodsUsed = false;
+  let estimatedPeriodsUsed = false;
   let teamDef: Possession[] = [];
   const gamesCounted = new Set<string>();
 
@@ -493,6 +552,17 @@ export function computeComboRows(
     const spp = secondsBySequence(counted, slice.format, slice.anchors ?? []);
     const assigned = assignPossessionSides(counted, slice.shifts);
     const shiftById = new Map(slice.shifts.map((s) => [s.id, s]));
+    // Where every shift in a period has a clock time, minutes are the real
+    // shift times, not an estimate. Not when garbage time or clutch is
+    // filtered: those are cut by possession, so they stay estimated.
+    const exact = opts.excludeGarbage || opts.clutchOnly
+      ? { byShift: new Map<string, number>(), periods: new Set<number>() }
+      : exactShiftSeconds(slice.shifts, slice.format, counted.reduce((m, p) => {
+          if (!m.has(p.quarter) || p.sequence < m.get(p.quarter)!) m.set(p.quarter, p.sequence);
+          return m;
+        }, new Map<number, number>()));
+    if (exact.periods.size) { exactPeriodsUsed = true; exactAdds.push({ slice, byShift: exact.byShift }); }
+    if ([...new Set(counted.map((p) => p.quarter))].some((q) => !exact.periods.has(q))) estimatedPeriodsUsed = true;
 
     for (const p of counted) {
       const c = ctx.get(p.id);
@@ -507,6 +577,10 @@ export function computeComboRows(
       // Both ends are credited. In a game only one of them resolves, so
       // this is the same as before. In an intrasquad practice both do:
       // one of your lineups scored and another gave it up.
+      // Pace is the period's length over BOTH teams' trips, so the clock
+      // runs on defense too: every trip a group is on the floor for adds
+      // its seconds, once (a group can't be on the floor twice at once).
+      const clocked = new Set<string>();
       for (const [shiftId, end] of [[ends.off, "off"], [ends.def, "def"]] as const) {
         if (!shiftId) continue;
         const shift = shiftById.get(shiftId);
@@ -517,18 +591,29 @@ export function computeComboRows(
           const key = lineupKey(g);
           let b = buckets.get(key);
           if (!b) {
-            b = { playerIds: g, off: [], def: [], games: new Set(), shifts: new Set(), seconds: 0 };
+            b = { playerIds: g, off: [], def: [], games: new Set(), shifts: new Set(), seconds: 0, estimated: 0 };
             buckets.set(key, b);
           }
           if (end === "off") b.off.push(p); else b.def.push(p);
           b.games.add(slice.gameId);
           b.shifts.add(shiftId);
-          // Only count the clock once per possession per group, or a
-          // practice lineup on the floor for both ends would double.
-          if (end === "off") b.seconds += spp.get(p.sequence) ?? 16;
+          if (!clocked.has(key) && !exact.periods.has(p.quarter)) { clocked.add(key); const t = spp.get(p.sequence) ?? 16; b.seconds += t; b.estimated += t; }
         }
       }
     }
+  }
+
+  for (const { slice, byShift } of exactAdds) {
+    slice.shifts.forEach((shift) => {
+      const secs = byShift.get(shift.id);
+      if (secs == null) return;
+      const groups = level === 5 ? [[...shift.player_ids].sort()] : combinations([...shift.player_ids].sort(), level);
+      for (const g of groups) {
+        const b = buckets.get(lineupKey(g));
+        // A five that never saw a possession has no row to add to.
+        if (b) b.seconds += secs;
+      }
+    });
   }
 
   const teamOffPPP = teamOff.length ? teamOff.reduce((s, p) => s + (p.points ?? 0), 0) / teamOff.length : 0;
@@ -558,6 +643,8 @@ export function computeComboRows(
     totalPossessions: n,
     possessionShare: totalTeamOff ? Math.round((b.off.length / totalTeamOff) * 100) : 0,
     estMinutes: Math.round((b.seconds / 60) * 10) / 10,
+    floorSeconds: Math.round(b.seconds),
+    minutesExact: b.seconds > 0 && b.estimated === 0,
     games: b.games.size,
     shifts: b.shifts.size,
     pointsFor: b.off.reduce((s, p) => s + (p.points ?? 0), 0),
@@ -577,6 +664,7 @@ export function computeComboRows(
   rows.sort((a, b) => b.offPossessions - a.offPossessions);
   return {
     rows, teamOffPPP, teamDefPPP, k, gamesCounted: gamesCounted.size,
+    minutesFrom: exactPeriodsUsed ? (estimatedPeriodsUsed ? "mixed" : "clock") : "estimate",
     teamNet: Math.round(teamNet),
     teamOffense: statMap(teamOff, "us", goals),
     teamDefense: statMap(teamDef, "opponent", goals),

@@ -85,12 +85,23 @@ export function useLineupData(gameIds: string[]): LineupData {
   return { slices, goals, players, fouls, loading, error };
 }
 
-/** Jersey and surname, or the full name where no jersey is set. */
-export function playerLabeller(players: LineupPlayer[]) {
+/**
+ * Player names for the stats tables: "full" ("Anthony Cavallini") for a
+ * list of single players, "last" ("Cavallini") where several names share
+ * a row. Two players with the same last name get a first initial
+ * ("A. Smith", "J. Smith") so a lineup is never ambiguous.
+ */
+export function playerLabeller(players: LineupPlayer[], style: "full" | "last" = "last") {
   const byId = new Map(players.map((p) => [p.id, p]));
+  const parts = (p: LineupPlayer) => (p.name || "").trim().split(/\s+/).filter(Boolean);
+  const lastOf = (p: LineupPlayer) => parts(p).slice(-1)[0] ?? "";
+  const lastCount = new Map<string, number>();
+  players.forEach((p) => { const l = lastOf(p).toLowerCase(); if (l) lastCount.set(l, (lastCount.get(l) ?? 0) + 1); });
   return (id: string) => {
     const p = byId.get(id);
     if (!p) return "?";
-    return p.jersey != null ? `${p.jersey} ${p.name.split(" ").slice(-1)[0]}` : (p.name || "?");
+    if (style === "full" || parts(p).length < 2) return p.name || "?";
+    const last = lastOf(p);
+    return (lastCount.get(last.toLowerCase()) ?? 0) > 1 ? `${parts(p)[0][0]}. ${last}` : last;
   };
 }

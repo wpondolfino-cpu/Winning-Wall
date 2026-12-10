@@ -46,7 +46,7 @@ export default function RankingsPanel({ gameIds }: { gameIds: string[] }) {
   const [side, setSide] = useState<Side>("overall");
   const [open, setOpen] = useState<string | null>(null);
 
-  const name = useMemo(() => playerLabeller(players), [players]);
+  const name = useMemo(() => playerLabeller(players, level === 1 ? "full" : "last"), [players, level]);
   const statLabels = useMemo(() => {
     const m: Record<string, string> = {};
     [...DEFAULT_STAT_ORDER, ...LINEUP_GOAL_STATS].forEach((d) => { m[d.key] = d.label; });

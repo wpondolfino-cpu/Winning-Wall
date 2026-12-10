@@ -39,7 +39,7 @@ type Group = "overview" | "factors" | "playtype" | "shots" | "onoff";
 
 const LINEUP_EXPLAINERS: Record<string, { what: string; how: string }> = {
   poss: { what: "Offensive possessions with {subject} on the floor, and what share of the team's total that is.", how: "count of our trips while they were on / all our trips" },
-  min: { what: "Estimated minutes on the floor — estimated, not measured. Each period's known length is spread across the possessions actually played in it, then rounded to the nearest 15 seconds.", how: "possessions x that period's seconds-per-possession" },
+  min: { what: "Minutes on the floor. In a period where every shift has a clock time, these are the real shift times, to the second. A period missing a time (or any view with garbage time left out or clutch only) is estimated instead: the period's length spread across its possessions, rounded to 15 seconds and shown with a ~.", how: "each shift's clock time minus the next shift's; otherwise possessions x seconds-per-possession" },
   net: { what: "Points scored minus points allowed, per 100 possessions, pulled toward the team average based on how little we've seen {subject}. Expand a row for the raw figure.", how: "(n x raw + k x team) / (n + k), k estimated from the season" },
   offppp: { what: "Points we scored per offensive possession with {subject} on the floor.", how: "our points / our possessions" },
   defppp: { what: "Points allowed per defensive possession with {subject} on the floor.", how: "their points / their possessions" },
@@ -135,7 +135,8 @@ export default function LineupReport({ gameIds }: Props) {
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  const name = useMemo(() => playerLabeller(players), [players]);
+  // Full names when each row is one player; last names when a row lists several.
+  const name = useMemo(() => playerLabeller(players, level === 1 ? "full" : "last"), [players, level]);
 
   const filters = { excludeGarbage, clutchOnly, foulsByPlayer: fouls };
 
@@ -250,7 +251,7 @@ export default function LineupReport({ gameIds }: Props) {
     const stats = side === "offense" ? r.offense : r.defense;
     switch (key) {
       case "poss": return r.offPossessions;
-      case "min": return r.estMinutes;
+      case "min": return r.floorSeconds ?? r.estMinutes * 60;
       case "shifts": return r.shifts;
       case "fouls": return r.fouls;
       case "off": return r.offPPP;
@@ -431,7 +432,7 @@ function HeaderRow({ group, level, onExplain, narrow, sort, onSort, explain, ben
 function columnsFor(group: Group, level: ComboLevel): { key: string; label: string; width: number; explain?: string }[] {
   if (group === "overview") return [
     { key: "poss", label: "Poss", width: 78, explain: "poss" },
-    { key: "min", label: "~Min", width: 54, explain: "min" },
+    { key: "min", label: "Min", width: 58, explain: "min" },
     { key: "shifts", label: "Shifts", width: 48 },
     ...(level === 1 ? [{ key: "fouls", label: "Foul tr.", width: 56, explain: "fouls" }] : []),
     { key: "off", label: "Off", width: 52, explain: "offppp" },
@@ -488,7 +489,14 @@ function Row({ row, group, side, level, name, open, onToggle, slices, excludeGar
 
   function cell(key: string) {
     if (key === "poss") return `${cnt(row.offPossessions)}${group === "overview" && !perGame ? ` (${row.possessionShare}%)` : ""}`;
-    if (key === "min") return row.estMinutes ? formatMinutes(row.estMinutes / per) : "—";
+    if (key === "min") {
+      if (!row.estMinutes && !row.floorSeconds) return "—";
+      if (row.minutesExact && row.floorSeconds != null) {
+        const t = Math.round(row.floorSeconds / per);
+        return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+      }
+      return `~${formatMinutes((row.floorSeconds != null ? row.floorSeconds / 60 : row.estMinutes) / per)}`;
+    }
     if (key === "shifts") return String(cnt(row.shifts));
     if (key === "fouls") return row.fouls ? String(row.fouls) : "—";
     if (key === "oob_ppp" || key === "three_rate") {
