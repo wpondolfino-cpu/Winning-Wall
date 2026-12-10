@@ -18,7 +18,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { listSeasons, gameTypesForGroup, GAME_GROUPS, isGameFinal, type GameGroup } from "../../lib/gameStats";
+import { listSeasons, gameTypesForGroup, GAME_GROUPS, isGameFinal, whereSeason, type GameGroup } from "../../lib/gameStats";
 import { getRosters } from "../../lib/practicePlanner";
 import LineupReport from "./LineupReport";
 import GameScopePicker, { type ScopeGame } from "./GameScopePicker";
@@ -69,7 +69,7 @@ export default function LineupsTab({ userId }: { userId: string }) {
         .in("game_type", gameTypesForGroup(gameGroup))
         .order("game_date", { ascending: false });
       if (rosterId) q = q.eq("roster_id", rosterId);
-      if (season) q = q.eq("season", season);
+      if (season) q = await whereSeason(q, season);
       const { data } = await q;
 
       const rows = (data ?? []) as any[];

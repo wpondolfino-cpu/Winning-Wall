@@ -47,6 +47,7 @@ import {
   halfPeriods,
   qualityShotStatus,
   gameTypesForGroup,
+  whereSeason,
   STAT_EXPLAINERS,
   SAMPLE_UNITS,
   type GameGroup,
@@ -131,14 +132,13 @@ export default function GameReport({ scope, title, variant = "full", canManage =
       // Defaults to the "games" group -- real competition only. Without
       // this, a tracked scrimmage or practice would land in season
       // averages next to actual games.
-      const { data: games } = await supabase
+      const { data: games } = await whereSeason(supabase
         .from("games")
         .select("id, final_score_us, final_score_them")
         // An untracked game has no possessions and counts for nothing here —
         // not as a game played, and not toward the record.
         .eq("track_stats", true)
-        .eq("season", scope.season)
-        .in("game_type", gameTypesForGroup(scope.gameGroup ?? "games"));
+        .in("game_type", gameTypesForGroup(scope.gameGroup ?? "games")), scope.season);
       // Win/loss isn't a stored column -- it's derived from the final score,
       // so the filter happens here rather than in the query.
       const filtered = (games ?? []).filter((g: any) => {

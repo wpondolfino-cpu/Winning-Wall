@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { ReportBody } from "./GameReport";
-import { saveReport, getReportLayout, resolveStatOrder, GAME_GROUPS, gameTypesForGroup, isGameFinal, STAT_SECTIONS } from "../../lib/gameStats";
+import { saveReport, getReportLayout, resolveStatOrder, GAME_GROUPS, gameTypesForGroup, isGameFinal, STAT_SECTIONS, whereSeason } from "../../lib/gameStats";
 import GameScopePicker, { type ScopeGame } from "./GameScopePicker";
 import type { Possession, PlayCall, StatGoal, PossessionType, SavedReport, StatDef, GameGroup, StatSection } from "../../lib/gameStats";
 
@@ -78,13 +78,12 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
 
   /** Every game this season/type could offer, newest first. */
   async function loadPool() {
-    const { data } = await supabase
+    const { data } = await whereSeason(supabase
       .from("games")
       .select("id, opponent, game_date, final_score_us, final_score_them")
       .eq("track_stats", true)
-      .eq("season", season)
       .in("game_type", gameTypesForGroup(gameGroup))
-      .order("game_date", { ascending: false });
+      .order("game_date", { ascending: false }), season);
     const rows = ((data ?? []) as any[]).map((g) => ({
       id: g.id, opponent: g.opponent, game_date: g.game_date,
       won: isGameFinal(g) ? g.final_score_us > g.final_score_them : null,

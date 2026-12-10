@@ -2092,6 +2092,36 @@ export async function listSeasons(): Promise<string[]> {
   return Array.from(new Set((data ?? []).map((g: any) => g.season as string))).sort().reverse();
 }
 
+// ── Season filter ──────────────────────────────────────────────
+// listSeasons hands out the seasons list's NAMES ("2026-27"), and a game
+// belongs to a season by season_id. But reports and the Lineups tab were
+// still matching the name against the old text label on the game
+// (games.season, written as "2026-2027") -- different spelling, so they
+// found nothing. Match on season_id; fall back to the old label only when
+// the seasons list doesn't have that name (before the backfill).
+
+let seasonIdsByName: Promise<Map<string, string>> | null = null;
+/** The seasons list's id for a season name, or null if it isn't in the list. */
+export async function seasonIdForName(name: string): Promise<string | null> {
+  if (!seasonIdsByName) {
+    seasonIdsByName = Promise.resolve(supabase.from("seasons").select("id, name")).then(({ data }) =>
+      new Map(((data ?? []) as any[]).map((r) => [r.name as string, r.id as string])));
+  }
+  return (await seasonIdsByName).get(name) ?? null;
+}
+
+/** Narrows a games query to a season picked from listSeasons. */
+export async function whereSeason<Q extends { eq: (col: string, val: string) => Q }>(query: Q, seasonName: string): Promise<Q> {
+  const id = await seasonIdForName(seasonName);
+  return id ? query.eq("season_id", id) : query.eq("season", seasonName);
+}
+
+/** Whether a game (with season_id and season loaded) is in a season picked from listSeasons. */
+export async function gameInSeasonTest(seasonName: string): Promise<(g: { season_id?: string | null; season?: string | null }) => boolean> {
+  const id = await seasonIdForName(seasonName);
+  return id ? (g) => g.season_id === id : (g) => g.season === seasonName;
+}
+
 /** Undoes finishGame -- clears the final score so the game goes back to being trackable. The escape hatch for "finished too early." */
 export async function reopenGame(gameId: string) {
   return supabase.from("games").update({ final_score_us: null, final_score_them: null }).eq("id", gameId);

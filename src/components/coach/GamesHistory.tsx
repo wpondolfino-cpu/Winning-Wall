@@ -19,7 +19,7 @@ import { supabase } from "../../lib/supabase";
 
 import NumberField from "../game-stats/NumberField";
 import { getRosters } from "../../lib/practicePlanner";
-import { createGame, finishGame, isGameFinal, computeFinalScore, syncQueue, listSeasons, GAME_STRUCTURES, buildGameFormat, structuresForGameType, defaultStructureForGameType, GAME_TYPES, GAME_GROUPS, gameTypesForGroup, type Game, type GameType, type GameGroup, type PeriodFormat, type Possession } from "../../lib/gameStats";
+import { createGame, finishGame, isGameFinal, computeFinalScore, syncQueue, listSeasons, gameInSeasonTest, GAME_STRUCTURES, buildGameFormat, structuresForGameType, defaultStructureForGameType, GAME_TYPES, GAME_GROUPS, gameTypesForGroup, type Game, type GameType, type GameGroup, type PeriodFormat, type Possession } from "../../lib/gameStats";
 
 interface Props {
   userId: string;
@@ -94,6 +94,12 @@ export default function GamesHistory({ userId, onOpenGame, onOpenShifts, onEditG
   // among real games in this list, so it defaults to games only.
   const [groupFilter, setGroupFilter] = useState<GameGroup | "all">("games");
   const [seasons, setSeasons] = useState<string[]>([]);
+  // The season filter matches on season_id (see whereSeason in gameStats).
+  const [inSeason, setInSeason] = useState<(g: { season_id?: string | null; season?: string | null }) => boolean>(() => () => true);
+  useEffect(() => {
+    if (seasonFilter === "all") { setInSeason(() => () => true); return; }
+    gameInSeasonTest(seasonFilter).then((test) => setInSeason(() => test));
+  }, [seasonFilter]);
 
   useEffect(() => { load(); listSeasons().then(setSeasons); }, []);
 
@@ -236,7 +242,7 @@ export default function GamesHistory({ userId, onOpenGame, onOpenShifts, onEditG
   }
 
   const filteredGames = games.filter((g) => {
-    if (seasonFilter !== "all" && g.season !== seasonFilter) return false;
+    if (seasonFilter !== "all" && !inSeason(g as any)) return false;
     if (groupFilter !== "all" && !gameTypesForGroup(groupFilter).includes((g.game_type ?? "regular") as GameType)) return false;
     if (search.trim() && !g.opponent.toLowerCase().includes(search.trim().toLowerCase())) return false;
     return true;
