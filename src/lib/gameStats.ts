@@ -2110,10 +2110,16 @@ export async function seasonIdForName(name: string): Promise<string | null> {
   return (await seasonIdsByName).get(name) ?? null;
 }
 
-/** Narrows a games query to a season picked from listSeasons. */
-export async function whereSeason<Q extends { eq: (col: string, val: string) => Q }>(query: Q, seasonName: string): Promise<Q> {
+/**
+ * The column and value that put a games query in a season picked from
+ * listSeasons: ["season_id", id], or the old label before the backfill.
+ * Use as `const [col, val] = await seasonMatch(name); q = q.eq(col, val);`
+ * -- returned as a pair rather than taking the query, because an async
+ * function handed a Supabase query would run it (a query is awaitable).
+ */
+export async function seasonMatch(seasonName: string): Promise<["season_id" | "season", string]> {
   const id = await seasonIdForName(seasonName);
-  return id ? query.eq("season_id", id) : query.eq("season", seasonName);
+  return id ? ["season_id", id] : ["season", seasonName];
 }
 
 /** Whether a game (with season_id and season loaded) is in a season picked from listSeasons. */

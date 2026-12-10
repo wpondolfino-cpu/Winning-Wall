@@ -94,7 +94,7 @@ export default function GamesHistory({ userId, onOpenGame, onOpenShifts, onEditG
   // among real games in this list, so it defaults to games only.
   const [groupFilter, setGroupFilter] = useState<GameGroup | "all">("games");
   const [seasons, setSeasons] = useState<string[]>([]);
-  // The season filter matches on season_id (see whereSeason in gameStats).
+  // The season filter matches on season_id (see seasonMatch in gameStats).
   const [inSeason, setInSeason] = useState<(g: { season_id?: string | null; season?: string | null }) => boolean>(() => () => true);
   useEffect(() => {
     if (seasonFilter === "all") { setInSeason(() => () => true); return; }
