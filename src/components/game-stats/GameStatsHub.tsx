@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { finishGame, isGameFinal, computeFinalScore, reopenGame, endQuarter, reopenQuarter, nextOpenQuarter, syncQueue, listSavedReports, deleteSavedReport, listSeasons, gameFormat, periodsInPlay, periodLabel, halfLabel, addGamePeriod, removeLastPeriod, suggestedPeriodMinutes, addPeriodLabel, periodCount, overtimeCount, lengthsEditable, emptyRegulationPeriods, getGamePossessionsMerged, tidyGameOrder, clearGameTracking, countTracked, DEFAULT_GAME_FORMAT, type GameFormat, type GameType, type SavedReport, type Possession } from "../../lib/gameStats";
+import { finishGame, isGameFinal, computeFinalScore, reopenGame, endQuarter, reopenQuarter, nextOpenQuarter, syncQueue, listSavedReports, deleteSavedReport, listSeasons, gameFormat, periodsInPlay, periodLabel, addGamePeriod, removeLastPeriod, suggestedPeriodMinutes, addPeriodLabel, periodCount, overtimeCount, lengthsEditable, emptyRegulationPeriods, getGamePossessionsMerged, tidyGameOrder, clearGameTracking, countTracked, DEFAULT_GAME_FORMAT, type GameFormat, type GameType, type SavedReport, type Possession } from "../../lib/gameStats";
 import GamesHistory from "../coach/GamesHistory";
 import GameTracker from "../coach/GameTracker";
 import GameReport, { ReportScope } from "./GameReport";
@@ -44,6 +44,9 @@ type GamesView =
 
 type ReportsView = { mode: "history" } | { mode: "builder"; saved?: SavedReport };
 
+/** Which periods the game report covers: any set of them, or the whole game. */
+type ReportSel = { kind: "periods"; periods: number[] } | { kind: "game" };
+
 export default function GameStatsHub({ currentUserRole, userId, initialGameId, initialView }: Props) {
   const [topTab, setTopTab] = useState<"games" | "reports" | "lineups" | "players" | "goals">("games");
   // Opening straight into a game is what tapping a Schedule row means.
@@ -69,7 +72,7 @@ export default function GameStatsHub({ currentUserRole, userId, initialGameId, i
   const [trackedCount, setTrackedCount] = useState<number | null>(null);
   // Bumped after a clear so the tracker reloads from scratch.
   const [trackerNonce, setTrackerNonce] = useState(0);
-  const [reportSel, setReportSel] = useState<{ kind: "quarter"; quarter: number } | { kind: "half"; half: 1 | 2 } | { kind: "game" }>({ kind: "game" });
+  const [reportSel, setReportSel] = useState<ReportSel>({ kind: "game" });
 
   // Every view that shows one game needs its row loaded. "shifts" was
   // missing here, so opening shift entry straight from the games list left
@@ -98,7 +101,7 @@ export default function GameStatsHub({ currentUserRole, userId, initialGameId, i
         setRosterId(((data as any)?.roster_id as string | null) ?? null);
         // The full-game scope is hidden for practices, so a practice can't be
         // left sitting on it with no pill selected.
-        if ((((data as any)?.game_type) as GameType) === "practice") setReportSel({ kind: "quarter", quarter: 1 });
+        if ((((data as any)?.game_type) as GameType) === "practice") setReportSel({ kind: "periods", periods: [1] });
         setQuarter(nextOpenQuarter(closed, periodCount(fmt)));
         // Pick up where the game left off: the period of the last possession
         // entered, if it's still open (not just the first open period).
@@ -345,8 +348,8 @@ function GamesTab({
   trackedCount: number | null;
   startFinishing: (gameId: string) => void;
   handleFinish: (gameId: string) => void;
-  reportSel: { kind: "quarter"; quarter: number } | { kind: "half"; half: 1 | 2 } | { kind: "game" };
-  setReportSel: (s: { kind: "quarter"; quarter: number } | { kind: "half"; half: 1 | 2 } | { kind: "game" }) => void;
+  reportSel: ReportSel;
+  setReportSel: (s: ReportSel) => void;
 }) {
   const [clearOpen, setClearOpen] = useState(false);
   if (view.mode === "list") {
@@ -449,7 +452,7 @@ function GamesTab({
             </button>
           )}
           <button
-            onClick={() => { if (!confirmNavAway()) return; setReportSel({ kind: "quarter", quarter }); setView({ mode: "report", gameId: view.gameId, opponent: "" }); }}
+            onClick={() => { if (!confirmNavAway()) return; setReportSel({ kind: "periods", periods: [quarter] }); setView({ mode: "report", gameId: view.gameId, opponent: "" }); }}
             style={backBtn}
           >
             View report →
@@ -529,14 +532,41 @@ function GamesTab({
   }
 
   // view.mode === "report"
+  // Any mix of periods (Q2 + Q3, say). The shortcuts just set the mix;
+  // "2nd half" is regulation only and overtime is its own choice, so a
+  // double-OT game's second half isn't quietly twelve minutes longer.
+  const allPeriods = periodsInPlay(format);
+  const regulation = allPeriods.filter((p) => p <= format.regulation_periods);
+  const overtimes = allPeriods.filter((p) => p > format.regulation_periods);
+  const split = Math.ceil(format.regulation_periods / 2);
+  const firstHalf = regulation.filter((p) => p <= split);
+  const secondHalf = regulation.filter((p) => p > split);
+  const picked = reportSel.kind === "game" ? allPeriods : [...reportSel.periods].sort((a, b) => a - b);
+  const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const pick = (periods: number[]) => {
+    const sorted = [...new Set(periods)].sort((a, b) => a - b);
+    if (gameType !== "practice" && same(sorted, allPeriods)) setReportSel({ kind: "game" });
+    else setReportSel({ kind: "periods", periods: sorted });
+  };
+  // From the full game, a tap means "just this one"; after that taps add and remove.
+  const toggle = (q: number) => {
+    if (reportSel.kind === "game") { pick([q]); return; }
+    const next = picked.includes(q) ? picked.filter((x) => x !== q) : [...picked, q];
+    if (next.length) pick(next);
+  };
   const scope: ReportScope =
-    reportSel.kind === "quarter" ? { kind: "quarter", gameId: view.gameId, quarter: reportSel.quarter } :
-    reportSel.kind === "half" ? { kind: "half", gameId: view.gameId, half: reportSel.half } :
-    { kind: "game", gameId: view.gameId };
+    reportSel.kind === "game" ? { kind: "game", gameId: view.gameId } : { kind: "periods", gameId: view.gameId, periods: picked };
+  const isQuarters = format.period_format === "quarters";
   const title =
-    reportSel.kind === "quarter" ? periodLabel(format, reportSel.quarter) :
-    reportSel.kind === "half" ? halfLabel(format, reportSel.half) :
-    "Full game";
+    reportSel.kind === "game" ? "Full game" :
+    isQuarters && same(picked, firstHalf) ? `1st half (${firstHalf.map((p) => periodLabel(format, p)).join("-")})` :
+    isQuarters && same(picked, secondHalf) ? `2nd half (${secondHalf.map((p) => periodLabel(format, p)).join("-")})` :
+    isQuarters && overtimes.length && same(picked, [...secondHalf, ...overtimes]) ? `2nd half + OT (${[...secondHalf, ...overtimes].map((p) => periodLabel(format, p)).join("-")})` :
+    picked.map((p) => periodLabel(format, p)).join(" + ");
+  const shortcut = (label: string, periods: number[]) => (
+    <button key={label} onClick={() => pick(periods)}
+      style={{ ...pillBtn(reportSel.kind !== "game" ? same(picked, periods) : same(allPeriods, periods)), fontSize: 12, padding: "4px 10px" }}>{label}</button>
+  );
 
   return (
     <div>
@@ -547,20 +577,21 @@ function GamesTab({
         )}
         <button onClick={() => setView({ mode: "shifts", gameId: view.gameId })} style={backBtn}>Shifts</button>
       </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-        {periodsInPlay(format).map((q) => (
-          <button key={q} onClick={() => setReportSel({ kind: "quarter", quarter: q })} style={pillBtn(reportSel.kind === "quarter" && reportSel.quarter === q)}>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+        {allPeriods.map((q) => (
+          <button key={q} onClick={() => toggle(q)} style={pillBtn(reportSel.kind === "periods" && picked.includes(q))}
+            title={reportSel.kind === "game" ? `Just ${periodLabel(format, q)}` : picked.includes(q) ? `Take ${periodLabel(format, q)} out` : `Add ${periodLabel(format, q)}`}>
             {periodLabel(format, q)}
           </button>
         ))}
-        {format.period_format === "quarters" && (
-          <>
-            <button onClick={() => setReportSel({ kind: "half", half: 1 })} style={pillBtn(reportSel.kind === "half" && reportSel.half === 1)}>Halftime</button>
-            <button onClick={() => setReportSel({ kind: "half", half: 2 })} style={pillBtn(reportSel.kind === "half" && reportSel.half === 2)}>2nd half</button>
-          </>
-        )}
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 10, fontSize: 12, color: "var(--muted)" }}>
+        <span>Tap periods to combine them, or:</span>
+        {isQuarters && firstHalf.length > 0 && shortcut("1st half", firstHalf)}
+        {isQuarters && secondHalf.length > 0 && shortcut("2nd half", secondHalf)}
+        {isQuarters && overtimes.length > 0 && shortcut("2nd half + OT", [...secondHalf, ...overtimes])}
         {gameType !== "practice" && (
-          <button onClick={() => setReportSel({ kind: "game" })} style={pillBtn(reportSel.kind === "game")}>Full game</button>
+          <button onClick={() => setReportSel({ kind: "game" })} style={{ ...pillBtn(reportSel.kind === "game"), fontSize: 12, padding: "4px 10px" }}>Full game</button>
         )}
       </div>
       <ReportWithPlayers gameId={view.gameId} canManage={true}>
