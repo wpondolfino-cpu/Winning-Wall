@@ -45,6 +45,8 @@ import {
   resolveStatOrder,
   gameFormat,
   halfPeriods,
+  periodsInPlay,
+  periodLabel,
   qualityShotStatus,
   gameTypesForGroup,
   seasonMatch,
@@ -64,6 +66,8 @@ export type ReportScope =
   | { kind: "quarter"; gameId: string; quarter: number }
   | { kind: "half"; gameId: string; half: 1 | 2 }
   | { kind: "game"; gameId: string }
+  /** Any mix of one game's periods -- Q2 + Q3, say. */
+  | { kind: "periods"; gameId: string; periods: number[] }
   | { kind: "season"; season: string; result?: "win" | "loss"; gameGroup?: GameGroup };
 
 // Three tiers, not two. "full" is the end-of-game / season report;
@@ -86,6 +90,7 @@ export default function GameReport({ scope, title, variant = "full", canManage =
   const [statOrder, setStatOrder] = useState<StatDef[]>([]);
   const [opponentName, setOpponentName] = useState<string | undefined>(undefined);
   const [isPractice, setIsPractice] = useState(false);
+  const [boxScore, setBoxScore] = useState<BoxScore | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => { load(); }, [JSON.stringify(scope)]);
@@ -106,18 +111,29 @@ export default function GameReport({ scope, title, variant = "full", canManage =
     // to exactly one game. The same fetch supplies the period format,
     // which the half scope needs below.
     let fmt = gameFormat(null);
-    if (scope.kind === "quarter" || scope.kind === "half" || scope.kind === "game") {
-      const { data: game } = await supabase
-        .from("games")
-        .select("opponent, game_type, period_format, regulation_periods, period_lengths, ot_minutes")
-        .eq("id", scope.gameId)
-        .maybeSingle();
+    if (scope.kind === "quarter" || scope.kind === "half" || scope.kind === "game" || scope.kind === "periods") {
+      const [{ data: game }, { data: scoring }] = await Promise.all([
+        supabase
+          .from("games")
+          .select("opponent, game_type, period_format, regulation_periods, period_lengths, ot_minutes, final_score_us, final_score_them")
+          .eq("id", scope.gameId)
+          .maybeSingle(),
+        // Every period's points for the box score line, whichever periods the report covers.
+        supabase.from("possessions").select("quarter, team, points").eq("game_id", scope.gameId),
+      ]);
       setOpponentName((game as any)?.opponent ?? undefined);
       setIsPractice((game as any)?.game_type === "practice");
       fmt = gameFormat(game as any);
+      const shown =
+        scope.kind === "game" ? null :
+        scope.kind === "quarter" ? [scope.quarter] :
+        scope.kind === "half" ? halfPeriods(fmt, scope.half) : scope.periods;
+      setBoxScore(buildBoxScore(fmt, (scoring ?? []) as { quarter: number; team: string; points: number | null }[], shown,
+        (game as any)?.final_score_us ?? null, (game as any)?.final_score_them ?? null));
     } else {
       setOpponentName(undefined);
       setIsPractice(false);
+      setBoxScore(null);
     }
 
     let query = supabase.from("possessions").select("*");
@@ -128,6 +144,7 @@ export default function GameReport({ scope, title, variant = "full", canManage =
     // game's "Halftime" report used to match [1,2] and return everything.
     if (scope.kind === "half") query = query.eq("game_id", scope.gameId).in("quarter", halfPeriods(fmt, scope.half));
     if (scope.kind === "game") query = query.eq("game_id", scope.gameId);
+    if (scope.kind === "periods") query = query.eq("game_id", scope.gameId).in("quarter", scope.periods.length ? scope.periods : [-1]);
     if (scope.kind === "season") {
       // Defaults to the "games" group -- real competition only. Without
       // this, a tracked scrimmage or practice would land in season
@@ -164,9 +181,86 @@ export default function GameReport({ scope, title, variant = "full", canManage =
       {canManage && scope.kind === "game" && variant !== "in_game" && possessions.length > 0 && (
         <ReviewQuizButton gameId={scope.gameId} />
       )}
-      <ReportBody possessions={possessions} playCalls={playCalls} goals={goals} title={title} statOrder={statOrder} variant={variant} opponentName={opponentName} isPractice={isPractice} canManage={canManage} />
+      <ReportBody possessions={possessions} playCalls={playCalls} goals={goals} title={title} statOrder={statOrder} variant={variant} opponentName={opponentName} isPractice={isPractice} canManage={canManage} boxScore={boxScore} />
     </>
   );
+}
+
+/** One game's score by period, for the line across the top of its report. */
+export interface BoxScore {
+  periods: { period: number; label: string; us: number; them: number }[];
+  finalUs: number;
+  finalThem: number;
+  /** The periods this report covers, or null for the whole game. */
+  shown: number[] | null;
+  /** The final entered on the game, when it differs from the tracked one. */
+  entered: { us: number; them: number } | null;
+}
+
+function buildBoxScore(
+  fmt: ReturnType<typeof gameFormat>,
+  rows: { quarter: number; team: string; points: number | null }[],
+  shown: number[] | null,
+  enteredUs: number | null, enteredThem: number | null,
+): BoxScore {
+  // Every regulation period, plus any overtime that was played or tracked.
+  const played = new Set<number>(periodsInPlay(fmt));
+  rows.forEach((r) => played.add(r.quarter));
+  const periods = [...played].sort((a, b) => a - b).map((p) => {
+    const inP = rows.filter((r) => r.quarter === p);
+    const sum = (team: string) => inP.filter((r) => r.team === team).reduce((s, r) => s + (r.points ?? 0), 0);
+    return { period: p, label: periodLabel(fmt, p), us: sum("us"), them: sum("opponent") };
+  });
+  const finalUs = periods.reduce((s, p) => s + p.us, 0);
+  const finalThem = periods.reduce((s, p) => s + p.them, 0);
+  const entered = enteredUs != null && enteredThem != null && (enteredUs !== finalUs || enteredThem !== finalThem)
+    ? { us: enteredUs, them: enteredThem } : null;
+  return { periods, finalUs, finalThem, shown, entered };
+}
+
+/** The box score line: each period's points and the final, the periods this report covers highlighted. */
+function BoxScoreLine({ box, opponentName }: { box: BoxScore; opponentName?: string }) {
+  const on = (p: number) => box.shown == null || box.shown.includes(p);
+  const hl = (p: number): CSSProperties => (box.shown != null && on(p) ? { background: "var(--accent-soft, rgba(58,95,208,0.12))" } : {});
+  const cell: CSSProperties = { textAlign: "center", padding: "4px 6px", fontVariantNumeric: "tabular-nums" };
+  const row = (name: string, key: "us" | "them", final: number) => (
+    <tr>
+      <td style={{ padding: "4px 8px 4px 0", fontWeight: 600, whiteSpace: "nowrap", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>{name}</td>
+      {box.periods.map((p) => (
+        <td key={p.period} style={{ ...cell, ...hl(p.period), color: on(p.period) ? "var(--text)" : "var(--muted)" }}>{p[key]}</td>
+      ))}
+      <td style={{ ...cell, fontWeight: 700, borderLeft: "1px solid var(--border)" }}>{final}</td>
+    </tr>
+  );
+  return (
+    <div style={{ overflowX: "auto", marginBottom: 14 }}>
+      <table style={{ borderCollapse: "collapse", fontSize: 13, minWidth: 280 }}>
+        <thead>
+          <tr style={{ color: "var(--muted)", fontSize: 12 }}>
+            <th />
+            {box.periods.map((p) => <th key={p.period} style={{ ...cell, fontWeight: 500, ...hl(p.period) }}>{p.label}</th>)}
+            <th style={{ ...cell, fontWeight: 600, borderLeft: "1px solid var(--border)" }}>Final</th>
+          </tr>
+        </thead>
+        <tbody>
+          {row("Us", "us", box.finalUs)}
+          {row(opponentName ?? "Opponent", "them", box.finalThem)}
+        </tbody>
+      </table>
+      {box.entered && (
+        <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
+          Tracked {box.finalUs}–{box.finalThem}; the final entered on the game is {box.entered.us}–{box.entered.them}. A possession may be missing.
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Box score as text lines, for Copy as text. */
+function boxScoreText(box: BoxScore, opponentName?: string): string[] {
+  const head = ["", ...box.periods.map((p) => p.label), "Final"].join(" | ");
+  const line = (name: string, key: "us" | "them", final: number) => [name, ...box.periods.map((p) => String(p[key])), String(final)].join(" | ");
+  return [head, line("Us", "us", box.finalUs), line(opponentName ?? "Opponent", "them", box.finalThem)];
 }
 
 /**
@@ -231,6 +325,7 @@ export function ReportBody({
   isPractice,
   canManage = false,
   sections = null,
+  boxScore = null,
 }: {
   possessions: Possession[];
   playCalls: PlayCall[];
@@ -243,6 +338,8 @@ export function ReportBody({
   canManage?: boolean;
   /** Report builder "Show" filter. null / empty = every section. */
   sections?: StatSection[] | null;
+  /** One game's score by period; shown across the top when given. */
+  boxScore?: BoxScore | null;
 }) {
   const visible = statOrder.filter((s) => {
     if (!statInSections(s.key, sections)) return false;
@@ -345,9 +442,12 @@ export function ReportBody({
             oppRows={oppRows}
             shotQuality={shotQuality} shotQualityAgainst={shotQualityAgainst}
             streaks={streaks}
+            boxScore={boxScore}
           />
         </div>
       </div>
+
+      {boxScore && <BoxScoreLine box={boxScore} opponentName={opponentName} />}
 
       <PairedStatRows usRows={usRows} oppRows={oppRows} opponentName={opponentName} variant={variant} />
 
@@ -843,6 +943,7 @@ function CopyReportButton({
   oppRows,
   shotQuality,
   streaks,
+  boxScore = null,
 }: {
   title: string;
   opponentName?: string;
@@ -852,6 +953,7 @@ function CopyReportButton({
   shotQuality: ReturnType<typeof computeShotQuality>;
   shotQualityAgainst: ReturnType<typeof computeShotQuality>;
   streaks: ReturnType<typeof computeStreaks>;
+  boxScore?: BoxScore | null;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -859,6 +961,7 @@ function CopyReportButton({
     const lines: string[] = [];
     lines.push(opponentName ? (isPractice ? `${title} - ${opponentName}` : `${title} - Us vs. ${opponentName}`) : title);
     lines.push("");
+    if (boxScore) { lines.push(...boxScoreText(boxScore, opponentName)); lines.push(""); }
     lines.push(`Stat | Us | ${opponentName ?? "Opponent"}`);
     usRows.forEach((us, i) => {
       const opp = oppRows[i];
