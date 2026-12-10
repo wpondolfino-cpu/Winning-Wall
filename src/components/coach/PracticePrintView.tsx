@@ -5,7 +5,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, type ReactNode, type ReactElement } from "react";
 import { createPortal } from "react-dom";
-import { groupLetter, getPracticePrintData, PrintPractice } from "../../lib/practicePlanner";
+import { groupLetter, getPracticePrintData, stationMinutes, PrintPractice } from "../../lib/practicePlanner";
 import PracticeOnePage from "./PracticeOnePage";
 import DrillDiagram from "../plays/DrillDiagram";
 
@@ -191,7 +191,7 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
       splitStations.every(st => norm(teamsFor(st, g.label)) === norm(teamsFor(splitStations[0], g.label))));
     const perStation = splitStations.length > 0 && !shared;
 
-    const mins = Math.round(b.duration_minutes / Math.max(1, rot.grid.length));
+    const mins = stationMinutes(b);
     const waiting = rot.groups.slice(n).map(g => letterOf(g.label));
     // Starting letters; a station with no group of its own in round 1 shows a dash.
     const seen = new Set<string>();
@@ -224,7 +224,7 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
           <td style={cell}>
             {si === 0 && <>
               <div style={{ fontWeight: 700 }}>{timeRange(b)}</div>
-              <div style={{ fontSize: 10.5, color: "#555" }}>{mins} min each</div>
+              {mins.each != null && <div style={{ fontSize: 10.5, color: "#555" }}>{mins.each} min each</div>}
             </>}
           </td>
           <td style={cell}>
@@ -233,6 +233,7 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
             <span style={{ color: "#555", minWidth: 12, flexShrink: 0 }}>{si + 1}</span>
             <div>
               {st.title}{st.film ? " 🎥" : ""}
+              {mins.each == null && mins.per[si] != null && <span style={{ fontSize: 10.5, color: "#666" }}> ({mins.per[si]} min)</span>}
               {extraLabel(d?.label) && <div style={{ fontSize: 10.5, color: "#666" }}>{extraLabel(d?.label)}</div>}
               {st.ruleText !== "keep together" && <div style={{ fontSize: 10.5, color: "#666" }}>{st.ruleText}</div>}
             </div>

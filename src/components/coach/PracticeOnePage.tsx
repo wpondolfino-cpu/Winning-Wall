@@ -18,7 +18,7 @@
 //    still won't fit, onOverflow says so and the page simply runs on.
 
 import { useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
-import { groupLetter, type PrintPractice, type PrintBlock } from "../../lib/practicePlanner";
+import { groupLetter, stationMinutes, type PrintPractice, type PrintBlock } from "../../lib/practicePlanner";
 
 const SPLITS = [52, 56, 60, 64, 68];
 // 10.5pt down to 8pt, in px (1pt = 4/3px): a light practice prints
@@ -252,7 +252,7 @@ export default function PracticeOnePage({ practice: p, pageW, pageH, formatDate,
   const timeCell = (b: PrintBlock, rows: number) => (
     <td rowSpan={rows} style={{ ...cell, fontSize: "0.78em", fontWeight: 700, lineHeight: 1.25, whiteSpace: "nowrap" }}>
       <span style={{ whiteSpace: "nowrap" }}>{shortRange(b.start, b.end)}</span>
-      {b.rotation && <div style={{ fontWeight: 400, color: muted }}>{Math.round(b.duration_minutes / Math.max(1, b.rotation.grid.length))} min each</div>}
+      {b.rotation && stationMinutes(b).each != null && <div style={{ fontWeight: 400, color: muted }}>{stationMinutes(b).each} min each</div>}
       {b.water_break && <div style={{ color: "#1f6fb2" }}>💧 Water</div>}
     </td>
   );
@@ -276,6 +276,7 @@ export default function PracticeOnePage({ practice: p, pageW, pageH, formatDate,
                 <span style={{ color: muted }}>{si + 1}</span>
                 <div>
                   <span style={{ fontWeight: 700 }}>{st.title}</span>{st.film ? " 🎥" : ""}
+                  {stationMinutes(b).each == null && stationMinutes(b).per[si] != null && <span style={{ color: muted }}> · {stationMinutes(b).per[si]} min</span>}
                   {(st.ruleText !== "keep together" || extraLabel(d?.label)) && (
                     <div style={sub}>{[st.ruleText !== "keep together" ? st.ruleText : "", extraLabel(d?.label)].filter(Boolean).join(" · ")}</div>
                   )}

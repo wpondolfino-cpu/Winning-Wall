@@ -2917,6 +2917,28 @@ export interface PrintBlock {
   /** Set only when this block's stations rotate. */
   rotation?: PrintRotation;
 }
+/**
+ * A rotating block's station minutes, as set on each drill in the
+ * designer. `each` is the shared time when every station has the same
+ * minutes ("5 min each"); otherwise null, and `per` gives each station
+ * its own. Leftover block time (a buffer) is left as is, never spread.
+ */
+export function stationMinutes(b: PrintBlock): { each: number | null; per: (number | null)[] } {
+  const n = b.rotation?.stations.length ?? 0;
+  const drills = b.segments[0]?.drills ?? [];
+  const per = Array.from({ length: n }, (_, i) => {
+    const m = drills[i]?.duration_minutes;
+    return typeof m === "number" && m > 0 ? m : null;
+  });
+  const set = per.filter((m): m is number => m != null);
+  if (set.length === 0) {
+    // No drill minutes saved: share the block out across the rounds.
+    const each = Math.round(b.duration_minutes / Math.max(1, b.rotation?.grid.length ?? 1));
+    return { each, per: per.map(() => each) };
+  }
+  return { each: set.length === n && set.every(m => m === set[0]) ? set[0] : null, per };
+}
+
 export interface PrintPractice {
   id: string; practice_date: string; start_time: string; rosterNames: string[]; blocks: PrintBlock[];
   /** "Varsity 3:00 PM · JV 3:30–5:00 PM" when teams have their own times (SQL 231). */
