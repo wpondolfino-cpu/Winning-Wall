@@ -103,12 +103,14 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel, fixedPlay, s
   async function save() {
     if (!drafts) return;
     const d = drafts;
-    if (ownType) {
-      const q = d[0];
+    // Every question with answer choices: written, two answers, one marked.
+    for (const [i, q] of d.entries()) {
+      const part = d.length > 1 ? ` (part ${i + 1})` : "";
+      if (!q.prompt.trim()) { setError(`Write the question${part}.`); return; }
+      if (q.qtype === "tap_place") continue;
       const opts = q.options.map(o => o.trim());
-      if (!q.prompt.trim()) { setError("Write the question."); return; }
-      if (opts.filter(Boolean).length < 2) { setError("Give it at least two answers."); return; }
-      if (!opts[q.correctIndex]) { setError("Mark which answer is correct."); return; }
+      if (opts.filter(Boolean).length < 2) { setError(`Give it at least two answers${part}.`); return; }
+      if (!opts[q.correctIndex]) { setError(`Mark which answer is correct${part}.`); return; }
     }
     setSaving(true); setError(null);
     try { await onAdd(d.map(x => ({ ...x, prompt: x.prompt.trim() }))); }
@@ -245,15 +247,22 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel, fixedPlay, s
               <input value={d.prompt} onChange={e => editDraft(i, { prompt: e.target.value })}
                 placeholder={ownType ? "e.g. If his man goes under, what should the 2 do?" : ""}
                 style={{ ...inputStyle, width: "100%", marginBottom: 8 }} />
-              {ownType ? (
+              {d.qtype !== "tap_place" ? (
                 <>
-                  <div style={label}>Answers — tap the circle on the right one</div>
+                  <div style={label}>Answers — tap the circle on the right one{!ownType ? " (filled in from the drawing; change any of them)" : ""}</div>
                   {d.options.map((o, j) => (
                     <div key={j} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
-                      <input type="radio" name="own-correct" checked={d.correctIndex === j} onChange={() => editDraft(i, { correctIndex: j })}
+                      <input type="radio" name={`correct-${i}`} checked={d.correctIndex === j} onChange={() => editDraft(i, { correctIndex: j })}
                         aria-label={`Answer ${j + 1} is correct`} style={{ width: 18, height: 18, accentColor: "#28b450" }} />
                       <input value={o} onChange={e => editDraft(i, { options: d.options.map((x, k) => (k === j ? e.target.value : x)) })}
                         placeholder={`Answer ${j + 1}`} style={{ ...inputStyle, flex: 1 }} />
+                      {d.options.length > 2 && (
+                        <button type="button" aria-label={`Remove answer ${j + 1}`} style={smallBtn}
+                          onClick={() => editDraft(i, {
+                            options: d.options.filter((_, k) => k !== j),
+                            correctIndex: d.correctIndex === j ? 0 : d.correctIndex > j ? d.correctIndex - 1 : d.correctIndex,
+                          })}>✕</button>
+                      )}
                     </div>
                   ))}
                   {d.options.length < 5 && (
@@ -281,7 +290,7 @@ export default function PlayQuestionPicker({ quiz, onAdd, onCancel, fixedPlay, s
               This player is linked to a real player, so it goes only to them ("You're the …").
             </div>
           )}
-          {!ownType && <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>Wording and explanation can change; the right answer comes from the play.</div>}
+          {drafts.some(d => d.qtype === "tap_place") && <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>The right spot comes from the drawing: where the player ends up after this step.</div>}
         </>
       )}
 
