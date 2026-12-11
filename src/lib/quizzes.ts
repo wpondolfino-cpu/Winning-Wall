@@ -35,6 +35,8 @@ export interface Quiz {
   status: QuizStatus;
   feedback_mode: FeedbackMode;
   allow_retakes: boolean;
+  /** Every attempt, the first too, gets its own question order (SQL 235). */
+  shuffle_questions?: boolean;
   time_limit_seconds: number | null;
   show_time_to_coaches: boolean;
   roster_ids: string[];            // the teams "everyone" means (162)
@@ -51,7 +53,7 @@ export interface Quiz {
   updated_at: string;
 }
 
-export type QuizSettings = Pick<Quiz, "feedback_mode" | "allow_retakes" | "time_limit_seconds" | "show_time_to_coaches"
+export type QuizSettings = Pick<Quiz, "feedback_mode" | "allow_retakes" | "shuffle_questions" | "time_limit_seconds" | "show_time_to_coaches"
   | "title" | "roster_ids" | "due_at" | "play_settings" | "tap_tolerance">;
 
 export type QuizKind = "scout" | "plays" | "review" | "standalone";
@@ -86,6 +88,13 @@ export interface TapPoint { x: number; y: number; }
 export interface PlayQuizSettings {
   types: Partial<Record<PlayQType, number>>;   // type -> questions per play (0/absent = off)
   maxQuestions: number;
+  /**
+   * Only questions about these positions (the numbers as drawn), by play id.
+   * Missing or empty = every position. Set by a player's Quiz myself; coach
+   * quizzes never set it. "Fill in the read" isn't about one position, so a
+   * play with positions picked skips it.
+   */
+  positionsByPlay?: Record<string, number[]>;
 }
 
 /**
@@ -682,6 +691,7 @@ export async function createDraftForSheet(scoutSheetId: string): Promise<string>
     version: (existing[0]?.version ?? 0) + 1,
     feedback_mode: previous?.feedback_mode ?? "end",
     allow_retakes: previous?.allow_retakes ?? false,
+    ...(previous?.shuffle_questions ? { shuffle_questions: true } : {}),
     time_limit_seconds: previous?.time_limit_seconds ?? null,
     show_time_to_coaches: previous?.show_time_to_coaches ?? false,
     roster_ids: gameRoster ? [gameRoster] : (previous?.roster_ids ?? []),
@@ -888,6 +898,8 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
   for (const play of plays) {
     const frames = play.data?.frames ?? [];
     const template = play.court_template;
+    const onlyPos = settings.positionsByPlay?.[play.id];
+    const posOk = (num: number) => !onlyPos || !onlyPos.length || onlyPos.includes(num);
 
     // ── What happens next: one player's first action on a step ──
     if (per.what_next) {
@@ -898,7 +910,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
           const mine = f.actions
             .filter(a => a.sourcePlayerId === p.id)
             .sort((a, b) => (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0));
-          if (mine.length && ACTION_WORD[mine[0].type]) pool.push({ i, num: p.num, id: p.id, action: mine[0], many: mine.length > 1 });
+          if (mine.length && ACTION_WORD[mine[0].type] && posOk(p.num)) pool.push({ i, num: p.num, id: p.id, action: mine[0], many: mine.length > 1 });
         }
       });
       for (const c of pickN(pool, per.what_next)) {
@@ -922,7 +934,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
       frames.forEach((f, i) => {
         const after = deriveNextFrame(f);
         for (const p of f.players) {
-          if (!p.id) continue;
+          if (!p.id || !posOk(p.num)) continue;
           const mine = f.actions.filter(a => a.sourcePlayerId === p.id && ["move", "dribble", "screen"].includes(a.type));
           if (!mine.length) continue;
           const end = after.players.find(q => q.id === p.id);
@@ -955,7 +967,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
     }
 
     // ── Fill in the read: a blank from the step's coaching note ──
-    if (per.fill_read) {
+    if (per.fill_read && !(onlyPos && onlyPos.length)) {
       const pool: { i: number; term: string; sentence: string; bracketed: boolean }[] = [];
       frames.forEach((f, i) => {
         if (!f.note?.trim()) return;
@@ -988,7 +1000,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
       frames.forEach((f, i) => {
         const after = deriveNextFrame(f);
         for (const p of f.players) {
-          if (!p.id) continue;
+          if (!p.id || !posOk(p.num)) continue;
           const mine = f.actions.filter(a => a.sourcePlayerId === p.id).sort((a, b) => (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0));
           const first = mine[0];
           if (!first || !ACTION_WORD[first.type]) continue;
@@ -1057,7 +1069,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
           if (!givesBall(a.type) || a.keep || !a.sourcePlayerId || !a.targetPlayerId) continue;
           const from = f.players.find(p => p.id === a.sourcePlayerId);
           const to = f.players.find(p => p.id === a.targetPlayerId);
-          if (!from || !to) continue;
+          if (!from || !to || !posOk(from.num)) continue;
           const others = f.players.filter(p => p.id !== from.id && p.id !== to.id).map(p => p.num);
           if (others.length >= 1) pool.push({ i, from: from.num, fromId: from.id!, to: to.num, others, type: a.type });
         }
@@ -1205,11 +1217,15 @@ function buildChosenQuestionFrom(type: PickType, play: Play, stepIdx: number | n
 
   if (type === "name_play") {
     const mine = playSignature(play);
-    const wrong = pickN([...new Set(otherPlays.filter(o => o.id !== play.id && o.title?.trim() && playSignature(o) !== mine
+    // Unnamed drafts make poor wrong answers ("Untitled draft 10/20").
+    const unnamed = (t: string) => /^untitled draft\b/i.test(t.trim()) || /^diagram$/i.test(t.trim());
+    const wrong = pickN([...new Set(otherPlays.filter(o => o.id !== play.id && o.title?.trim() && !unnamed(o.title) && playSignature(o) !== mine
       && o.title.trim().toLowerCase() !== play.title.trim().toLowerCase()).map(o => o.title.trim()))], 3);
     if (wrong.length < 2) throw new Error("Name that play needs at least 2 other plays (that look different) for wrong answers.");
-    return [{ ...base, assigneeIds: [], prompt: "Which play was that?", options: [play.title.trim(), ...wrong], correctIndex: 0,
-      explanation: `That's ${play.title.trim()}.`, qtype: "name_play",
+    // A diagram drawn in the quiz with no name: the coach types the right
+    // answer in Review. No canned "That's ..." explanation either.
+    return [{ ...base, assigneeIds: [], prompt: "Which play was that?", options: [unnamed(play.title) ? "" : play.title.trim(), ...wrong], correctIndex: 0,
+      explanation: null, qtype: "name_play",
       visual: { court_template: template, frames: frames.map(fr => ({ ...cleanStep(fr), label: undefined, texts: [], drawings: [] })), hide_after: true, caption: null },
       reveal: null }];
   }
@@ -1381,6 +1397,8 @@ export async function regeneratePlayQuiz(quizId: string): Promise<string> {
     const { data: kept } = await supabase.from("quiz_questions").select("id").eq("quiz_id", quizId).order("sort_order");
     await Promise.all(((kept ?? []) as any[]).map((r, i) => supabase.from("quiz_questions").update({ sort_order: built.length + i }).eq("id", r.id)));
     await addQuestions(quizId, built, 0);
+    // So "plays added since this quiz was built" knows it's up to date.
+    if (quiz.playbook_id) await supabase.from("quizzes").update({ source_play_ids: plays.map(p => p.id) }).eq("id", quizId);
     return quizId;
   }
 
@@ -1394,6 +1412,7 @@ export async function regeneratePlayQuiz(quizId: string): Promise<string> {
     playbook_id: quiz.playbook_id, source_play_ids: quiz.playbook_id ? plays.map(p => p.id) : quiz.source_play_ids,
     play_settings: settings, version: quiz.version + 1, replaces_quiz_id: quiz.id,
     feedback_mode: quiz.feedback_mode, allow_retakes: quiz.allow_retakes,
+    ...(quiz.shuffle_questions ? { shuffle_questions: true } : {}),
     time_limit_seconds: quiz.time_limit_seconds, show_time_to_coaches: quiz.show_time_to_coaches,
     created_by: user?.id ?? null,
   }).select("id").single();
@@ -1703,7 +1722,7 @@ export async function diagramAsPlay(q: QuizQuestion): Promise<Play | null> {
 
 export async function updateQuizSettings(quizId: string, patch: Partial<QuizSettings>) {
   const { error } = await supabase.from("quizzes").update(patch).eq("id", quizId);
-  if (error) throw error;
+  if (error) throw /shuffle_questions/.test(error.message) ? new Error("Run SQL 235 first, then try again.") : error;
 }
 
 export async function publishQuiz(quizId: string) {
@@ -2129,3 +2148,92 @@ export const getReviewDeckCount = () => rpc<number>("review_deck_count").then(n 
 export const getReviewDeckNext = (excludeId?: string | null) => rpc<DeckQuestion>("review_deck_next", { p_exclude: excludeId ?? null });
 export const answerReviewDeck = (questionId: string, optionId: string) =>
   rpc<DeckAnswer>("review_deck_answer", { p_question: questionId, p_option: optionId });
+
+
+// ── Quiz myself: a player's own practice quiz ──────────────────
+//
+// Built and graded on the player's device from plays they can already
+// open in their assigned playbooks. Nothing is saved anywhere: no quiz,
+// no attempt, no score, no points, no review deck. Coaches never see it.
+
+/** Question types a self quiz uses, per play. Name that play is its own switch. */
+const SELF_QUIZ_TYPES: Partial<Record<PlayQType, number>> = { what_next: 2, tap_place: 2, who_ball: 2, two_part: 1, fill_read: 1 };
+
+export interface SelfQuizResult {
+  drafts: QuestionDraft[];
+  /** Picked plays that had nothing to ask for the positions picked. */
+  emptyPlays: string[];
+}
+
+/**
+ * A player's own quiz from the plays and positions they picked.
+ * `count` null = every question the picks allow.
+ */
+export function buildSelfQuiz(
+  plays: Play[],
+  positionsByPlay: Record<string, number[]>,
+  opts: { count: number | null; namePlay: boolean; /** Other plays they can see: wrong answers for Name that play only. */ otherPlays?: Play[] },
+): SelfQuizResult {
+  const pickedIds = new Set(plays.map(p => p.id));
+  const extra = (opts.otherPlays ?? []).filter(p => !pickedIds.has(p.id));
+  // No "You're the 2": in a self quiz the player picked the positions,
+  // whoever the play was drawn for. Clearing the links keeps it "the 2".
+  const unlinked = [...plays, ...(opts.namePlay ? extra : [])].map(p => ({
+    ...p,
+    data: { ...p.data, frames: (p.data?.frames ?? []).map(f => ({ ...f, players: f.players.map(pl => ({ ...pl, profile_id: null })) })) },
+  })) as Play[];
+  const types = { ...SELF_QUIZ_TYPES, ...(opts.namePlay ? { name_play: 1 } : {}) };
+  const all = buildPlayQuestions(unlinked, { types, maxQuestions: 0, positionsByPlay })
+    .filter(d => pickedIds.has((d.family ?? "").replace(/^play:/, "")));
+  const has = new Set(all.map(d => d.family));
+  const emptyPlays = plays.filter(p => !has.has(`play:${p.id}`)).map(p => p.title?.trim() || "Untitled play");
+  const capped = opts.count ? buildCap(all, opts.count) : shuffleUnits(all);
+  return { drafts: capped.map(d => ({ ...d, assigneeIds: [] })), emptyPlays };
+}
+
+/** Random order, two-part questions kept together, part 1 first. */
+function shuffleUnits(drafts: QuestionDraft[]): QuestionDraft[] {
+  const units: QuestionDraft[][] = [];
+  const byGroup = new Map<string, QuestionDraft[]>();
+  for (const d of drafts) {
+    if (d.groupId) {
+      const g = byGroup.get(d.groupId);
+      if (g) g.push(d); else { const ng = [d]; byGroup.set(d.groupId, ng); units.push(ng); }
+    } else units.push([d]);
+  }
+  return shuffle(units).flatMap(u => [...u].sort((a, b) => (a.groupPart ?? 0) - (b.groupPart ?? 0)));
+}
+
+/** Up to `max` questions in random order, never splitting a two-part question. */
+function buildCap(drafts: QuestionDraft[], max: number): QuestionDraft[] {
+  const out: QuestionDraft[] = [];
+  const order = shuffleUnits(drafts);
+  for (let i = 0; i < order.length && out.length < max; ) {
+    const unit = order[i].groupId ? order.filter((d, j) => j >= i && d.groupId === order[i].groupId) : [order[i]];
+    if (out.length + unit.length <= max) out.push(...unit);
+    i += unit.length;
+  }
+  return out;
+}
+
+/**
+ * Drafts as an in-memory quiz the preview player can run: the answers are
+ * right there, which is fine -- they come from plays this player can open.
+ */
+export function draftsToBundle(drafts: QuestionDraft[], title: string): QuizBundle {
+  const quizId = `self-${crypto.randomUUID()}`;
+  const questions: QuizQuestion[] = drafts.map((d, i) => {
+    const options: QuizOption[] = d.qtype === "tap_place" ? [] : d.options.map((label, j) => ({ id: `${i}-${j}`, label, sort_order: j }));
+    return {
+      id: `${quizId}-${i}`, quiz_id: quizId, sort_order: i, prompt: d.prompt, source: d.source, family: d.family,
+      options, correct_option_id: d.qtype === "tap_place" ? null : options[d.correctIndex]?.id ?? null,
+      explanation: d.explanation, assignee_ids: [], qtype: d.qtype ?? null, visual: d.visual ?? null, reveal: d.reveal ?? null,
+      correct_point: d.correctPoint ?? null, group_id: d.groupId ?? null, group_part: d.groupPart ?? null, diagram: null,
+    };
+  });
+  const quiz = {
+    id: quizId, title, status: "published", feedback_mode: "immediate", time_limit_seconds: null,
+    tap_tolerance: "normal", allow_retakes: true, shuffle_questions: false, version: 1,
+  } as unknown as Quiz;
+  return { quiz, questions };
+}

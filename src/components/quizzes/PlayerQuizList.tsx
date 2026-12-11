@@ -10,6 +10,7 @@ import { formatDateOnly } from "../../lib/schedule";
 import QuizTaker from "./QuizTaker";
 import QuizAttemptReview from "./QuizAttemptReview";
 import ReviewDeck from "./ReviewDeck";
+import SelfQuizBuilder from "./SelfQuizBuilder";
 import { card, pill, primaryBtn, secondaryBtn, sectionTitle } from "./quizStyles";
 
 interface Props {
@@ -37,6 +38,8 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   const [taking, setTaking] = useState<MyQuiz | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [deckOpen, setDeckOpen] = useState(false);
+  // Quiz myself: a practice quiz the player builds; nothing saved.
+  const [selfOpen, setSelfOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -59,6 +62,7 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   if (taking) return <QuizTaker quizId={taking.quiz_id} title={taking.title} onClose={close} />;
   if (reviewId) return <QuizAttemptReview attemptId={reviewId} onClose={close} />;
   if (deckOpen) return <ReviewDeck onClose={close} />;
+  if (selfOpen) return <SelfQuizBuilder initialPlaybookId={playbookId} onClose={() => setSelfOpen(false)} />;
 
   if (error) return <div className="error-msg">{error}</div>;
   if (!quizzes) return <div style={{ padding: 12, color: "var(--muted)", fontSize: 13 }}>Loading…</div>;
@@ -105,12 +109,14 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
     );
   };
 
-  // At the top of a playbook: its quizzes, or nothing at all.
+  // At the top of a playbook: its quizzes, and Quiz myself with this playbook ticked.
   if (playbookId) {
-    if (!quizzes.length) return null;
     return (
       <div style={{ marginBottom: 12 }}>
-        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>📝 Test yourself on this playbook</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, color: "var(--muted)", flex: 1 }}>📝 Test yourself on this playbook</span>
+          <button type="button" onClick={() => setSelfOpen(true)} style={{ ...secondaryBtn, padding: "5px 10px", fontSize: 12 }}>🎯 Quiz myself</button>
+        </div>
         {quizzes.map(row)}
       </div>
     );
@@ -140,6 +146,15 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
           </div>
         </div>
         {deckCount > 0 && <button type="button" onClick={() => setDeckOpen(true)} style={primaryBtn}>Practice</button>}
+      </div>
+
+      <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginTop: 8, marginBottom: 4 }}>
+        <span style={{ fontSize: 20 }}>🎯</span>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>Quiz myself</div>
+          <div style={{ fontSize: 12, color: "var(--muted)" }}>Build your own quiz from your playbooks — the plays and positions you pick. Just for you.</div>
+        </div>
+        <button type="button" onClick={() => setSelfOpen(true)} style={secondaryBtn}>Build</button>
       </div>
 
       <div style={sectionTitle}>To do</div>

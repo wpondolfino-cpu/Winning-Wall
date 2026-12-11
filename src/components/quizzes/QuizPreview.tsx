@@ -23,6 +23,11 @@ interface Props {
   bundle: QuizBundle;
   roster: RosterPlayer[];
   onClose: () => void;
+  /**
+   * A player's own Quiz myself run: starts straight away, says so, and
+   * offers a new quiz at the end. Still nothing saved.
+   */
+  selfStudy?: { onNew: () => void };
 }
 
 interface Answer { questionId: string; chosen: string | null; tap: TapPoint | null; correct: boolean; timedOut: boolean; }
@@ -36,7 +41,7 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-export default function QuizPreview({ bundle, roster, onClose }: Props) {
+export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Props) {
   const { quiz } = bundle;
   const [quizRoster, setQuizRoster] = useState<Set<string> | null>(null);
   const [as, setAs] = useState<string>("everyone");         // "everyone" or a player id
@@ -58,6 +63,8 @@ export default function QuizPreview({ bundle, roster, onClose }: Props) {
 
   // Who "everyone" is for this quiz right now -- same function the results use.
   useEffect(() => {
+    // A self quiz isn't a real quiz: no roster to ask about, everything is for this player.
+    if (selfStudy) { setQuizRoster(new Set()); return; }
     supabase.rpc("quiz_roster", { p_quiz: quiz.id }).then(({ data }: { data: unknown }) => {
       const ids = ((data ?? []) as any[]).map(r => (typeof r === "string" ? r : r.quiz_roster ?? r.id));
       setQuizRoster(new Set(ids));
@@ -143,7 +150,19 @@ export default function QuizPreview({ bundle, roster, onClose }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remaining, feedback, ready, started, finished, idx]);
 
-  const banner = (
+  // A self quiz goes straight to question 1.
+  useEffect(() => {
+    if (selfStudy && quizRoster && !started) start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selfStudy, quizRoster]);
+
+  const banner = selfStudy ? (
+    <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginBottom: 12, padding: "8px 12px" }}>
+      <span style={{ fontSize: 12, fontWeight: 700, color: "var(--royal-light, #4a6fe0)" }}>QUIZ MYSELF</span>
+      <span style={{ flex: 1, fontSize: 12, color: "var(--muted)" }}>Just for you — nothing is saved and coaches don't see it.</span>
+      <button type="button" onClick={onClose} style={{ ...secondaryBtn, padding: "5px 10px", fontSize: 12 }}>Exit</button>
+    </div>
+  ) : (
     <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginBottom: 12, borderColor: "rgba(240,192,64,0.4)", padding: "8px 12px" }}>
       <span style={{ fontSize: 12, fontWeight: 700, color: "var(--gold-text)" }}>PREVIEW</span>
       <span style={{ flex: 1, fontSize: 12, color: "var(--muted)" }}>Nothing is saved — no attempt, no results, no review deck.</span>
@@ -153,6 +172,7 @@ export default function QuizPreview({ bundle, roster, onClose }: Props) {
 
   // ── Setup ──
   if (!started) {
+    if (selfStudy) return <div>{banner}{inputError ? <div className="error-msg">{inputError}</div> : <div style={{ fontSize: 13, color: "var(--muted)" }}>Getting your quiz ready…</div>}</div>;
     const count = questionsFor(as).length;
     return (
       <div>
@@ -209,8 +229,18 @@ export default function QuizPreview({ bundle, roster, onClose }: Props) {
           );
         })}
         <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-          <button type="button" onClick={() => setStarted(false)} style={primaryBtn}>Preview again</button>
-          <button type="button" onClick={onClose} style={secondaryBtn}>Done</button>
+          {selfStudy ? (
+            <>
+              <button type="button" onClick={selfStudy.onNew} style={primaryBtn}>New quiz, same picks</button>
+              <button type="button" onClick={start} style={secondaryBtn}>Same questions again</button>
+              <button type="button" onClick={onClose} style={secondaryBtn}>Done</button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => setStarted(false)} style={primaryBtn}>Preview again</button>
+              <button type="button" onClick={onClose} style={secondaryBtn}>Done</button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -227,10 +257,19 @@ export default function QuizPreview({ bundle, roster, onClose }: Props) {
           <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 48, color: "var(--title)", lineHeight: 1.1, margin: "10px 0" }}>
             {right} / {answers.length}
           </div>
-          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 16 }}>Not saved. A player would see their score and missed questions here.</div>
-          <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 16 }}>
+            {selfStudy ? "Only you see this score. It isn't saved." : "Not saved. A player would see their score and missed questions here."}
+          </div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
             <button type="button" onClick={() => setReviewing(true)} style={primaryBtn}>See answers</button>
-            <button type="button" onClick={() => setStarted(false)} style={secondaryBtn}>Preview again</button>
+            {selfStudy ? (
+              <>
+                <button type="button" onClick={selfStudy.onNew} style={secondaryBtn}>New quiz, same picks</button>
+                <button type="button" onClick={onClose} style={secondaryBtn}>Change picks</button>
+              </>
+            ) : (
+              <button type="button" onClick={() => setStarted(false)} style={secondaryBtn}>Preview again</button>
+            )}
           </div>
         </div>
       </div>

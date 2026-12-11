@@ -21,8 +21,9 @@ import {
   draftQuestionsWithAi, duplicateQuestion,
 } from "../../lib/quizzes";
 import CopyFromQuiz from "./CopyFromQuiz";
+import ImportFromDocument from "./ImportFromDocument";
 import type { Play } from "../../lib/plays";
-import { getRoster, RosterPlayer } from "../../lib/plays";
+import { getRoster, RosterPlayer, getPlaybookPlays } from "../../lib/plays";
 import { getRosters } from "../../lib/practicePlanner";
 import { inputStyle } from "../../lib/inputStyle";
 import QuizQuestionEditor from "./QuizQuestionEditor";
@@ -56,9 +57,13 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
   const [view, setView] = useState<"results" | "questions">("results");
   const [editingId, setEditingId] = useState<string | null>(null);   // question id, or "new"
   const [previewing, setPreviewing] = useState(false);
+  // Plays put in this quiz's playbook since the quiz was built.
+  const [newPlays, setNewPlays] = useState<string[]>([]);
   const [addingPlayQ, setAddingPlayQ] = useState(false);
   // ⧉ Copy from another quiz, and a drawing brought over to ask about.
   const [copying, setCopying] = useState(false);
+  // 📄 From a document (no AI): terms or written questions.
+  const [importing, setImporting] = useState(false);
   const [playSeed, setPlaySeed] = useState<Play | null>(null);
   const [liveId, setLiveId] = useState<string | null>(null);
   const [aiCount, setAiCount] = useState(6);
@@ -110,6 +115,22 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
     getRoster().then(setRoster).catch(() => {});
     getRosters().then(r => setTeams(r.map(t => ({ id: t.id, name: t.name })))).catch(() => {});
   }, [loadVersions]);
+
+  // A playbook quiz doesn't change when the playbook does, so say when
+  // plays have been added since it was built (Regenerate / Rebuild picks them up).
+  const pbId = bundle?.quiz.playbook_id ?? null;
+  const builtFrom = (bundle?.quiz.source_play_ids ?? []).join(",");
+  useEffect(() => {
+    setNewPlays([]);
+    if (!pbId) return;
+    let off = false;
+    getPlaybookPlays(pbId).then(rows => {
+      if (off) return;
+      const had = new Set(builtFrom ? builtFrom.split(",") : []);
+      setNewPlays(rows.filter(r => !r.hidden && (r as any).id && (r as any).data?.frames?.length && !had.has(r.id)).map(r => r.title?.trim() || "Untitled play"));
+    }).catch(() => {});
+    return () => { off = true; };
+  }, [pbId, builtFrom]);
 
   useEffect(() => {
     setEditingId(null);
@@ -446,6 +467,11 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                   <span style={{ flex: 1 }}>Allow retakes <span style={{ color: "var(--muted)" }}>(questions and answers reshuffle each time)</span></span>
                 </label>
                 <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+                  <input type="checkbox" checked={!!quiz.shuffle_questions} disabled={quiz.status === "archived"}
+                    onChange={e => setSetting({ shuffle_questions: e.target.checked })} />
+                  <span style={{ flex: 1 }}>Mix up question order <span style={{ color: "var(--muted)" }}>(every player, every attempt -- two-part questions stay together)</span></span>
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
                   <input type="checkbox" checked={quiz.time_limit_seconds != null} disabled={quiz.status === "archived"}
                     onChange={e => setSetting({ time_limit_seconds: e.target.checked ? 20 : null })} />
                   <span style={{ flex: 1 }}>Time limit per question</span>
@@ -552,6 +578,16 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                 />
               ))}
 
+              {isDraft && importing && (
+                <ImportFromDocument onCancel={() => setImporting(false)}
+                  onAdd={async drafts => {
+                    const start = bundle.questions.reduce((m, x) => Math.max(m, x.sort_order), -1) + 1;
+                    await addQuestions(bundle.quiz.id, drafts, start);
+                    setImporting(false);
+                    await refresh();
+                    setNotice(`${drafts.length} question${drafts.length === 1 ? "" : "s"} added at the bottom.`);
+                  }} />
+              )}
               {isDraft && copying && (
                 <CopyFromQuiz quizId={bundle.quiz.id} existing={bundle.questions}
                   onCancel={() => setCopying(false)}
@@ -586,7 +622,8 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
                   <button type="button" onClick={() => { setAddingPlayQ(false); setCopying(false); setEditingId("new"); }} style={secondaryBtn}>+ Add question</button>
                   <button type="button" onClick={() => { setEditingId(null); setCopying(false); setPlaySeed(null); setAddingPlayQ(true); }} style={secondaryBtn}>+ Play question</button>
-                  <button type="button" onClick={() => { setEditingId(null); setAddingPlayQ(false); setCopying(true); }} style={secondaryBtn}>⧉ Copy from another quiz</button>
+                  <button type="button" onClick={() => { setEditingId(null); setAddingPlayQ(false); setImporting(false); setCopying(true); }} style={secondaryBtn}>⧉ Copy from another quiz</button>
+                  <button type="button" onClick={() => { setEditingId(null); setAddingPlayQ(false); setCopying(false); setImporting(true); }} style={secondaryBtn}>📄 From a document</button>
                   {scoutSheetId && bundle.questions.length > 0 && (
                     <button type="button" onClick={rebuildScout} disabled={!!busy} style={secondaryBtn}>
                       {busy === "rebuild" ? "Building…" : "↻ Rebuild from sheet"}
@@ -624,6 +661,19 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                 </div>
               )}
             </>
+          )}
+
+          {newPlays.length > 0 && (isDraft || (isLive && !draft)) && (
+            <div style={{ marginTop: 14, padding: "8px 12px", borderRadius: 8, fontSize: 12.5, lineHeight: 1.5,
+              background: "rgba(240,192,64,0.12)", border: "1px solid rgba(186,117,23,0.55)", color: "var(--text)" }}>
+              {newPlays.length} play{newPlays.length === 1 ? "" : "s"} added to this playbook since this quiz was built: {newPlays.join(", ")}.
+              {" "}{isDraft ? "Press ↻ Rebuild from plays to add questions for them." : "Press ↻ Regenerate to start a new version that includes them."}
+            </div>
+          )}
+          {newPlays.length > 0 && isLive && draft && (
+            <div style={{ marginTop: 14, fontSize: 12, color: "var(--muted)" }}>
+              {newPlays.length} play{newPlays.length === 1 ? "" : "s"} added since this version was built. Open the draft (v{draft.version}) to include them.
+            </div>
           )}
 
           {/* ── Live / archived actions ── */}
