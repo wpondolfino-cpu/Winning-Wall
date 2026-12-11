@@ -819,6 +819,32 @@ function leadUp(play: Play, i: number, focusId?: string): PlayFrame[] {
   return play.data.frames.slice(0, i).map(f => cleanStep(f, focusId));
 }
 
+/**
+ * The asked step with everyone else's part played: the screen set for the
+ * player, the swing pass, the other cutters -- everything on the step
+ * except what the player the question is about does. Null when nobody
+ * else does anything. A pass TO that player is left out too, since its
+ * arrow would point at the very spot a "where do you go" asks for.
+ */
+function othersPart(f: PlayFrame, focusId: string): PlayFrame | null {
+  const rest = f.actions.filter(a => a.sourcePlayerId !== focusId && !(givesBall(a.type) && a.targetPlayerId === focusId));
+  if (!rest.length) return null;
+  return { ...cleanStep(f, focusId), actions: rest, texts: [], drawings: [] };
+}
+
+/**
+ * The court a question about one player shows: the lead-up (every step
+ * before), then this step with everyone else's actions played, pausing
+ * with the player still where they start -- so the question is asked at
+ * the moment they'd make their read.
+ */
+function askedCourt(play: Play, i: number, focusId: string | undefined): { frames: PlayFrame[]; lead_frames: PlayFrame[] } {
+  const f = play.data.frames[i];
+  const others = focusId ? othersPart(f, focusId) : null;
+  if (!others) return { frames: [positionsOnly(f, focusId)], lead_frames: leadUp(play, i, focusId) };
+  return { frames: [positionsOnly(deriveNextFrame(others), focusId)], lead_frames: [...leadUp(play, i, focusId), others] };
+}
+
 function pickN<T>(arr: T[], n: number): T[] {
   return shuffle(arr).slice(0, Math.max(0, n));
 }
@@ -922,7 +948,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
           options: [right, ...wrong], correctIndex: 0,
           explanation: `The ${c.num} ${ACTION_SENTENCE[c.action.type]}.${note ? ` Coach's note: ${note}` : ""}`,
           source: "sheet", family: `play:${play.id}`, assigneeIds: [], qtype: "what_next",
-          visual: { court_template: template, frames: [positionsOnly(frames[c.i], c.id)], lead_frames: leadUp(play, c.i, c.id), caption: playCaption(play, c.i), heading: playHeading(play, c.i) },
+          visual: { court_template: template, ...askedCourt(play, c.i, c.id), caption: playCaption(play, c.i), heading: playHeading(play, c.i) },
           reveal: { court_template: template, frame: cleanStep(frames[c.i], c.id), caption: playCaption(play, c.i), heading: playHeading(play, c.i) },
         });
       }
@@ -959,7 +985,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
           assigneeIds: c.profileId ? [c.profileId] : [],
           qtype: "tap_place",
           correctPoint: c.end,
-          visual: { court_template: template, frames: [positionsOnly(frames[c.i], c.id)], lead_frames: leadUp(play, c.i, c.id), caption: playCaption(play, c.i), heading: playHeading(play, c.i),
+          visual: { court_template: template, ...askedCourt(play, c.i, c.id), caption: playCaption(play, c.i), heading: playHeading(play, c.i),
                     tap_action: c.type === "screen" ? "screen" : c.type === "dribble" ? "dribble" : "move" },
           reveal: { court_template: template, frame: cleanStep(frames[c.i], c.id), caption: playCaption(play, c.i), heading: playHeading(play, c.i) },
         });
@@ -1032,7 +1058,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
           explanation: `The ${c.p.num} ${ACTION_SENTENCE[c.action.type]}.${note ? ` Coach's note: ${note}` : ""}`,
           source: "sheet", family: `play:${play.id}`, assigneeIds: assignees, qtype: "what_next",
           groupId, groupPart: 1,
-          visual: { court_template: template, frames: [positionsOnly(frames[c.i], c.p.id)], lead_frames: leadUp(play, c.i, c.p.id), caption: playCaption(play, c.i), heading, part: { n: 1, of: 2 } },
+          visual: { court_template: template, ...askedCourt(play, c.i, c.p.id), caption: playCaption(play, c.i), heading, part: { n: 1, of: 2 } },
           reveal,
         });
         // Part 2 on the same paused court -- no second lead-up. Its prompt
@@ -1044,7 +1070,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
             explanation: `The ${c.p.num} ${ACTION_SENTENCE[c.action.type] ?? "moves"} to that spot.${note ? ` Coach's note: ${note}` : ""}`,
             source: "sheet", family: `play:${play.id}`, assigneeIds: assignees, qtype: "tap_place", correctPoint: c.end,
             groupId, groupPart: 2,
-            visual: { court_template: template, frames: [positionsOnly(frames[c.i], c.p.id)], caption: playCaption(play, c.i), heading, part: { n: 2, of: 2 } },
+            visual: { court_template: template, frames: askedCourt(play, c.i, c.p.id).frames, caption: playCaption(play, c.i), heading, part: { n: 2, of: 2 } },
             reveal,
           });
         } else {
@@ -1054,7 +1080,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
             explanation: `The ${c.p.num} ${toPast(c.action.type)} the ${c.to}.${note ? ` Coach's note: ${note}` : ""}`,
             source: "sheet", family: `play:${play.id}`, assigneeIds: assignees, qtype: "who_ball",
             groupId, groupPart: 2,
-            visual: { court_template: template, frames: [positionsOnly(frames[c.i], c.p.id)], caption: playCaption(play, c.i), heading, part: { n: 2, of: 2 } },
+            visual: { court_template: template, frames: askedCourt(play, c.i, c.p.id).frames, caption: playCaption(play, c.i), heading, part: { n: 2, of: 2 } },
             reveal,
           });
         }
@@ -1081,7 +1107,7 @@ export function buildPlayQuestions(plays: Play[], settings: PlayQuizSettings): Q
           options: [`The ${c.to}`, ...pickN(c.others, 3).map(n => `The ${n}`)], correctIndex: 0,
           explanation: `The ${c.from} ${toPast(c.type)} the ${c.to}.${note ? ` Coach's note: ${note}` : ""}`,
           source: "sheet", family: `play:${play.id}`, assigneeIds: [], qtype: "who_ball",
-          visual: { court_template: template, frames: [positionsOnly(frames[c.i], c.fromId)], lead_frames: leadUp(play, c.i, c.fromId), caption: playCaption(play, c.i), heading: playHeading(play, c.i) },
+          visual: { court_template: template, ...askedCourt(play, c.i, c.fromId), caption: playCaption(play, c.i), heading: playHeading(play, c.i) },
           reveal: { court_template: template, frame: cleanStep(frames[c.i], c.fromId), caption: playCaption(play, c.i), heading: playHeading(play, c.i) },
         });
       }
@@ -1208,7 +1234,11 @@ function buildChosenQuestionFrom(type: PickType, play: Play, stepIdx: number | n
   const heading = f ? playHeading(play, i) : null;
   const caption = f ? playCaption(play, i) : null;
   const visual = (focus?: string, withLead = true): QuizVisual => ({
-    court_template: template, frames: [positionsOnly(f, focus)], lead_frames: withLead ? leadUp(play, i, focus) : [], caption, heading,
+    court_template: template,
+    ...(focus
+      ? (withLead ? askedCourt(play, i, focus) : { frames: askedCourt(play, i, focus).frames, lead_frames: [] })
+      : { frames: [positionsOnly(f)], lead_frames: withLead ? leadUp(play, i) : [] }),
+    caption, heading,
   });
   const reveal = (focus?: string): QuizReveal => ({ court_template: template, frame: cleanStep(f, focus), caption, heading });
   const base = { source: "coach" as QuestionSource, family: `play:${play.id}`, assigneeIds: p?.profile_id ? [p.profile_id] : [] };
