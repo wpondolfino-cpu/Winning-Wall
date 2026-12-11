@@ -19,7 +19,7 @@ import {
   getFormations, createFormation, deleteFormation,
   getRoster, getStaff, sharePlay, getAllTags,
   toggleGhostMark, flipKeepHook,
-  getPlaybooks, Playbook, getPlaybookIdsForPlay, appendPlayToPlaybook, removePlayFromPlaybook,
+  getPlaybooks, createPlaybook, Playbook, getPlaybookIdsForPlay, appendPlayToPlaybook, removePlayFromPlaybook,
 } from "../../lib/plays";
 import { getPlayCategories, PlayCategory } from "../../lib/playCategories";
 import TemplatePickerModal from "./TemplatePickerModal";
@@ -146,6 +146,9 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
   // applied when it's first saved.
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [inBooks, setInBooks] = useState<Set<string>>(new Set());
+  // "+ New playbook" in the picker: null = closed, "" or a name = typing.
+  const [newBookName, setNewBookName] = useState<string | null>(null);
+  const [creatingBook, setCreatingBook] = useState(false);
   const inBooksRef = useRef<Set<string>>(new Set());
   inBooksRef.current = inBooks;
   const [showBooks, setShowBooks] = useState(false);
@@ -1138,9 +1141,29 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
     }
   }
 
+  /** "+ New playbook" right in the picker: made as a draft, with this play already in it. */
+  async function createBookHere() {
+    const name = (newBookName ?? "").trim();
+    if (!name || creatingBook) return;
+    setCreatingBook(true);
+    try {
+      const book = await createPlaybook(name);
+      setPlaybooks((list) => [...list, book]);
+      setNewBookName(null);
+      const next = new Set(inBooks); next.add(book.id); setInBooks(next);
+      const playId = (existingPlay ?? createdPlayRef.current)?.id;
+      if (playId) await appendPlayToPlaybook(book.id, playId);
+      showToast(playId ? `Made ${name} and added this play` : `Made ${name} — this play goes in when you save`);
+    } catch (e: any) {
+      showToast("Couldn't make the playbook: " + (e?.message ?? "try again"));
+    } finally {
+      setCreatingBook(false);
+    }
+  }
+
   // Archived playbooks only show if this play is already in one.
   const pickableBooks = playbooks.filter((b) => b.status !== "archived" || inBooks.has(b.id));
-  const playbookPicker = currentUserRole === "player" || pickableBooks.length === 0 ? null : (
+  const playbookPicker = currentUserRole === "player" ? null : (
     <div style={{ marginBottom: 10 }}>
       <button type="button" onClick={() => setShowBooks((v) => !v)}
         style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 8, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, padding: "9px 12px", color: "var(--text)", fontSize: 13, fontFamily: "inherit", cursor: "pointer" }}>
@@ -1159,7 +1182,30 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
               {b.status !== "active" && <span style={{ fontSize: 11, color: "var(--muted)" }}>{b.status}</span>}
             </label>
           ))}
-          <div style={{ fontSize: 11, color: "var(--muted)", padding: "4px 2px 2px" }}>Added at the end of the playbook. Reorder it from the playbook.</div>
+          {newBookName == null ? (
+            <button type="button" onClick={() => setNewBookName("")}
+              style={{ display: "block", margin: "4px 0 2px", padding: "5px 10px", fontSize: 12.5, borderRadius: 6, border: "1px dashed var(--border)", background: "transparent", color: "var(--text)", cursor: "pointer", fontFamily: "inherit" }}>
+              + New playbook
+            </button>
+          ) : (
+            <div style={{ display: "flex", gap: 6, alignItems: "center", margin: "4px 0 2px", flexWrap: "wrap" }}>
+              <input autoFocus value={newBookName} onChange={(e) => setNewBookName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); createBookHere(); } if (e.key === "Escape") setNewBookName(null); }}
+                placeholder="Playbook name, e.g. Press breaks"
+                style={{ flex: 1, minWidth: 160, padding: "6px 8px", fontSize: 13, borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", fontFamily: "inherit" }} />
+              <button type="button" onClick={createBookHere} disabled={!newBookName.trim() || creatingBook}
+                style={{ padding: "6px 12px", fontSize: 12.5, borderRadius: 6, border: "none", background: "var(--royal, #2340a0)", color: "#fff", cursor: newBookName.trim() ? "pointer" : "default", opacity: newBookName.trim() ? 1 : 0.5, fontFamily: "inherit" }}>
+                {creatingBook ? "Making…" : "Make"}
+              </button>
+              <button type="button" onClick={() => setNewBookName(null)}
+                style={{ padding: "6px 10px", fontSize: 12.5, borderRadius: 6, border: "1px solid var(--border)", background: "transparent", color: "var(--muted)", cursor: "pointer", fontFamily: "inherit" }}>
+                Cancel
+              </button>
+            </div>
+          )}
+          <div style={{ fontSize: 11, color: "var(--muted)", padding: "4px 2px 2px" }}>
+            Added at the end of the playbook. Reorder it from the playbook. A new playbook starts as a draft, so players don't see it until you make it active.
+          </div>
         </div>
       )}
     </div>

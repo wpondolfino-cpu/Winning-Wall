@@ -9,6 +9,8 @@ export interface PracticeWin {
   /** The tryout pool kid that won, on a tryout practice. */
   tryout_player_id?: string | null;
   drill_name: string | null;
+  /** Which appearance of the drill in the practice (segment_drills.id, SQL 238). Null on older wins and typed-in ones. */
+  segment_drill_id?: string | null;
   logged_by: string;
   created_at: string;
 }
@@ -46,6 +48,8 @@ export async function logPracticeWinsFor(
   practiceId: string,
   winners: { player_id: string | null; tryout_player_id: string | null }[],
   drillName: string,
+  /** The drill's row in this practice, so a drill run twice keeps two tallies (SQL 238). */
+  segmentDrillId: string | null = null,
 ): Promise<PracticeWin[]> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
@@ -57,10 +61,18 @@ export async function logPracticeWinsFor(
       // Only sent when there is one, so this still works before SQL 226.
       ...(w.tryout_player_id ? { tryout_player_id: w.tryout_player_id } : {}),
       drill_name: drillName.trim() || null,
+      ...(segmentDrillId ? { segment_drill_id: segmentDrillId } : {}),
       logged_by: user.id,
     }));
   if (!rows.length) return [];
   const { data, error } = await supabase.from("practice_wins").insert(rows).select();
+  if (error && segmentDrillId && /segment_drill_id/.test(error.message ?? "")) {
+    // SQL 238 not run yet: log it the old way rather than lose the win.
+    const plain = rows.map(({ segment_drill_id: _drop, ...r }: any) => r);
+    const retry = await supabase.from("practice_wins").insert(plain).select();
+    if (retry.error) throw retry.error;
+    return retry.data ?? [];
+  }
   if (error) throw error;
   return data ?? [];
 }

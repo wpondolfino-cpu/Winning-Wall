@@ -26,7 +26,7 @@ function groupWins(wins: PracticeWin[]): { key: string; drillName: string | null
   const sorted = [...wins].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   for (const w of sorted) {
     const t = new Date(w.created_at).getTime();
-    const existing = groups.find(g => g.drillName === w.drill_name && Math.abs(g.t - t) < 3000);
+    const existing = groups.find(g => g.drillName === w.drill_name && g.rows[0].segment_drill_id === w.segment_drill_id && Math.abs(g.t - t) < 3000);
     if (existing) { existing.ids.push(w.id); existing.rows.push(w); }
     else { groups.push({ key: w.id, drillName: w.drill_name, ids: [w.id], rows: [w], when: w.created_at, t }); }
   }
@@ -120,7 +120,7 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
         if (seen.has(k)) return false;
         seen.add(k); return true;
       });
-      await logPracticeWinsFor(practiceId, winners, name);
+      await logPracticeWinsFor(practiceId, winners, name, pickedDrill?.drillId ?? null);
       // Clear the names but keep the drill — three rounds at one station
       // shouldn't mean re-picking it three times.
       setSelected(new Set());
@@ -143,6 +143,29 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
   const nameOf = (id: string) => people.get(id)?.name ?? "Someone";
   const winnerName = (w: PracticeWin) =>
     (w.tryout_player_id && people.get(w.tryout_player_id)?.name) || (w.player_id && people.get(w.player_id)?.name) || "Someone";
+  // A drill in the practice more than once is numbered (1st, 2nd…) so each
+  // copy keeps its own tally. Wins from before SQL 238 have no copy on
+  // them, so they're counted on the first copy with that name.
+  const nameOfDrill = (d: WinnableDrill) => d.label?.trim() || d.title;
+  const copyNo = new Map<string, { n: number; of: number }>();
+  {
+    const seenCount = new Map<string, number>();
+    const total = new Map<string, number>();
+    winnable.forEach(d => total.set(nameOfDrill(d), (total.get(nameOfDrill(d)) ?? 0) + 1));
+    winnable.forEach(d => {
+      const n = (seenCount.get(nameOfDrill(d)) ?? 0) + 1;
+      seenCount.set(nameOfDrill(d), n);
+      copyNo.set(d.drillId, { n, of: total.get(nameOfDrill(d)) ?? 1 });
+    });
+  }
+  const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
+  const loggedOn = (d: WinnableDrill) => wins.filter(w =>
+    w.segment_drill_id ? w.segment_drill_id === d.drillId
+      : w.drill_name === nameOfDrill(d) && (copyNo.get(d.drillId)?.n ?? 1) === 1).length;
+  const copyLabel = (segmentDrillId: string | null | undefined) => {
+    const c = segmentDrillId ? copyNo.get(segmentDrillId) : undefined;
+    return c && c.of > 1 ? ` (${ordinal(c.n)} time)` : "";
+  };
   const logged = groupWins(wins).map(g => ({ ...g, names: g.rows.map(winnerName) }));
   const groupsHere = pickedDrill?.groups.filter(g => g.memberIds.length > 0) ?? [];
   const isRotation = groupsHere.length > 1 && groupsHere[0]?.label.startsWith("Group ");
@@ -178,7 +201,8 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
           <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 12 }}>
             {winnable.map(d => {
               const on = pickedDrill?.drillId === d.drillId;
-              const logged = wins.filter(w => w.drill_name === (d.label?.trim() || d.title)).length;
+              const logged = loggedOn(d);
+              const copy = copyNo.get(d.drillId);
               return (
                 <button key={d.drillId}
                   onClick={() => { setPickedDrill(on ? null : d); setSelected(new Set()); }}
@@ -190,6 +214,7 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
                     color: on ? "var(--gold-text)" : "var(--text)",
                   }}>
                   {d.title}{d.label ? ` · ${d.label}` : ""}
+                  {copy && copy.of > 1 && <span style={{ fontWeight: 400, color: "var(--muted)" }}> · {ordinal(copy.n)} time</span>}
                   {logged > 0 && <span style={{ float: "right", fontSize: 11, color: "var(--muted)", fontWeight: 400 }}>{logged} logged</span>}
                 </button>
               );
@@ -296,7 +321,7 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
           <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>Logged this practice</div>
           {logged.map(g => (
             <div key={g.key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderTop: "1px solid var(--border)", fontSize: 13 }}>
-              <span>{g.names.join(", ")}{g.drillName ? ` — ${g.drillName}` : ""}</span>
+              <span>{g.names.join(", ")}{g.drillName ? ` — ${g.drillName}${copyLabel(g.rows[0].segment_drill_id)}` : ""}</span>
               <button type="button" onClick={() => undoGroup(g.ids)} style={{ background: "none", border: "1px solid var(--border)", color: "var(--muted)", borderRadius: 6, padding: "3px 10px", fontSize: 11, cursor: "pointer" }}>Undo</button>
             </div>
           ))}

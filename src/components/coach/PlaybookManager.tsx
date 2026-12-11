@@ -249,6 +249,9 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
   const [layoutError, setLayoutError] = useState<string | null>(null);
   const [myPlays, setMyPlays] = useState<Play[]>([]);
   const [showAdd, setShowAdd] = useState(false);
+  // Filters the add-a-play list as you type: every word typed has to be in
+  // the title, in any order, ignoring capitals ("x3 scr" finds "X3 - Screen Inbounder").
+  const [addSearch, setAddSearch] = useState("");
   const [shares, setShares] = useState<any[]>([]);
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
   const [showAssign, setShowAssign] = useState(false);
@@ -522,19 +525,38 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
       })()}
       {plays.length === 0 && <div style={{ fontSize: 12, color: "var(--muted)" }}>No plays added yet.</div>}
 
-      <button onClick={() => setShowAdd((v) => !v)} style={{ marginTop: 8, background: "none", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 7, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>
+      <button onClick={() => { setShowAdd((v) => !v); setAddSearch(""); }} style={{ marginTop: 8, background: "none", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 7, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>
         {showAdd ? "✕ Cancel" : "+ Add a play"}
       </button>
-      {showAdd && (
+      {showAdd && (() => {
+        const words = addSearch.toLowerCase().split(/\s+/).filter(Boolean);
+        const shown = availablePlays.filter((p) => words.every((w) => (p.title ?? "").toLowerCase().includes(w)));
+        return (
         <div style={{ marginTop: 6 }}>
-          {availablePlays.map((p) => (
+          {availablePlays.length > 0 && (
+            <div style={{ position: "relative", marginBottom: 6 }}>
+              <input autoFocus value={addSearch} onChange={(e) => setAddSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Escape") setAddSearch(""); if (e.key === "Enter" && shown.length === 1) { addPlay(shown[0].id); setAddSearch(""); } }}
+                placeholder={`Search ${availablePlays.length} play${availablePlays.length === 1 ? "" : "s"}…`}
+                style={{ width: "100%", boxSizing: "border-box", padding: "7px 30px 7px 9px", fontSize: 13, borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", fontFamily: "inherit" }} />
+              {addSearch && (
+                <button type="button" onClick={() => setAddSearch("")} title="Clear"
+                  style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 13 }}>✕</button>
+              )}
+            </div>
+          )}
+          {shown.map((p) => (
             <button key={p.id} onClick={() => addPlay(p.id)} style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 8px", fontSize: 12, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", marginBottom: 4, cursor: "pointer" }}>
               {p.title}
             </button>
           ))}
           {availablePlays.length === 0 && <div style={{ fontSize: 12, color: "var(--muted)" }}>No more of your plays to add.</div>}
+          {availablePlays.length > 0 && shown.length === 0 && (
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>No plays match "{addSearch.trim()}".</div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       <div style={{ fontSize: 12, color: "var(--muted)", margin: "14px 0 6px" }}>Assigned to</div>
       {shares.length === 0 && <div style={{ fontSize: 12, color: "var(--muted)" }}>Not assigned to anyone yet.</div>}
