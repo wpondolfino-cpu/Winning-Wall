@@ -10,7 +10,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import PracticePlanView from "./PracticePlanView";
 import PracticeTrash from "./PracticeTrash";
 import { uncoveredCounts } from "../../lib/practicePlan";
-import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, notifyPracticesDeleted, teamTimesLines, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
+import { PracticeWeek, Practice, RosterWithCount, Season, getPracticeWeeks, getPracticesInWeeks, weekSpanFor, getPracticeAttentionCounts, renamePracticeWeek, deletePracticeWeek, deletePractice, notifyPracticesDeleted, teamTimesLines, movePracticesToWeek, getRosters, getSeasons, getCurrentSeason, getTryoutPlayers, clearTryoutPool, getPracticeTemplates, deletePracticeTemplate, createEmptyTemplate, PracticeTemplate, practiceToExportPayload, importPracticeFromExportPayload, PRACTICE_EXPORT_SCHEMA_VERSION } from "../../lib/practicePlanner";
 import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/pdfDataExport";
 import { inputStyle } from "../../lib/inputStyle";
 import PracticeBuilder from "./PracticeBuilder";
@@ -35,6 +35,34 @@ interface WeekRowState {
 interface Props {
   /** Opens straight into this practice — what tapping a Schedule row means. */
   initialPracticeId?: string | null;
+}
+
+/**
+ * The order weeks are listed in, by their practices' dates (weeks have no
+ * dates of their own): this week first, then the weeks coming up in date
+ * order, then weeks with no practices yet, then finished weeks in date
+ * order (Week 1, Week 2...). "This week" is Sunday to Saturday, today's.
+ */
+function orderWeeks<T extends { week: { created_at: string }; practices: { practice_date: string }[] }>(rows: T[]): T[] {
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const span = weekSpanFor(today);
+  const info = rows.map(r => {
+    const dates = r.practices.map(p => p.practice_date).filter(Boolean).sort();
+    const first = dates[0] ?? null;
+    const last = dates[dates.length - 1] ?? null;
+    const group =
+      !first ? 2 :                                                  // no practices yet
+      dates.some(x => x >= span.start && x <= span.end) ? 0 :       // this week
+      first > span.end ? 1 :                                        // coming up
+      3;                                                            // finished
+    return { r, group, first, last };
+  });
+  return info
+    .sort((a, b) => a.group - b.group
+      || (a.first && b.first ? a.first.localeCompare(b.first) : 0)
+      || a.r.week.created_at.localeCompare(b.r.week.created_at))
+    .map(x => x.r);
 }
 
 export default function PracticeWeeksList(props: Props) {
@@ -141,7 +169,7 @@ export default function PracticeWeeksList(props: Props) {
     // Every week's practices in one request; the "needs attention" badges
     // are filled in just after, so they never hold up the page.
     const byWeek = await getPracticesInWeeks(weeks.map(w => w.id));
-    const rowData = weeks.map(w => ({ week: w, practices: byWeek[w.id] ?? [], attention: {} as Record<string, number> }));
+    const rowData = orderWeeks(weeks.map(w => ({ week: w, practices: byWeek[w.id] ?? [], attention: {} as Record<string, number> })));
     setRows(rowData);
     const allPracticeIds = rowData.flatMap(r => r.practices.map(p => p.id));
     void getPracticeAttentionCounts(allPracticeIds).then(counts => {
