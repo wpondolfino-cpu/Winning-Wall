@@ -2162,12 +2162,15 @@ export interface RosterPlayer {
   name: string;
   jersey: number | null;
   avatar_url: string | null;
+  /** Their team, and any team they swing to -- none means not on a roster. */
+  home_roster_id?: string | null;
+  extra_roster_ids?: string[] | null;
 }
 
 export async function getRoster(): Promise<RosterPlayer[]> {
   const { data, error } = await supabase
     .from("profiles")
-    .select("id,name,jersey,avatar_url")
+    .select("id,name,jersey,avatar_url,home_roster_id,extra_roster_ids")
     .eq("role", "player")
     .order("jersey", { ascending: true, nullsFirst: false });
   if (error) throw error;
