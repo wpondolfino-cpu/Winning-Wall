@@ -11,6 +11,8 @@
 //   By position          you choose the group for each Team Designer
 //                        position (Ball handler, Wing...)
 //   Same as another block  reuse groups already made in this practice
+//   Saved grouping       a named grouping saved earlier ("3v3 groups wk 1"),
+//                        from stations or from a drill's groups
 //
 // Anyone the chosen way can't place (no grade set, not on the board, on two
 // teams) is used to even out the group sizes. Nothing here saves: it hands
@@ -30,7 +32,7 @@ export interface SplitPlayer {
   positionId?: string | null;
 }
 
-type Mode = "mix" | "grade" | "gmix" | "team" | "position" | "copy";
+type Mode = "mix" | "grade" | "gmix" | "team" | "position" | "copy" | "saved";
 const GRADE_SHORT: Record<number, string> = { 9: "Fr", 10: "So", 11: "Jr", 12: "Sr" };
 
 interface Props {
@@ -41,6 +43,10 @@ interface Props {
   positions: { id: string; name: string }[];
   /** Groups already made in other blocks of this practice. */
   sources: { blockId: string; label: string; groups: string[][] }[];
+  /** Saved groupings to start from, this season's first; `earlier` marks older seasons'. */
+  saved?: { id: string; name: string; earlier?: boolean }[];
+  /** Loads one saved grouping's groups. */
+  loadSaved?: (id: string) => Promise<string[][]>;
   onApply: (groups: string[][]) => void;
   onCancel: () => void;
 }
@@ -63,7 +69,7 @@ function spread<T extends string | number>(keys: T[], n: number): Record<string,
   return Object.fromEntries(keys.map((k, i) => [String(k), Math.min(n - 1, Math.ceil((i * n) / Math.max(1, keys.length)))]));
 }
 
-export default function SplitChooser({ players, targetNames, teams, positions, sources, onApply, onCancel }: Props) {
+export default function SplitChooser({ players, targetNames, teams, positions, sources, saved = [], loadSaved, onApply, onCancel }: Props) {
   const n = targetNames.length;
   const [mode, setMode] = useState<Mode>("mix");
 
@@ -79,6 +85,17 @@ export default function SplitChooser({ players, targetNames, teams, positions, s
   useEffect(() => { setTeamTo(spread(teamsHere.map(t => t.id), n)); }, [teamsHere.map(t => t.id).join(","), n]);
   useEffect(() => { setPosTo(spread(positionsHere.map(p => p.id), n)); }, [positionsHere.map(p => p.id).join(","), n]);
   useEffect(() => { if (!sourceId && sources[0]) setSourceId(sources[0].blockId); }, [sources]);
+  // The saved grouping picked, and its groups once loaded.
+  const [savedId, setSavedId] = useState("");
+  const [savedGroups, setSavedGroups] = useState<string[][] | null>(null);
+  useEffect(() => { if (!savedId && saved[0]) setSavedId(saved[0].id); }, [saved]);
+  useEffect(() => {
+    setSavedGroups(null);
+    if (mode !== "saved" || !savedId || !loadSaved) return;
+    let live = true;
+    loadSaved(savedId).then(g => { if (live) setSavedGroups(g); }).catch(() => { if (live) setSavedGroups([]); });
+    return () => { live = false; };
+  }, [mode, savedId]);
 
   const noGrade = players.filter(p => !p.grade || !GRADE_SHORT[p.grade]).length;
   const multiTeam = players.filter(p => p.teamIds.filter(id => teamsHere.some(t => t.id === id)).length !== 1).length;
@@ -92,6 +109,20 @@ export default function SplitChooser({ players, targetNames, teams, positions, s
       const graded = players.filter(p => p.grade && GRADE_SHORT[p.grade]);
       generateGradeMixedGroups(graded, n).groups.forEach((g, i) => groups[i].push(...g));
       balanceIn(groups, players.filter(p => !(p.grade && GRADE_SHORT[p.grade])).map(p => p.id));
+      return groups;
+    }
+    if (mode === "saved") {
+      // Group 1 to the first station/group, and so on. Groups past the
+      // number of stations, and anyone here who isn't in it, even out the
+      // sizes; anyone in it who's out today is left out.
+      const placed = new Set<string>();
+      const extra: string[] = [];
+      (savedGroups ?? []).forEach((g, i) => g.forEach(id => {
+        if (!here.has(id) || placed.has(id)) return;
+        placed.add(id);
+        if (i < n) groups[i].push(id); else extra.push(id);
+      }));
+      balanceIn(groups, [...extra, ...players.filter(p => !placed.has(p.id)).map(p => p.id)]);
       return groups;
     }
     if (mode === "copy") {
@@ -146,6 +177,7 @@ export default function SplitChooser({ players, targetNames, teams, positions, s
         {pill("team", "By team", teamsHere.length < 2)}
         {pill("position", "By position", positionsHere.length < 2)}
         {pill("copy", "Same as another block", sources.length === 0)}
+        {pill("saved", "Saved grouping", saved.length === 0)}
       </div>
 
       <div style={{ fontSize: 12.5 }}>
@@ -169,10 +201,29 @@ export default function SplitChooser({ players, targetNames, teams, positions, s
           </select>
           {note("Anyone not in that block's groups (or here instead of absent) evens out the sizes.")}
         </>)}
+        {mode === "saved" && (<>
+          <select value={savedId} onChange={e => setSavedId(e.target.value)} style={{ ...inputStyle, padding: "5px 8px", fontSize: 12 }}>
+            {saved.some(s => !s.earlier) && (
+              <optgroup label="This season">
+                {saved.filter(s => !s.earlier).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </optgroup>
+            )}
+            {saved.some(s => s.earlier) && (
+              <optgroup label="Earlier seasons">
+                {saved.filter(s => s.earlier).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </optgroup>
+            )}
+          </select>
+          {savedGroups == null
+            ? note("Loading…")
+            : note(`${savedGroups.filter(g => g.length).length} group${savedGroups.filter(g => g.length).length === 1 ? "" : "s"} saved (${savedGroups.filter(g => g.length).map(g => g.length).join(" / ")}) for ${n} here. `
+              + (savedGroups.filter(g => g.length).length > n ? "The extra groups spread across the others. " : savedGroups.filter(g => g.length).length < n ? "The rest start empty or get today's extras. " : "")
+              + "Anyone out today is left out; anyone not in it evens out the sizes.")}
+        </>)}
       </div>
 
       <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
-        <button type="button" onClick={() => onApply(make())}
+        <button type="button" onClick={() => onApply(make())} disabled={mode === "saved" && savedGroups == null}
           style={{ ...inputStyle, background: "var(--royal)", color: "#fff", border: "none", fontWeight: 600, padding: "7px 12px", fontSize: 12, cursor: "pointer" }}>
           Make {n} groups
         </button>

@@ -19,7 +19,7 @@
 // are rather than leaving it to be discovered.
 
 import { useState, useEffect } from "react";
-import { SegmentDrill, PracticeBlock, setStationMembers, clearStationMembers, getRotationGroups, setRotationGroups, setBlockStationMode, setDrillSplitRule, rotationSchedule, getPracticeDrillLibrary, resolvedSplit, setSplitOverride, getOtherBlockGroups, getCurrentSeason, practiceTeamOf } from "../../lib/practicePlanner";
+import { SegmentDrill, PracticeBlock, setStationMembers, clearStationMembers, getRotationGroups, setRotationGroups, setBlockStationMode, setDrillSplitRule, rotationSchedule, getPracticeDrillLibrary, resolvedSplit, setSplitOverride, getOtherBlockGroups, getCurrentSeason, practiceTeamOf, getSavedGroupings, getSavedGroupingArrangement, createSavedArrangement, splitGroupingsBySeason } from "../../lib/practicePlanner";
 import { getPlans, getSlots, getPositions } from "../../lib/teamDesigner";
 import SplitChooser, { SplitPlayer } from "./SplitChooser";
 import { inputStyle } from "../../lib/inputStyle";
@@ -39,11 +39,38 @@ interface Props {
   tryoutTeams?: Record<string, string[]>;
   /** A tryout kid's linked account, to find their Team Designer card. */
   tryoutProfile?: Record<string, string>;
+  /**
+   * The teams whose saved groupings this block can use and save to: the
+   * section's own team, or every team at the practice. First is the default
+   * for saving.
+   */
+  savedRosterIds?: string[];
   onClose: () => void;
   onChanged: () => void;
 }
 
-export default function StationsEditor({ block, drills, attendees, tryoutIds, outNames = {}, rosters = [], tryoutTeams = {}, tryoutProfile = {}, onClose, onChanged }: Props) {
+export default function StationsEditor({ block, drills, attendees, tryoutIds, outNames = {}, rosters = [], tryoutTeams = {}, tryoutProfile = {}, savedRosterIds = [], onClose, onChanged }: Props) {
+  // Saved groupings (the same list a drill's groups use): to start from, and to save into.
+  const [saved, setSaved] = useState<{ id: string; name: string; earlier?: boolean }[]>([]);
+  const loadSavedList = async () => {
+    if (!savedRosterIds.length) { setSaved([]); return; }
+    const [lists, season] = await Promise.all([
+      Promise.all(savedRosterIds.map(id => getSavedGroupings(id))),
+      getCurrentSeason().catch(() => null),
+    ]);
+    const all = lists.flat();
+    const { current, previous } = splitGroupingsBySeason(all, season?.id ?? null);
+    const team = (rid: string) => (savedRosterIds.length > 1 ? ` · ${rosters.find(r => r.id === rid)?.name ?? "Team"}` : "");
+    setSaved([
+      ...current.map(g => ({ id: g.id, name: g.name + team(g.roster_id) })),
+      ...previous.map(g => ({ id: g.id, name: g.name + team(g.roster_id), earlier: true })),
+    ]);
+  };
+  useEffect(() => { void loadSavedList(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [savedRosterIds.join(",")]);
+  // "Save these groups": the name typed, the team it's filed under.
+  const [savingAs, setSavingAs] = useState<string | null>(null);
+  const [saveTeam, setSaveTeam] = useState(savedRosterIds[0] ?? "");
+  const [saveNote, setSaveNote] = useState<string | null>(null);
   const hasFixedAssignments = drills.some(d => (d.station_member_ids ?? []).length > 0);
   const [mode, setMode] = useState<"fixed" | "rotating">(
     block.station_mode === "fixed" && !hasFixedAssignments ? "rotating" : (block.station_mode ?? "rotating")
@@ -442,7 +469,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
               <button onClick={() => setAssigned(Object.fromEntries(drills.map(d => [d.id, []])))} style={inputStyle}>Clear</button>
             </div>
             {chooser === "fixed" && (
-              <SplitChooser players={splitPlayers} targetNames={drills.map((d, i) => labelOf(d, i))} teams={rosters} positions={positions} sources={sources}
+              <SplitChooser players={splitPlayers} targetNames={drills.map((d, i) => labelOf(d, i))} teams={rosters} positions={positions} sources={sources} saved={saved} loadSaved={getSavedGroupingArrangement}
                 onCancel={() => setChooser(null)}
                 onApply={gs => { setAssigned(Object.fromEntries(drills.map((d, i) => [d.id, gs[i] ?? []]))); setChooser(null); }} />
             )}
@@ -482,7 +509,7 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
               <button onClick={() => setGroups([])} style={{ ...inputStyle, padding: "7px 11px", fontSize: 12 }}>Clear</button>
             </div>
             {chooser === "rotating" && (
-              <SplitChooser players={splitPlayers} targetNames={drills.map((_, i) => `Group ${String.fromCharCode(65 + i)}`)} teams={rosters} positions={positions} sources={sources}
+              <SplitChooser players={splitPlayers} targetNames={drills.map((_, i) => `Group ${String.fromCharCode(65 + i)}`)} teams={rosters} positions={positions} sources={sources} saved={saved} loadSaved={getSavedGroupingArrangement}
                 onCancel={() => setChooser(null)}
                 onApply={gs => { setGroups(gs); setChooser(null); }} />
             )}
@@ -524,6 +551,48 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
             )}
           </>
         )}
+
+        {/* Keep these groups to use again: here on another day, or on a drill's groups. */}
+        {savedRosterIds.length > 0 && (() => {
+          const current = mode === "rotating" ? groups : drills.map(d => assigned[d.id] ?? []);
+          const hasAny = current.some(g => g.length > 0);
+          if (!hasAny) return null;
+          const labels = mode === "rotating" ? current.map((_, i) => `Group ${String.fromCharCode(65 + i)}`) : drills.map((d, i) => labelOf(d, i));
+          async function saveGrouping() {
+            const name = (savingAs ?? "").trim();
+            if (!name || !saveTeam) return;
+            const res = await createSavedArrangement(name, saveTeam, current, labels, tryoutIds);
+            if (res.error) { setSaveNote(res.error); return; }
+            setSavingAs(null);
+            setSaveNote(`Saved as "${name}". It's in Saved grouping here and on any drill's groups.`);
+            void loadSavedList();
+          }
+          return (
+            <div style={{ marginTop: 12, fontSize: 12.5 }}>
+              {savingAs == null ? (
+                <button type="button" onClick={() => { setSavingAs(""); setSaveNote(null); }}
+                  style={{ background: "none", border: "1px dashed var(--border)", borderRadius: 8, padding: "6px 11px", fontSize: 12, color: "var(--text)", cursor: "pointer", fontFamily: "inherit" }}>
+                  💾 Save these groups to use again
+                </button>
+              ) : (
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <input autoFocus value={savingAs} onChange={e => setSavingAs(e.target.value)} placeholder="Name, e.g. Shooting groups"
+                    onKeyDown={e => { if (e.key === "Enter") void saveGrouping(); if (e.key === "Escape") setSavingAs(null); }}
+                    style={{ ...inputStyle, padding: "6px 9px", fontSize: 12.5, minWidth: 180, flex: 1 }} />
+                  {savedRosterIds.length > 1 && (
+                    <select value={saveTeam} onChange={e => setSaveTeam(e.target.value)} style={{ ...inputStyle, padding: "6px 8px", fontSize: 12.5 }} aria-label="Team to file it under">
+                      {savedRosterIds.map(id => <option key={id} value={id}>{rosters.find(r => r.id === id)?.name ?? "Team"}</option>)}
+                    </select>
+                  )}
+                  <button type="button" onClick={() => void saveGrouping()} disabled={!savingAs.trim()}
+                    style={{ ...inputStyle, background: "var(--royal)", color: "#fff", border: "none", fontWeight: 600, padding: "6px 12px", fontSize: 12, opacity: savingAs.trim() ? 1 : 0.5 }}>Save</button>
+                  <button type="button" onClick={() => setSavingAs(null)} style={{ ...inputStyle, padding: "6px 10px", fontSize: 12 }}>Cancel</button>
+                </div>
+              )}
+              {saveNote && <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 5 }}>{saveNote}</div>}
+            </div>
+          );
+        })()}
 
         <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
           <button onClick={onClose} disabled={busy}
