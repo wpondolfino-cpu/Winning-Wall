@@ -624,6 +624,18 @@ function PlayerIcon({ p, avatarUrl, labels = "numbers", n }: { p: PlayPlayer; av
   );
 }
 
+/** A court label's box, as drawn: centred on (x, y), sized to its text. */
+export function textBox(t: { x: number; y: number; text: string }): { x: number; y: number; w: number; h: number } {
+  const w = Math.max(24, t.text.length * 6.2 + 10);
+  return { x: t.x - w / 2, y: t.y - 10, w, h: 18 };
+}
+
+/** True when (x, y) lands on a label's box, with a little give -- anywhere on a long label counts, not just its middle. */
+export function hitsText(t: { x: number; y: number; text: string }, x: number, y: number, pad = 6): boolean {
+  const b = textBox(t);
+  return x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad;
+}
+
 export default function PlayCanvas({
   frame, courtTemplate, roster = {}, edit = false, tool = null,
   onAddPlayer, onAddDefender, onSetBall, onAddAction, onErase, onGhostMark,
@@ -646,7 +658,8 @@ export default function PlayCanvas({
 
   type MoveDrag =
     | { kind: "lineDir"; index: number }
-    | { kind: "player" | "defender" | "text" | "cone" | "coach"; index: number }
+    | { kind: "player" | "defender" | "cone" | "coach"; index: number }
+    | { kind: "text"; index: number; offsetX: number; offsetY: number }
     | { kind: "zone"; index: number; offsetX: number; offsetY: number }
     | { kind: "ball" }
     | { kind: "extraball"; index: number }
@@ -760,7 +773,11 @@ export default function PlayCanvas({
         }
       }
       for (let i = 0; i < (frame.texts ?? []).length; i++) {
-        if (within(frame.texts![i], 20)) { setMoveDrag({ kind: "text", index: i }); setMovePos(p); return; }
+        if (hitsText(frame.texts![i], p.x, p.y)) {
+          // Grab it where you clicked, so a long label doesn't jump to centre on the pointer.
+          setMoveDrag({ kind: "text", index: i, offsetX: p.x - frame.texts![i].x, offsetY: p.y - frame.texts![i].y });
+          setMovePos(p); return;
+        }
       }
       for (let i = 0; i < (frame.zones ?? []).length; i++) {
         const z = frame.zones![i];
@@ -823,7 +840,7 @@ export default function PlayCanvas({
         onMoveActionWhole?.(moveDrag.index, a.x1 + dx, a.y1 + dy, a.x2 + dx, a.y2 + dy, a.curve ? { x: a.curve.x + dx, y: a.curve.y + dy } : undefined);
         onSelect?.({ kind: "action", index: moveDrag.index });
       }
-      else if (moveDrag.kind === "text") { onMoveText?.(moveDrag.index, p.x, p.y); onSelect?.({ kind: "text", index: moveDrag.index }); }
+      else if (moveDrag.kind === "text") { onMoveText?.(moveDrag.index, p.x - moveDrag.offsetX, p.y - moveDrag.offsetY); onSelect?.({ kind: "text", index: moveDrag.index }); }
       else if (moveDrag.kind === "cone") { onMoveCone?.(moveDrag.index, p.x, p.y); onSelect?.({ kind: "cone", index: moveDrag.index }); }
       else if (moveDrag.kind === "coach") { onMoveCoach?.(moveDrag.index, p.x, p.y); onSelect?.({ kind: "coach", index: moveDrag.index }); }
       else if (moveDrag.kind === "zone") { onMoveZone?.(moveDrag.index, p.x - moveDrag.offsetX, p.y - moveDrag.offsetY); onSelect?.({ kind: "zone", index: moveDrag.index }); }
@@ -1016,7 +1033,7 @@ export default function PlayCanvas({
           : a),
       };
     } else if (moveDrag.kind === "text") {
-      displayFrame = { ...frame, texts: (frame.texts ?? []).map((t, i) => i === moveDrag.index ? { ...t, x: movePos.x, y: movePos.y } : t) };
+      displayFrame = { ...frame, texts: (frame.texts ?? []).map((t, i) => i === moveDrag.index ? { ...t, x: movePos.x - moveDrag.offsetX, y: movePos.y - moveDrag.offsetY } : t) };
     } else if (moveDrag.kind === "cone") {
       displayFrame = { ...frame, cones: (frame.cones ?? []).map((c, i) => i === moveDrag.index ? { ...c, x: movePos.x, y: movePos.y } : c) };
     } else if (moveDrag.kind === "coach") {
@@ -1174,11 +1191,14 @@ export default function PlayCanvas({
       })()}
 
       {(displayFrame.texts ?? []).map((t, i) => {
-        const w = Math.max(24, t.text.length * 6.2 + 10);
+        const b = textBox(t);
+        // The court is dark in both themes, so the label is too: a fixed dark
+        // box with gold text, rather than the page's surface colour (which in
+        // light mode made a pale box with faint gold text).
         return (
-          <g key={i} style={{ cursor: edit ? "pointer" : undefined }} onDoubleClick={edit ? () => onEditText?.(i) : undefined}>
-            <rect x={t.x - w / 2} y={t.y - 10} width={w} height={18} rx={4} fill="var(--surface)" stroke="var(--gold)" strokeWidth={1} opacity={0.92} />
-            <text x={t.x} y={t.y} textAnchor="middle" dominantBaseline="central" fontSize={11} fontWeight={500} fill="var(--gold)">{t.text}</text>
+          <g key={i} style={{ cursor: edit ? "move" : undefined }} onDoubleClick={edit ? () => onEditText?.(i) : undefined}>
+            <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={4} fill="rgba(18,15,10,0.88)" stroke="#d9a92e" strokeWidth={1} />
+            <text x={t.x} y={t.y} textAnchor="middle" dominantBaseline="central" fontSize={11} fontWeight={600} fill="#f0c040">{t.text}</text>
           </g>
         );
       })}
@@ -1195,9 +1215,10 @@ export default function PlayCanvas({
       {selected && selected.kind === "action" && displayFrame.actions[selected.index] && (
         <path d={linePath(displayFrame.actions[selected.index])} fill="none" stroke="var(--gold)" strokeWidth={6} opacity={0.35} />
       )}
-      {selected && selected.kind === "text" && (displayFrame.texts ?? [])[selected.index] && (
-        <circle cx={(displayFrame.texts ?? [])[selected.index].x} cy={(displayFrame.texts ?? [])[selected.index].y} r={16} fill="none" stroke="var(--gold)" strokeWidth={2} strokeDasharray="4,3" />
-      )}
+      {selected && selected.kind === "text" && (displayFrame.texts ?? [])[selected.index] && (() => {
+        const b = textBox((displayFrame.texts ?? [])[selected.index]);
+        return <rect x={b.x - 4} y={b.y - 4} width={b.w + 8} height={b.h + 8} rx={6} fill="none" stroke="var(--gold)" strokeWidth={2} strokeDasharray="4,3" />;
+      })()}
       {selected && selected.kind === "cone" && (displayFrame.cones ?? [])[selected.index] && (
         <circle cx={(displayFrame.cones ?? [])[selected.index].x} cy={(displayFrame.cones ?? [])[selected.index].y} r={16} fill="none" stroke="var(--gold)" strokeWidth={2} strokeDasharray="4,3" />
       )}
