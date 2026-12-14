@@ -5,7 +5,7 @@
 
 import { useState, useEffect, useCallback, useRef, lazy, Suspense, type ComponentType, type CSSProperties } from "react";
 import { useHelpTopic } from "../../lib/help";
-import PlayCanvas, { CANVAS_W, CANVAS_H, defaultLetter } from "./PlayCanvas";
+import PlayCanvas, { CANVAS_W, CANVAS_H, defaultLetter, hitsText } from "./PlayCanvas";
 import { hoopPositions } from "./courtGeometry";
 import VideoField from "../shared/VideoField";
 import {
@@ -553,7 +553,8 @@ export default function PlayEditor({ existingPlay, currentUserRole, onSaved, onC
         }
         return true;
       }),
-      texts: (f.texts ?? []).filter((t) => !near(t, 20)),
+      // Anywhere on a label erases it, not just its middle.
+      texts: (f.texts ?? []).filter((t) => !hitsText(t, x, y)),
       zones: (f.zones ?? []).filter((z) => !(x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h)),
       cones: (f.cones ?? []).filter((c) => !near(c, 16)),
       coachMarkers: (f.coachMarkers ?? []).filter((c) => !near(c, 16)),
