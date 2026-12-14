@@ -11,6 +11,7 @@ import VideoField from "../shared/VideoField";
 import PlayPrintView from "../plays/PlayPrintView";
 import PlaylistPlayer from "../plays/PlaylistPlayer";
 import RosterShareRows from "../shared/RosterShareRows";
+import { getSeasonMode } from "../../lib/seasonMode";
 import {
   Playbook, Play, RosterPlayer,
   getPlaybooks, createPlaybook, updatePlaybook, setPlaybookStatus, deletePlaybook,
@@ -586,12 +587,31 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
             onAdd={(ids) => setPicked((prev) => { const next = new Set(prev); ids.forEach((id) => next.add(id)); return next; })}
             onRemove={(ids) => setPicked((prev) => { const next = new Set(prev); ids.forEach((id) => next.delete(id)); return next; })}
           />
-          {roster.map((r) => (
-            <label key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0", fontSize: 12, color: "var(--text)" }}>
-              <input type="checkbox" checked={picked.has(r.id)} onChange={() => togglePick(r.id)} />
-              {r.name}{r.jersey != null ? ` (#${r.jersey})` : ""}
-            </label>
-          ))}
+          {(() => {
+            // In season, a playbook goes to players on a team. Someone on no
+            // roster (cut, moved on, still in tryouts) isn't offered -- unless
+            // they already have it, so it can still be taken back.
+            const inSeason = getSeasonMode() === "inseason";
+            const onTeam = (r: typeof roster[number]) => !!r.home_roster_id || (r.extra_roster_ids ?? []).length > 0;
+            const shown = inSeason ? roster.filter((r) => onTeam(r) || picked.has(r.id)) : roster;
+            const hiddenCount = roster.length - shown.length;
+            return (
+              <>
+                {shown.map((r) => (
+                  <label key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0", fontSize: 12, color: "var(--text)" }}>
+                    <input type="checkbox" checked={picked.has(r.id)} onChange={() => togglePick(r.id)} />
+                    {r.name}{r.jersey != null ? ` (#${r.jersey})` : ""}
+                    {inSeason && !onTeam(r) && <span style={{ fontSize: 11, color: "var(--muted)" }}>· not on a team — untick to take it back</span>}
+                  </label>
+                ))}
+                {hiddenCount > 0 && (
+                  <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
+                    {hiddenCount} player{hiddenCount === 1 ? "" : "s"} not on a team {hiddenCount === 1 ? "isn't" : "aren't"} listed in season.
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <button onClick={saveAssignments} style={{ marginTop: 8, background: "var(--royal)", color: "#fff", border: "none", borderRadius: 7, padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
             Save assignments
           </button>
