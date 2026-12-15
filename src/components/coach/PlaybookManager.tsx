@@ -173,15 +173,16 @@ export default function PlaybookManager({ onOpenPlay, initialExpandedId, onMakeQ
             const isOpen = expanded === pb.id;
             return (
               <div key={pb.id} style={{ background: "var(--surface)", border: `1px solid ${pb.status === "active" ? "rgba(40,180,80,0.3)" : "var(--border)"}`, borderRadius: 10, padding: "12px 14px" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ flex: 1, cursor: "pointer" }} onClick={() => setExpanded(isOpen ? null : pb.id)}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <div style={{ flex: "1 1 160px", minWidth: 0, cursor: "pointer" }} onClick={() => setExpanded(isOpen ? null : pb.id)}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <span style={{ fontWeight: 700, fontSize: 14, color: "var(--text)" }}>{pb.name}</span>
                       <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 5, background: sc.bg, color: sc.color }}>{sc.label}</span>
                     </div>
                     {pb.description && <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>{pb.description}</div>}
                   </div>
-                  <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                  {/* On a phone these drop under the name instead of running off the card. */}
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     {onMakeQuiz && (
                       <button onClick={() => onMakeQuiz(pb, quizFor[pb.id] ?? null)}
                         title={quizFor[pb.id] ? "Open this playbook's quiz" : "Make a play quiz from this playbook"}
@@ -491,7 +492,7 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
                   onDragEnd={() => setDragId(null)}
                   onDragOver={(e) => { if (dragId && dragId !== p.id) e.preventDefault(); }}
                   onDrop={(e) => { e.preventDefault(); if (dragId) dropBefore(dragId, p.id); setDragId(null); }}
-                  style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 0", fontSize: 13, color: "var(--text)",
+                  style={{ display: "flex", alignItems: "center", gap: 6, rowGap: 4, flexWrap: "wrap", padding: "6px 0", fontSize: 13, color: "var(--text)",
                     borderTop: "1px solid var(--border)", opacity: dragId === p.id ? 0.4 : 1 }}>
                   <span title="Drag to reorder" style={{ cursor: "grab", color: "var(--muted)", fontSize: 13, userSelect: "none" }}>⋮⋮</span>
                   <div style={{ display: "flex", flexDirection: "column" }}>
@@ -499,7 +500,8 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
                     <button onClick={() => move(i, 1)} disabled={i === plays.length - 1} aria-label="Move down" style={arrowBtn}>▼</button>
                   </div>
                   <span style={{ width: 18, fontSize: 11, color: "var(--muted)", textAlign: "right" }}>{p.hidden ? "–" : n}</span>
-                  <div style={{ flex: 1, minWidth: 0, opacity: p.hidden ? 0.5 : 1 }}>
+                  {/* The name gets the room; on a phone the controls drop to a line of their own. */}
+                  <div style={{ flex: "1 1 170px", minWidth: 0, opacity: p.hidden ? 0.5 : 1, overflowWrap: "anywhere" }}>
                     {onOpenPlay ? (
                       // Checking a play is the thing you most want to do while building
                       // a playbook, so the title opens it rather than being dead text.
@@ -526,6 +528,7 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
                       );
                     })()}
                   </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: "auto" }}>
                   <select value={p.section ?? ""} onChange={(e) => pickSection(p.id, e.target.value)} title="Section"
                     style={{ maxWidth: 110, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--muted)", fontSize: 11, padding: "3px 4px", fontFamily: "inherit" }}>
                     <option value="">No section</option>
@@ -538,6 +541,7 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
                     {p.hidden ? "🙈" : "👁"}
                   </button>
                   <button onClick={() => removePlay(p.id)} style={{ background: "none", border: "1px solid var(--border)", color: "var(--muted)", borderRadius: 6, padding: "3px 8px", fontSize: 11, cursor: "pointer" }}>Remove</button>
+                  </div>
                 </div>
               );
             })}
@@ -591,9 +595,7 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
         </div>
       )}
       {shares.length > 0 && (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 64px 58px 110px", gap: "0 8px", fontSize: 10.5, color: "var(--muted)", padding: "2px 0" }}>
-          <span>Tap a player for their time on each play</span><span>Time</span><span>Opens</span><span>Last looked</span>
-        </div>
+        <div style={{ fontSize: 10.5, color: "var(--muted)", padding: "2px 0" }}>Time on these plays · tap a player for each play</div>
       )}
       {[...shares].sort((a: any, b: any) => (viewTime.get(b.shared_with)?.seconds ?? 0) - (viewTime.get(a.shared_with)?.seconds ?? 0)).map((s: any) => {
         const t = viewTime.get(s.shared_with);
@@ -601,19 +603,22 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
         return (
           <div key={s.id} style={{ fontSize: 12, color: "var(--text)", padding: "3px 0", borderTop: "1px solid var(--border)" }}>
             <button type="button" onClick={() => setTimeOpenFor(open ? null : s.shared_with)}
-              style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 64px 58px 110px", gap: "0 8px", width: "100%", background: "none", border: "none", padding: 0, textAlign: "left", font: "inherit", fontSize: 12, color: "var(--text)", cursor: "pointer" }}>
-              <span>{s.profiles?.name ?? "Player"} <span style={{ color: "var(--muted)" }}>{s.viewed_at ? "· viewed" : "· not viewed yet"}</span></span>
-              <span>{formatDuration(t?.seconds ?? 0)}</span>
-              <span style={{ color: "var(--muted)" }}>{t?.opens ? t.opens : "—"}</span>
-              <span style={{ color: "var(--muted)" }}>{formatWhen(t?.last ?? null)}</span>
+              style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "0 10px", width: "100%", background: "none", border: "none", padding: 0, textAlign: "left", font: "inherit", fontSize: 12, color: "var(--text)", cursor: "pointer" }}>
+              <span style={{ flex: "1 1 150px", minWidth: 0 }}>{open ? "▾" : "▸"} {s.profiles?.name ?? "Player"} <span style={{ color: "var(--muted)" }}>{s.viewed_at ? "· viewed" : "· not viewed yet"}</span></span>
+              <span style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>
+                {t?.seconds ? <b style={{ color: "var(--text)", fontWeight: 600 }}>{formatDuration(t.seconds)}</b> : "no time yet"}
+                {t?.opens ? ` · ${t.opens} open${t.opens === 1 ? "" : "s"}` : ""}
+                {t?.last ? ` · ${formatWhen(t.last)}` : ""}
+              </span>
             </button>
             {open && (
               <div style={{ padding: "3px 0 4px 12px" }}>
                 {plays.filter((p) => !p.hidden).map((p) => {
                   const pt = t?.byPlay.get(p.id);
                   return (
-                    <div key={p.id} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 64px 58px 110px", gap: "0 8px", fontSize: 11.5, color: "var(--muted)" }}>
-                      <span>{p.title}</span><span>{formatDuration(pt?.seconds ?? 0)}</span><span>{pt?.opens ? pt.opens : "—"}</span><span>{formatWhen(pt?.last ?? null)}</span>
+                    <div key={p.id} style={{ display: "flex", flexWrap: "wrap", gap: "0 10px", fontSize: 11.5, color: "var(--muted)", padding: "1px 0" }}>
+                      <span style={{ flex: "1 1 140px", minWidth: 0, color: "var(--text)" }}>{p.title}</span>
+                      <span style={{ whiteSpace: "nowrap" }}>{pt?.seconds ? formatDuration(pt.seconds) : "not opened"}{pt?.opens ? ` · ${pt.opens} open${pt.opens === 1 ? "" : "s"}` : ""}{pt?.last ? ` · ${formatWhen(pt.last)}` : ""}</span>
                     </div>
                   );
                 })}
