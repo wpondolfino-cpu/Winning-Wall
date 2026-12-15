@@ -5,14 +5,15 @@
 
 import { useEffect, useState } from "react";
 import { getMyStudyThisWeek, formatDuration } from "../../lib/playViewTime";
-import { getOfflineUser } from "../../lib/offlineFetch";
+import { supabase } from "../../lib/supabase";
 
 export default function MyFilmStudy({ compact = false }: { compact?: boolean }) {
   const [t, setT] = useState<{ seconds: number; playSeconds: number; quizSeconds: number } | null>(null);
   useEffect(() => {
-    const id = getOfflineUser();
-    if (!id) return;
-    getMyStudyThisWeek(id).then(setT).catch(() => undefined);
+    supabase.auth.getSession().then(({ data }) => {
+      const id = data.session?.user?.id;
+      if (id) getMyStudyThisWeek(id).then(setT).catch(() => undefined);
+    }).catch(() => undefined);
   }, []);
   if (!t || !t.seconds) return null;
   const parts = [
