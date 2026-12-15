@@ -2184,7 +2184,8 @@ export const answerReviewDeck = (questionId: string, optionId: string) =>
 //
 // Built and graded on the player's device from plays they can already
 // open in their assigned playbooks. Nothing is saved anywhere: no quiz,
-// no attempt, no score, no points, no review deck. Coaches never see it.
+// no attempt, no score, no points, no review deck. Only the time spent
+// taking it is recorded, as film study (SQL 240).
 
 /** Question types a self quiz uses, per play. Name that play is its own switch. */
 const SELF_QUIZ_TYPES: Partial<Record<PlayQType, number>> = { what_next: 2, tap_place: 2, who_ball: 2, two_part: 1, fill_read: 1 };

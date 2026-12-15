@@ -12,6 +12,7 @@ import PlayPrintView from "../plays/PlayPrintView";
 import PlaylistPlayer from "../plays/PlaylistPlayer";
 import RosterShareRows from "../shared/RosterShareRows";
 import { getSeasonMode } from "../../lib/seasonMode";
+import { getPlaybookViewTime, totalsByPlayer, formatDuration, formatWhen } from "../../lib/playViewTime";
 import {
   Playbook, Play, RosterPlayer,
   getPlaybooks, createPlaybook, updatePlaybook, setPlaybookStatus, deletePlaybook,
@@ -255,6 +256,9 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
   const [addSearch, setAddSearch] = useState("");
   const [shares, setShares] = useState<any[]>([]);
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
+  // Time players have spent on this playbook's plays (SQL 240), and whose is open.
+  const [viewTime, setViewTime] = useState<ReturnType<typeof totalsByPlayer>>(new Map());
+  const [timeOpenFor, setTimeOpenFor] = useState<string | null>(null);
   const [showAssign, setShowAssign] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [editingVideo, setEditingVideo] = useState(false);
@@ -296,6 +300,7 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
     ]);
     setPlays(pp); setMyPlays(mp); setShares(sh); setRoster(r);
     setPicked(new Set(sh.map((s: any) => s.shared_with)));
+    getPlaybookViewTime(playbook.id).then((rows) => setViewTime(totalsByPlayer(rows))).catch(() => undefined);
   }
 
   async function addPlay(playId: string) {
@@ -505,6 +510,21 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
                       <span style={{ textDecoration: p.hidden ? "line-through" : "none" }}>{p.title}</span>
                     )}
                     {p.hidden && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: "var(--gold-text)", border: "1px solid var(--gold)", borderRadius: 5, padding: "0 5px" }}>HIDDEN</span>}
+                    {!p.hidden && shares.length > 0 && (() => {
+                      // The team's time on this play, and who it's assigned to that hasn't opened it.
+                      let secs = 0, notOpened = 0;
+                      for (const s of shares) {
+                        const t = viewTime.get(s.shared_with)?.byPlay.get(p.id);
+                        secs += t?.seconds ?? 0;
+                        if (!t || !t.opens) notOpened += 1;
+                      }
+                      return (
+                        <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 1 }}>
+                          {secs ? `team ${formatDuration(secs)} · ` : ""}
+                          {notOpened === 0 ? "everyone's opened it" : `${notOpened} haven't opened it`}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <select value={p.section ?? ""} onChange={(e) => pickSection(p.id, e.target.value)} title="Section"
                     style={{ maxWidth: 110, background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--muted)", fontSize: 11, padding: "3px 4px", fontFamily: "inherit" }}>
@@ -570,11 +590,38 @@ function PlaybookDetail({ playbook, onChanged, onPrint, onWatch, onOpenPlay }: {
             : "They can't see it — this playbook is archived."}
         </div>
       )}
-      {shares.map((s: any) => (
-        <div key={s.id} style={{ fontSize: 12, color: "var(--text)", padding: "3px 0" }}>
-          {s.profiles?.name ?? "Player"} {s.viewed_at ? "· viewed" : "· not viewed yet"}
+      {shares.length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 64px 58px 110px", gap: "0 8px", fontSize: 10.5, color: "var(--muted)", padding: "2px 0" }}>
+          <span>Tap a player for their time on each play</span><span>Time</span><span>Opens</span><span>Last looked</span>
         </div>
-      ))}
+      )}
+      {[...shares].sort((a: any, b: any) => (viewTime.get(b.shared_with)?.seconds ?? 0) - (viewTime.get(a.shared_with)?.seconds ?? 0)).map((s: any) => {
+        const t = viewTime.get(s.shared_with);
+        const open = timeOpenFor === s.shared_with;
+        return (
+          <div key={s.id} style={{ fontSize: 12, color: "var(--text)", padding: "3px 0", borderTop: "1px solid var(--border)" }}>
+            <button type="button" onClick={() => setTimeOpenFor(open ? null : s.shared_with)}
+              style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 64px 58px 110px", gap: "0 8px", width: "100%", background: "none", border: "none", padding: 0, textAlign: "left", font: "inherit", fontSize: 12, color: "var(--text)", cursor: "pointer" }}>
+              <span>{s.profiles?.name ?? "Player"} <span style={{ color: "var(--muted)" }}>{s.viewed_at ? "· viewed" : "· not viewed yet"}</span></span>
+              <span>{formatDuration(t?.seconds ?? 0)}</span>
+              <span style={{ color: "var(--muted)" }}>{t?.opens ? t.opens : "—"}</span>
+              <span style={{ color: "var(--muted)" }}>{formatWhen(t?.last ?? null)}</span>
+            </button>
+            {open && (
+              <div style={{ padding: "3px 0 4px 12px" }}>
+                {plays.filter((p) => !p.hidden).map((p) => {
+                  const pt = t?.byPlay.get(p.id);
+                  return (
+                    <div key={p.id} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 64px 58px 110px", gap: "0 8px", fontSize: 11.5, color: "var(--muted)" }}>
+                      <span>{p.title}</span><span>{formatDuration(pt?.seconds ?? 0)}</span><span>{pt?.opens ? pt.opens : "—"}</span><span>{formatWhen(pt?.last ?? null)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
       <button onClick={() => setShowAssign((v) => !v)} style={{ marginTop: 8, background: "none", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 7, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>
         {showAssign ? "✕ Cancel" : "Manage assignments"}
       </button>

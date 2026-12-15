@@ -15,6 +15,7 @@ import { useState } from "react";
 import PlayViewer from "./PlayViewer";
 import PlayEditor from "./PlayEditor";
 import PlaybookManager from "../coach/PlaybookManager";
+import FilmStudy from "./FilmStudy";
 import { Play } from "../../lib/plays";
 
 interface Props {
@@ -25,7 +26,7 @@ interface Props {
 
 export default function PlaysHub({ currentUserRole, onMakeQuiz }: Props) {
   const [editing, setEditing] = useState<Play | "new" | null>(null);
-  const [tab, setTab] = useState<"plays" | "playbooks">("plays");
+  const [tab, setTab] = useState<"plays" | "playbooks" | "film">("plays");
   // A play opened from inside a playbook. Held here rather than in either
   // child so that closing it can put you back in the playbook you were
   // building, still expanded.
@@ -51,7 +52,7 @@ export default function PlaysHub({ currentUserRole, onMakeQuiz }: Props) {
     <div>
       {canManage && (
         <div style={{ display: "flex", gap: 4, marginBottom: 14, background: "var(--surface2)", borderRadius: 10, padding: 4, width: "fit-content" }}>
-          {(["plays", "playbooks"] as const).map(t => (
+          {(["plays", "playbooks", "film"] as const).map(t => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -62,13 +63,15 @@ export default function PlaysHub({ currentUserRole, onMakeQuiz }: Props) {
                 color: tab === t ? "#fff" : "var(--muted)",
               }}
             >
-              {t === "plays" ? "🏀 Plays" : "📋 Playbooks"}
+              {t === "plays" ? "🏀 Plays" : t === "playbooks" ? "📋 Playbooks" : "🎬 Film study"}
             </button>
           ))}
         </div>
       )}
 
-      {tab === "playbooks" && canManage ? (
+      {tab === "film" && canManage ? (
+        <FilmStudy />
+      ) : tab === "playbooks" && canManage ? (
         fromPlaybook ? (
           <PlayViewer
             currentUserRole={currentUserRole}

@@ -6,11 +6,12 @@
 //
 // Built and graded on the player's device (QuizPreview in its selfStudy
 // mode). Nothing is written anywhere: no quiz, no attempt, no score, no
-// points, no review deck. Coaches don't see it.
+// points, no review deck. Only the time spent goes to coaches (SQL 240).
 
 import { useEffect, useMemo, useState } from "react";
 import { getMyAssignedPlaybooks, getPlaybookPlays, type Play, type Playbook } from "../../lib/plays";
 import { buildSelfQuiz, draftsToBundle, type QuizBundle } from "../../lib/quizzes";
+import { useSelfQuizTimer } from "../../lib/playViewTime";
 import QuizPreview from "./QuizPreview";
 import { card, primaryBtn, secondaryBtn } from "./quizStyles";
 
@@ -37,6 +38,8 @@ export default function SelfQuizBuilder({ onClose, initialPlaybookId }: Props) {
   const [count, setCount] = useState<number | null>(10);
   const [namePlay, setNamePlay] = useState(true);
   const [bundle, setBundle] = useState<QuizBundle | null>(null);
+  // Time taking it counts as film study (SQL 240): only the time, never answers.
+  useSelfQuizTimer(bundle ? bundle.quiz.id : null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -131,7 +134,7 @@ export default function SelfQuizBuilder({ onClose, initialPlaybookId }: Props) {
       <button type="button" onClick={onClose} style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 13, marginBottom: 10, padding: 0 }}>← Back</button>
       <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 2 }}>🎯 Quiz myself</div>
       <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 12 }}>
-        Pick the plays and positions you want to work on. Just for you — nothing is saved and coaches don't see it.
+        Pick the plays and positions you want to work on. Your answers and score aren't saved — coaches only see how long you spend, as film study time.
       </div>
 
       {error && <div className="error-msg">{error}</div>}

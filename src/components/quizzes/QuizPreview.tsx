@@ -159,7 +159,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   const banner = selfStudy ? (
     <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginBottom: 12, padding: "8px 12px" }}>
       <span style={{ fontSize: 12, fontWeight: 700, color: "var(--royal-light, #4a6fe0)" }}>QUIZ MYSELF</span>
-      <span style={{ flex: 1, fontSize: 12, color: "var(--muted)" }}>Just for you — nothing is saved and coaches don't see it.</span>
+      <span style={{ flex: 1, fontSize: 12, color: "var(--muted)" }}>Your answers aren't saved. Coaches see only the time, as film study.</span>
       <button type="button" onClick={onClose} style={{ ...secondaryBtn, padding: "5px 10px", fontSize: 12 }}>Exit</button>
     </div>
   ) : (

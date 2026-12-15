@@ -11,6 +11,7 @@ import QuizTaker from "./QuizTaker";
 import QuizAttemptReview from "./QuizAttemptReview";
 import ReviewDeck from "./ReviewDeck";
 import SelfQuizBuilder from "./SelfQuizBuilder";
+import MyFilmStudy from "./MyFilmStudy";
 import { card, pill, primaryBtn, secondaryBtn, sectionTitle } from "./quizStyles";
 
 interface Props {
@@ -148,11 +149,12 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
         {deckCount > 0 && <button type="button" onClick={() => setDeckOpen(true)} style={primaryBtn}>Practice</button>}
       </div>
 
-      <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginTop: 8, marginBottom: 4 }}>
+      <div style={{ marginTop: 8 }}><MyFilmStudy /></div>
+      <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
         <span style={{ fontSize: 20 }}>🎯</span>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 600 }}>Quiz myself</div>
-          <div style={{ fontSize: 12, color: "var(--muted)" }}>Build your own quiz from your playbooks — the plays and positions you pick. Just for you.</div>
+          <div style={{ fontSize: 12, color: "var(--muted)" }}>Build your own quiz from your playbooks — the plays and positions you pick. The time counts as film study.</div>
         </div>
         <button type="button" onClick={() => setSelfOpen(true)} style={secondaryBtn}>Build</button>
       </div>

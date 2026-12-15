@@ -17,6 +17,7 @@ import PlayCanvas from "./PlayCanvas";
 import StepNote from "./StepNote";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { Play, RosterPlayer, playCrop } from "../../lib/plays";
+import { usePlayViewTimer } from "../../lib/playViewTime";
 
 const Play3DViewer = lazy(() => import("./Play3DViewer")) as unknown as ComponentType<{
   play: Play;
@@ -34,6 +35,8 @@ interface Props {
   plays: Play[];
   roster: Record<string, RosterPlayer>;
   startIndex?: number;
+  /** A player watching a playbook: count their time on each play under it (SQL 240). */
+  trackPlaybookId?: string;
   onClose: () => void;
 }
 
@@ -62,13 +65,17 @@ class ThreeDFallback extends Component<{ children: ReactNode; onFail: () => void
 const btn: React.CSSProperties = { padding: "8px 12px", fontSize: 13, borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface2)", color: "var(--text)", cursor: "pointer", fontFamily: "inherit" };
 const primary: React.CSSProperties = { ...btn, background: "var(--royal)", borderColor: "var(--royal)", color: "#fff", fontWeight: 600 };
 
-export default function PlaylistPlayer({ title, plays, roster, startIndex = 0, onClose }: Props) {
+export default function PlaylistPlayer({ title, plays, roster, startIndex = 0, trackPlaybookId, onClose }: Props) {
   const isMobile = useIsMobile();
   const [idx, setIdx] = useState(Math.min(Math.max(0, startIndex), Math.max(0, plays.length - 1)));
+  const playingRef = useRef(false);
+  usePlayViewTimer(plays[idx]?.id ?? null, trackPlaybookId ?? null, !!trackPlaybookId, () => playingRef.current);
   const [mode, setMode] = useState<"2d" | "3d">(() => (readPref(MODE_KEY) === "3d" ? "3d" : "2d"));
   const [auto, setAuto] = useState<boolean>(() => readPref(AUTO_KEY) === "1");
   const [speed, setSpeed] = useState(1);
   const [phase, setPhase] = useState<Phase>("title");
+  // Watching it play counts as studying, touch or not.
+  playingRef.current = phase === "playing";
   const [countdown, setCountdown] = useState(AUTO_WAIT_S);
   // Bumped every time a play (re)starts; anything left over from an
   // earlier run checks it and stands down.

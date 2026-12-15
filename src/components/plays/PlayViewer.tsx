@@ -28,6 +28,8 @@ import {
 import { embedJsonInPdf, extractJsonFromPdf, drawSimpleCoverPage, svgElementToPngBytes } from "../../lib/pdfDataExport";
 import NewInSharedLibrary from "../library/NewInSharedLibrary";
 import AddToSharedLibrary from "../library/AddToSharedLibrary";
+import MyFilmStudy from "../quizzes/MyFilmStudy";
+import { usePlayViewTimer, getSharedPlayViewTime, totalsByPlayer, formatDuration, formatWhen } from "../../lib/playViewTime";
 
 // Lazy-loaded: three.js is a large dependency, and most people watching a
 // play never open the 3D view — this keeps it out of everyone's initial
@@ -134,6 +136,9 @@ export default function PlayViewer({ currentUserRole, onEdit, onCreateNew, initi
   const [openPlaybook, setOpenPlaybook] = useState<{ pb: Playbook & { share_id: string }; plays: PlaybookPlay[] } | null>(null);
   // "Play all" for the open playbook.
   const [watchingPlaybook, setWatchingPlaybook] = useState(false);
+  // A player's time on the play they have open (coaches see it, SQL 240).
+  // Inside a playbook it's filed under that playbook.
+  usePlayViewTimer(openPlay?.id ?? null, openPlay && openPlaybook ? openPlaybook.pb.id : null, isPlayer && !!openPlay && !watchingPlaybook);
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
   const [toast, setToast] = useState("");
 
@@ -391,6 +396,7 @@ export default function PlayViewer({ currentUserRole, onEdit, onCreateNew, initi
         title={openPlaybook.pb.name}
         plays={openPlaybook.plays.filter((p) => !p.hidden)}
         roster={rosterMap}
+        trackPlaybookId={isPlayer ? openPlaybook.pb.id : undefined}
         onClose={() => setWatchingPlaybook(false)}
       />
     );
@@ -402,6 +408,7 @@ export default function PlayViewer({ currentUserRole, onEdit, onCreateNew, initi
         <button onClick={() => setOpenPlaybook(null)} style={{ marginBottom: 10 }}>← Back</button>
         <h2 style={{ fontSize: 18, marginBottom: 4 }}>{openPlaybook.pb.name}</h2>
         {openPlaybook.pb.description && <p style={{ fontSize: 13, color: "var(--muted)", marginBottom: 12 }}>{openPlaybook.pb.description}</p>}
+        {isPlayer && <p style={{ fontSize: 11.5, color: "var(--muted)", margin: "0 0 10px" }}>👀 Coaches can see how much time you spend on these plays.</p>}
         {/* Play quizzes built from this playbook, if any (players only see quizzes sent to them). */}
         <PlayerQuizList playbookId={openPlaybook.pb.id} />
         {getYouTubeId(openPlaybook.pb.video_url) && (
@@ -458,6 +465,7 @@ export default function PlayViewer({ currentUserRole, onEdit, onCreateNew, initi
   return (
     <div>
       {exportingPlay && <HiddenFramesSnapshotter play={exportingPlay} onCaptured={(pngs) => { handleExportReimportable(exportingPlay, pngs); setExportingPlay(null); }} />}
+      {isPlayer && <MyFilmStudy compact />}
       <div style={{ display: "flex", background: "var(--surface2)", borderRadius: 12, padding: 5, marginBottom: 20, border: "1px solid var(--border)" }}>
         <button onClick={() => setTab("mine")} style={{ flex: 1, padding: "9px", borderRadius: 9, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 600, background: tab === "mine" ? "var(--royal)" : "transparent", color: tab === "mine" ? "#fff" : "var(--muted)", transition: "all .2s" }}>My plays</button>
         <button onClick={() => setTab("shared")} style={{ flex: 1, padding: "9px", borderRadius: 9, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 600, background: tab === "shared" ? "var(--royal)" : "transparent", color: tab === "shared" ? "#fff" : "var(--muted)", transition: "all .2s" }}>Shared with me</button>
@@ -953,12 +961,15 @@ function ShareIcon() {
 // A Google-Docs-style share dialog — pick people to add, see who already has
 // access, remove them — without navigating away from wherever you are.
 function SharePopup({ play, onClose }: { play: Play; onClose: () => void }) {
+  // Time each person has spent on this play, shared on its own (SQL 240).
+  const [viewTime, setViewTime] = useState<ReturnType<typeof totalsByPlayer>>(new Map());
   const [shares, setShares] = useState<any[]>([]);
   const [targets, setTargets] = useState<PlayShareTarget[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
+    getSharedPlayViewTime(play.id).then((rows) => setViewTime(totalsByPlayer(rows))).catch(() => undefined);
     Promise.all([getPlayShares(play.id), getStaff(), getRoster()]).then(([s, staff, roster]) => {
       setShares(s);
       setTargets([...staff, ...roster.map((r) => ({ id: r.id, name: r.name }))]);
@@ -1049,7 +1060,8 @@ function SharePopup({ play, onClose }: { play: Play; onClose: () => void }) {
         {!loading && shares.length === 0 && <p style={{ fontSize: 13, color: "var(--muted)" }}>Not shared with anyone yet.</p>}
         {shares.map((s) => (
           <div key={s.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0", fontSize: 13, borderBottom: "1px solid var(--border)" }}>
-            <span>{s.profiles?.name ?? "Someone"} <span style={{ color: "var(--muted)", fontSize: 11 }}>{s.viewed_at ? "· viewed" : "· not viewed yet"}</span></span>
+            <span>{s.profiles?.name ?? "Someone"} <span style={{ color: "var(--muted)", fontSize: 11 }}>{s.viewed_at ? "· viewed" : "· not viewed yet"}
+              {(() => { const t = viewTime.get(s.shared_with); return t && t.seconds ? ` · ${formatDuration(t.seconds)} over ${t.opens} open${t.opens === 1 ? "" : "s"} · ${formatWhen(t.last)}` : ""; })()}</span></span>
             <button onClick={() => handleRevoke(s.id)} style={{ fontSize: 12, padding: "4px 10px" }}>Remove</button>
           </div>
         ))}
