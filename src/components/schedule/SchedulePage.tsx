@@ -269,6 +269,21 @@ export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpe
 
   const visible = scaffold;
 
+  /**
+   * Players: games from the last 7 days stay at the top of the schedule,
+   * so a report pushed the next day (or after a weekend) is one tap from
+   * the page the app opens on. Seven days rather than "this week" since
+   * weeks start Sunday -- a Saturday game's Sunday report would otherwise
+   * vanish the moment it came out. Coaches see everything already.
+   */
+  const recentGames = (isCoach || showPast) ? [] : weeks
+    .flatMap(w => w.items)
+    .filter(i => i.kind === "game" && i.date < today && i.date >= addDays(today, -7))
+    .filter(i => !i.rosterIds?.length || !homeRosterId || i.rosterIds.includes(homeRosterId)
+      || (extraRosterIds ?? []).some(id => i.rosterIds!.includes(id)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const reportReady = (i: ScheduleItem) => i.trackStats !== false && Boolean(i.played && i.published);
+
   const weekKey = (w: ScheduleWeek) => w.id ?? w.start_date ?? w.name;
 
   /**
@@ -511,6 +526,56 @@ export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpe
       )}
       {showImport && (
         <ScheduleImport season={seasonLabel} seasonId={seasonId} userId={userId} rosters={rosters} onClose={() => setShowImport(false)} onImported={load} />
+      )}
+
+      {recentGames.length > 0 && (
+        <div>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: "var(--muted)", margin: "18px 0 8px" }}>
+            Recent games
+          </div>
+          {recentGames.map(item => {
+            const ready = reportReady(item);
+            const tracked = item.trackStats !== false;
+            const hasScore = item.scoreUs != null && item.scoreThem != null;
+            const result = hasScore ? `${item.scoreUs! > item.scoreThem! ? "W" : item.scoreUs! < item.scoreThem! ? "L" : "T"} ${item.scoreUs}–${item.scoreThem}` : null;
+            return (
+              <div key={"recent" + item.id}>
+                <div
+                  onClick={() => ready
+                    ? onOpenTab?.("gamestats", { gameId: item.id, view: "report" })
+                    : setExpanded(expanded === item.id ? null : item.id)}
+                  style={{
+                    position: "relative", overflow: "hidden",
+                    display: "flex", gap: 12, alignItems: "center",
+                    background: ready ? "rgba(40,180,80,0.10)" : tint(teamColour[(item.rosterIds ?? [])[0]], 0.12),
+                    border: `1px solid ${ready ? "rgba(40,180,80,0.45)" : "var(--border)"}`,
+                    borderRadius: 10, padding: "10px 12px 10px 16px", marginBottom: 6, cursor: "pointer",
+                  }}
+                >
+                  <span aria-hidden style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 5, background: stripeFor(item.rosterIds, teamColour) }} />
+                  <div style={{ textAlign: "center", minWidth: 34 }}>
+                    <div style={{ fontSize: 11, color: "var(--muted)" }}>{fmtWeekday(item.date).slice(0, 3)}</div>
+                    <div style={{ fontSize: 17, fontWeight: 700 }}>{fmtDayNum(item.date)}</div>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 15, fontWeight: 700 }}>{item.title}</div>
+                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                      {result ? `Final · ${result}` : "Final"}
+                    </div>
+                  </div>
+                  {ready ? (
+                    <span style={{ fontSize: 12, fontWeight: 700, background: "#2f9e5a", color: "#fff", borderRadius: 8, padding: "5px 10px", whiteSpace: "nowrap" }}>
+                      📊 Report ›
+                    </span>
+                  ) : tracked ? (
+                    <span style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap" }}>Report not out yet</span>
+                  ) : null}
+                </div>
+                {expanded === item.id && !ready && <GameButtons item={item} />}
+              </div>
+            );
+          })}
+        </div>
       )}
 
       {visible.map(w => (
