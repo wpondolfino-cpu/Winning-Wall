@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { signIn, signUp, GRADE_CATEGORIES, GradeCategory } from "../lib/supabase";
 import { gradYearFromGrade, gradeCategoryFromGradYear, loadAcademicYear } from "../lib/teamDesigner";
 import { supabase } from "../lib/supabase";
+import { isNoConnection, tryOfflineSignIn } from "../lib/offlineSignIn";
 
 type Mode = "signin" | "signup" | "forgot";
 type Role = "player" | "coach";
@@ -94,6 +95,15 @@ export default function LoginPage() {
         return;
       }
     } catch (e: any) {
+      // No connection: the last account signed in on this device can still get in.
+      if (mode === "signin" && isNoConnection(e)) {
+        const r = await tryOfflineSignIn(email, password);
+        if (r === "ok") return;
+        setError(r === "wrong-password"
+          ? "No connection, and that password doesn't match the one last used on this device."
+          : "No connection. Without wifi or data, only the last account signed in on this device can sign in. Connect once to sign in to a different account.");
+        return;
+      }
       setError(e.message ?? "Something went wrong. Please try again.");
     } finally {
       setLoading(false);

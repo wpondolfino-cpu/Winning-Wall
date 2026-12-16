@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { User, Session } from "@supabase/supabase-js";
 import { supabase, getProfile, Profile } from "../lib/supabase";
 import { setOfflineUser } from "../lib/offlineFetch";
+import { keepSessionCopy } from "../lib/offlineSignIn";
 
 /**
  * The session this browser has kept, read straight from storage. With no
@@ -116,6 +117,7 @@ export function useAuth() {
       // No session only means signed out when it says so. Offline, the
       // sign-in can't renew and comes back empty; that isn't signing out.
       if (!session && event !== "SIGNED_OUT") return;
+      keepSessionCopy(session);
       setSession(session);
       setUser(session?.user ?? null);
       setOfflineUser(session?.user?.id ?? null);
@@ -127,7 +129,11 @@ export function useAuth() {
       }
     });
 
-    return () => subscription.unsubscribe();
+    // Signed in offline (LoginPage, offlineSignIn.ts): the sign-in is back on the device.
+    const onOfflineSignIn = () => { void normalCheck(); };
+    window.addEventListener("ww-offline-signin", onOfflineSignIn);
+
+    return () => { subscription.unsubscribe(); window.removeEventListener("ww-offline-signin", onOfflineSignIn); };
   }, []);
 
   async function loadProfile(userId: string) {

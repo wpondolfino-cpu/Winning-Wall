@@ -4,6 +4,7 @@
 import { supabase, Profile } from "./supabase";
 import { unlinkDevice } from "./onesignal";
 import { clearOfflineReads, getOfflineUser, setOfflineUser } from "./offlineFetch";
+import { forgetOfflineSignIn, rememberForOffline } from "./offlineSignIn";
 
 export async function signUp(
   email: string,
@@ -41,6 +42,8 @@ export async function signUp(
 export async function signIn(email: string, password: string) {
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw error;
+  // So this account can sign in again here with no connection (offlineSignIn.ts).
+  await rememberForOffline(email, password, data.session);
   return data;
 }
 
@@ -52,6 +55,7 @@ export async function signOut() {
   // to send stay, and go out the next time they sign in here.)
   const uid = getOfflineUser();
   setOfflineUser(null);
+  forgetOfflineSignIn();
   await clearOfflineReads(uid);
   // With no connection the server can't be told; sign out on this device anyway.
   const { error } = await supabase.auth.signOut();
