@@ -1,6 +1,7 @@
 // src/components/gameday/GameDaySheetEditor.tsx
 import { useState, useEffect, useCallback, useRef } from "react";
-import { GameDaySheet, GameDayCall, GameDaySection, SectionGroup, GameDaySectionRow, getSections, seedSections, addSection, updateSection, deleteSection, getGameDaySheet, getGameDayCalls, createGameDayCall, updateGameDayCall, deleteGameDayCall, deleteGameDayCalls, reorderGameDayCalls, bulkCreateGameDayCalls } from "../../lib/gameDaySheets";
+import { GameDaySheet, GameDayCall, GameDaySection, SectionGroup, GameDaySectionRow, getSections, seedSections, addSection, updateSection, deleteSection, getGameDaySheet, getGameDayCalls, createGameDayCall, updateGameDayCall, deleteGameDayCall, deleteGameDayCalls, reorderGameDayCalls, bulkCreateGameDayCalls, ensureOpponentSections } from "../../lib/gameDaySheets";
+import ScoutPlaysImport from "./ScoutPlaysImport";
 import { getMyPlays, Play } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 import GameDaySheetPrintView from "./GameDaySheetPrintView";
@@ -83,6 +84,16 @@ export default function GameDaySheetEditor({ sheetId, onClose }: Props) {
   const undoStack = useRef<UndoAction[]>([]);
   const [canUndo, setCanUndo] = useState(false);
   const [showPrint, setShowPrint] = useState(false);
+  // The Opponent group's "Import from scout sheet" picker.
+  const [importingScout, setImportingScout] = useState(false);
+  const [oppError, setOppError] = useState<string | null>(null);
+
+  async function addOpponentSections() {
+    if (!sheet) return;
+    setOppError(null);
+    try { await ensureOpponentSections(sheet.id); await load(); }
+    catch (e: any) { setOppError(e?.message ?? "Couldn't add the opponent section."); }
+  }
 
   const load = useCallback(async () => {
     const [s, c, p] = await Promise.all([getGameDaySheet(sheetId), getGameDayCalls(sheetId), getMyPlays()]);
@@ -415,6 +426,40 @@ export default function GameDaySheetEditor({ sheetId, onClose }: Props) {
           <div style={{ background: "rgba(240,192,64,0.12)", color: "var(--gold-text)", fontWeight: 700, padding: "5px 10px", borderRadius: 6, margin: "14px 0 4px" }}>SPECIALS</div>
           {sections.filter(x => x.group === "specials").map(renderSection)}
             {addSectionRow("specials")}
+
+          {/* What the other team runs, in our shorthand ("Horns flare zoom"). */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, background: "rgba(127,119,221,0.14)", color: "var(--text)", fontWeight: 700, padding: "5px 10px", borderRadius: 6, margin: "14px 0 4px" }}>
+            <span style={{ flex: 1 }}>OPPONENT</span>
+            {sections.some(x => x.group === "opponent") && (
+              <button type="button" onClick={() => setImportingScout(v => !v)}
+                style={{ background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 6, padding: "3px 8px", fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>
+                {importingScout ? "Close import" : "Import from scout sheet"}
+              </button>
+            )}
+          </div>
+          {!sections.some(x => x.group === "opponent") ? (
+            <div style={{ fontSize: 12.5, color: "var(--muted)", padding: "4px 2px" }}>
+              Their sets, BLOBs and SLOBs, one line each.{" "}
+              <button type="button" onClick={addOpponentSections}
+                style={{ background: "none", border: "1px dashed var(--border)", color: "var(--text)", borderRadius: 6, padding: "3px 8px", fontSize: 12, cursor: "pointer" }}>
+                + Add opponent section
+              </button>
+              {oppError && <div style={{ color: "var(--danger-text)", marginTop: 4 }}>{oppError}</div>}
+            </div>
+          ) : (
+            <>
+              {importingScout && sheet && (
+                <ScoutPlaysImport sheetId={sheet.id} calls={calls} onClose={() => setImportingScout(false)}
+                  onAdded={(created) => {
+                    if (created.length) pushUndo({ label: `Import ${created.length} from scout sheet`, run: async () => { await deleteGameDayCalls(created.map(c => c.id)); } });
+                    setImportingScout(false);
+                    load();
+                  }} />
+              )}
+              {sections.filter(x => x.group === "opponent").map(renderSection)}
+              {addSectionRow("opponent")}
+            </>
+          )}
         </div>
 
         {/* Parked sections, with a count so one holding calls isn't

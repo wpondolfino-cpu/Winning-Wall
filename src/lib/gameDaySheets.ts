@@ -8,14 +8,105 @@ import { supabase } from "./supabase";
  */
 export type GameDaySection = string;
 
-export type SectionGroup = "offense" | "blobsSlobs" | "defense" | "specials";
+export type SectionGroup = "offense" | "blobsSlobs" | "defense" | "specials" | "opponent";
 
 export const SECTION_GROUPS: { key: SectionGroup; label: string }[] = [
   { key: "offense", label: "Offense" },
   { key: "blobsSlobs", label: "BLOBs & SLOBs" },
   { key: "defense", label: "Defense" },
   { key: "specials", label: "Specials" },
+  { key: "opponent", label: "Opponent" },
 ];
+
+/**
+ * The opponent's plays (SQL 239): what they run, in our shorthand. Added
+ * to a new sheet, and to an older one with "Add opponent section".
+ */
+export const OPPONENT_SECTIONS: { key: string; group: SectionGroup; label: string }[] = [
+  { key: "opp_sets", group: "opponent", label: "Their sets" },
+  { key: "opp_blobs", group: "opponent", label: "Their BLOBs" },
+  { key: "opp_slobs", group: "opponent", label: "Their SLOBs" },
+];
+
+/** Gives a sheet the opponent sections, after whatever it has. Idempotent. */
+export async function ensureOpponentSections(sheetId: string): Promise<void> {
+  const existing = await getSections(sheetId);
+  const start = existing.length ? Math.max(...existing.map(s => s.sort_order)) + 1 : 0;
+  const { error } = await supabase.from("gameday_sections").upsert(
+    OPPONENT_SECTIONS.map((d, i) => ({
+      sheet_id: sheetId, key: d.key, label: d.label, group: d.group,
+      sort_order: start + i, hidden: false, is_builtin: true,
+    })),
+    { onConflict: "sheet_id,key", ignoreDuplicates: true }
+  );
+  if (error) {
+    throw new Error(/check constraint|violates/i.test(error.message)
+      ? "The opponent section needs SQL 239 run first."
+      : error.message);
+  }
+}
+
+/**
+ * Words for what a play does, as they'd go on a sheet: in a description,
+ * the first spelling found is shown as the second. Longest first, so
+ * "back screen" is found before "screen" could be.
+ */
+const ACTION_TERMS: [RegExp, string][] = [
+  [/\bpin[- ]?downs?\b/, "pin down"],
+  [/\bdown[- ]?screens?\b/, "down screen"],
+  [/\bback[- ]?screens?\b/, "back screen"],
+  [/\bcross[- ]?screens?\b/, "cross screen"],
+  [/\bflare(?:s| screens?)?\b/, "flare"],
+  [/\bball[- ]?screens?\b|\bpick[- ]and[- ]roll\b|\bp&r\b|\bpnr\b/, "ball screen"],
+  [/\bstep[- ]?up\b/, "step up"],
+  [/\bhand[- ]?offs?\b|\bdhos?\b/, "DHO"],
+  [/\bhand[- ]?back\b/, "hand back"],
+  [/\bstagger(?:s|ed)?\b/, "stagger"],
+  [/\bzoom\b/, "zoom"],
+  [/\bram\b/, "ram"],
+  [/\bspain\b/, "Spain"],
+  [/\biverson\b/, "Iverson"],
+  [/\bchin\b/, "chin"],
+  [/\bucla\b/, "UCLA"],
+  [/\bflex\b/, "flex"],
+  [/\bshuffle\b/, "shuffle"],
+  [/\belevator\b/, "elevator"],
+  [/\bhammer\b/, "hammer"],
+  [/\bwedge\b/, "wedge"],
+  [/\brip\b/, "rip"],
+  [/\bdrag\b/, "drag"],
+  [/\bdouble\b/, "double"],
+  [/\bslips?\b/, "slip"],
+  [/\bpops?\b/, "pop"],
+  [/\bcurls?\b/, "curl"],
+  [/\bfades?\b/, "fade"],
+  [/\bback[- ]?doors?\b/, "backdoor"],
+  [/\bpost[- ]?ups?\b/, "post up"],
+  [/\blobs?\b/, "lob"],
+];
+
+/**
+ * A play's shorthand for the sheet: its name, then the actions its
+ * description mentions, in the order they happen -- "Horns: 1 takes a
+ * flare screen from the 5, passes to the 5 and dribbles into a zoom"
+ * becomes "Horns flare zoom". Only a suggestion; the coach edits it.
+ */
+export function playShorthand(name: string, description: string | null | undefined): string {
+  const base = name.trim();
+  const text = (description ?? "").toLowerCase();
+  const have = base.toLowerCase();
+  const found: { at: number; word: string }[] = [];
+  for (const [re, word] of ACTION_TERMS) {
+    const m = re.exec(text);
+    if (!m) continue;
+    if (have.includes(word.toLowerCase())) continue;
+    // "back screen" also matches "screen"-less terms; keep one per spot.
+    if (found.some(f => f.word === word || Math.abs(f.at - m.index) < 2)) continue;
+    found.push({ at: m.index, word });
+  }
+  const words = found.sort((a, b) => a.at - b.at).slice(0, 4).map(f => f.word);
+  return [base, ...words].join(" ").trim();
+}
 
 /**
  * What a NEW sheet starts with. Eleven, not thirteen.
@@ -159,6 +250,8 @@ export async function createGameDaySheet(name: string): Promise<GameDaySheet> {
   const { data, error } = await supabase.from("gameday_sheets").insert({ name: name.trim(), created_by: user.id }).select().single();
   if (error) throw error;
   await seedSections(data.id);
+  // Before SQL 239 the opponent sections can't be added; the sheet is fine without them.
+  await ensureOpponentSections(data.id).catch(() => undefined);
   return data;
 }
 

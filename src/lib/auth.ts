@@ -3,6 +3,7 @@
 
 import { supabase, Profile } from "./supabase";
 import { unlinkDevice } from "./onesignal";
+import { clearOfflineReads, getOfflineUser, setOfflineUser } from "./offlineFetch";
 
 export async function signUp(
   email: string,
@@ -46,8 +47,15 @@ export async function signIn(email: string, password: string) {
 export async function signOut() {
   // Unlink this device from the account first, so it stops receiving
   // this player's notifications once they're signed out.
-  await unlinkDevice();
-  await supabase.auth.signOut();
+  try { await unlinkDevice(); } catch { /* offline: nothing to unlink from */ }
+  // This person's saved data comes off the device. (Changes still waiting
+  // to send stay, and go out the next time they sign in here.)
+  const uid = getOfflineUser();
+  setOfflineUser(null);
+  await clearOfflineReads(uid);
+  // With no connection the server can't be told; sign out on this device anyway.
+  const { error } = await supabase.auth.signOut();
+  if (error) await supabase.auth.signOut({ scope: "local" });
 }
 
 export async function getProfile(userId: string): Promise<Profile | null> {

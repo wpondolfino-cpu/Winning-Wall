@@ -115,6 +115,8 @@ import {
   queuePossession,
   queueCount,
   getGamePossessionsMerged,
+  fetchOurTeamName,
+  fetchActivePlayCalls,
   deletePossession,
   tidyGameOrder,
   computeFinalScore,
@@ -324,16 +326,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
   // Our name for the score: the school (Attleboro), else the program.
   useEffect(() => {
     if (intrasquad) { setOurName("Team 1"); return; }
-    (async () => {
-      const { data: g } = await supabase.from("games").select("program_id").eq("id", gameId).maybeSingle();
-      const pid = (g as any)?.program_id;
-      if (!pid) return;
-      const { data: prog } = await supabase.from("programs").select("name, organizations(name, short_name)").eq("id", pid).maybeSingle();
-      const org = (prog as any)?.organizations;
-      const raw: string = org?.name || (prog as any)?.name || "";
-      const short = raw.replace(/\s+(High School|HS|Middle School|Academy|School)\b.*$/i, "").trim();
-      if (short) setOurName(short);
-    })().catch(() => undefined);
+    fetchOurTeamName(gameId).then((short) => { if (short) setOurName(short); }).catch(() => undefined);
   }, [gameId, intrasquad]);
 
   useEffect(() => {
@@ -344,7 +337,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
   }, []);
 
   async function loadPlayCalls() {
-    const { data } = await supabase.from("play_calls").select("*").eq("status", "active");
+    const { data } = await fetchActivePlayCalls();
     let calls = (data as PlayCall[]) ?? [];
     calls = await seedPressTypes(calls);
     setPlayCalls(calls);

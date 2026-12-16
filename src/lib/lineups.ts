@@ -207,6 +207,9 @@ export async function createShift(
   const { data, error } = await supabase
     .from("shifts")
     .insert({
+      // Made here, not by the database, so a sub entered with no wifi has
+      // its real id from the start and later changes to it line up.
+      id: crypto.randomUUID(),
       game_id: gameId,
       quarter,
       start_sequence: startSequence,
@@ -312,7 +315,7 @@ export async function addFoulTrouble(
 ): Promise<{ error: string | null; event: LineupEvent | null }> {
   const { data, error } = await supabase
     .from("lineup_events")
-    .insert({ game_id: gameId, quarter, sequence, player_id: playerId, event_type: "foul_trouble", detail, created_by: userId })
+    .insert({ id: crypto.randomUUID(), game_id: gameId, quarter, sequence, player_id: playerId, event_type: "foul_trouble", detail, created_by: userId })
     .select()
     .single();
   return { error: error?.message ?? null, event: (data as LineupEvent) ?? null };

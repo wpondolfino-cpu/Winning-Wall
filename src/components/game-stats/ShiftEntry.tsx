@@ -15,7 +15,6 @@
 // the tab -- there's no save button and nothing to lose.
 
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "../../lib/supabase";
 import { getRosters } from "../../lib/practicePlanner";
 import {
   listShifts, listLineupEvents, listGamePlayers, lastStartingFive,
@@ -24,7 +23,7 @@ import {
   assignPossessions, validateShifts, lineupColors, FOUL_LEVELS, SIDE_LABEL,
   type Shift, type LineupEvent, type LineupPlayer, type FoulLevel, type ShiftSide,
 } from "../../lib/lineups";
-import { periodLabel, describePossession, periodLengthSeconds, DEFAULT_GAME_FORMAT, type GameFormat, type Possession } from "../../lib/gameStats";
+import { getGamePossessionsMerged, periodLabel, describePossession, periodLengthSeconds, DEFAULT_GAME_FORMAT, type GameFormat, type Possession } from "../../lib/gameStats";
 import { validateAnchor, formatClock, parseClock, autoColonClock } from "../../lib/lineupStats";
 
 interface Props {
@@ -103,13 +102,10 @@ export default function ShiftEntry({ gameId, userId, rosterId, format = DEFAULT_
   async function load() {
     setLoading(true);
     try {
-      const { data, error: possErr } = await supabase
-        .from("possessions")
-        .select("*")
-        .eq("game_id", gameId)
-        .order("sequence", { ascending: true });
-      if (possErr) throw new Error(`Couldn't load possessions: ${possErr.message}`);
-      setPossessions((data ?? []) as Possession[]);
+      // The server's possessions plus any still waiting on this device, so
+      // subs can be entered against a game tracked with no wifi.
+      const { possessions: merged } = await getGamePossessionsMerged(gameId);
+      setPossessions([...merged].sort((a, b) => a.sequence - b.sequence));
       setShifts(await listShifts(gameId));
       setEvents(await listLineupEvents(gameId));
       setPlayers(await listGamePlayers(rosterId, gameId));

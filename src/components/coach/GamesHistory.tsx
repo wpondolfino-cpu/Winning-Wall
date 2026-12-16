@@ -20,6 +20,8 @@ import { supabase } from "../../lib/supabase";
 import NumberField from "../game-stats/NumberField";
 import { getRosters } from "../../lib/practicePlanner";
 import { createGame, finishGame, isGameFinal, computeFinalScore, syncQueue, listSeasons, gameInSeasonTest, GAME_STRUCTURES, buildGameFormat, structuresForGameType, defaultStructureForGameType, GAME_TYPES, GAME_GROUPS, gameTypesForGroup, type Game, type GameType, type GameGroup, type PeriodFormat, type Possession } from "../../lib/gameStats";
+import { prepareUpcomingForOffline, upcomingGameIds } from "../../lib/offlinePrep";
+import OfflineReady from "../game-stats/OfflineReady";
 
 interface Props {
   userId: string;
@@ -112,6 +114,8 @@ export default function GamesHistory({ userId, onOpenGame, onOpenShifts, onEditG
     const { data } = await supabase.from("games").select("*").eq("track_stats", true).order("game_date", { ascending: false });
     setGames((data as Game[]) ?? []);
     setLoading(false);
+    // Save what the coming games need, so they can be tracked in a gym with no wifi.
+    if (data) void prepareUpcomingForOffline(data as any[]);
   }
 
   useEffect(() => {
@@ -272,6 +276,8 @@ export default function GamesHistory({ userId, onOpenGame, onOpenShifts, onEditG
           New game
         </button>
       </div>
+
+      <OfflineReady upcoming={upcomingGameIds(games as any[]).length} />
 
       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
         <input

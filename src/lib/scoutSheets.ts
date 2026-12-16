@@ -117,6 +117,20 @@ export async function getOpponentLastGames(opponentId: string, limit = 5) {
   return (await getOpponentGames(opponentId)).slice(0, limit);
 }
 
+/** Every scout sheet, newest game first, with who it's on -- for picking one to copy plays from. */
+export async function listScoutSheetsForPicking(): Promise<{ id: string; opponentName: string; gameDate: string | null; createdAt: string }[]> {
+  const { data, error } = await supabase
+    .from("scout_sheets")
+    .select("id, created_at, opponents(name), games(game_date)")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as any[]).map(r => {
+    const o = Array.isArray(r.opponents) ? r.opponents[0] : r.opponents;
+    const g = Array.isArray(r.games) ? r.games[0] : r.games;
+    return { id: r.id as string, opponentName: (o?.name as string) ?? "Opponent", gameDate: (g?.game_date as string) ?? null, createdAt: r.created_at as string };
+  }).sort((a, b) => (b.gameDate ?? b.createdAt).localeCompare(a.gameDate ?? a.createdAt));
+}
+
 export async function getScoutSheetsForOpponent(opponentId: string) {
   const { data, error } = await supabase
     .from("scout_sheets")

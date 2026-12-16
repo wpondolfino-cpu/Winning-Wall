@@ -9,8 +9,9 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { finishGame, isGameFinal, computeFinalScore, reopenGame, endQuarter, reopenQuarter, nextOpenQuarter, syncQueue, listSavedReports, deleteSavedReport, listSeasons, gameFormat, periodsInPlay, periodLabel, addGamePeriod, removeLastPeriod, suggestedPeriodMinutes, addPeriodLabel, periodCount, overtimeCount, lengthsEditable, emptyRegulationPeriods, getGamePossessionsMerged, tidyGameOrder, clearGameTracking, countTracked, DEFAULT_GAME_FORMAT, type GameFormat, type GameType, type SavedReport, type Possession } from "../../lib/gameStats";
+import { finishGame, isGameFinal, computeFinalScore, reopenGame, endQuarter, reopenQuarter, nextOpenQuarter, syncQueue, listSavedReports, deleteSavedReport, listSeasons, gameFormat, periodsInPlay, periodLabel, addGamePeriod, removeLastPeriod, suggestedPeriodMinutes, addPeriodLabel, periodCount, overtimeCount, lengthsEditable, emptyRegulationPeriods, getGamePossessionsMerged, fetchGameHeader, tidyGameOrder, clearGameTracking, countTracked, DEFAULT_GAME_FORMAT, type GameFormat, type GameType, type SavedReport, type Possession } from "../../lib/gameStats";
 import GamesHistory from "../coach/GamesHistory";
+import { prepareGameForOffline, prepareSharedForOffline } from "../../lib/offlinePrep";
 import GameTracker from "../coach/GameTracker";
 import GameReport, { ReportScope } from "./GameReport";
 import PossessionEditor from "./PossessionEditor";
@@ -85,11 +86,9 @@ export default function GameStatsHub({ currentUserRole, userId, initialGameId, i
 
   useEffect(() => {
     if (!activeGameId) { setGameFinal(null); setActiveOpponent(""); setClosedQuarters([]); setFormat(DEFAULT_GAME_FORMAT); setGameType("regular"); setRosterId(null); return; }
-    supabase
-      .from("games")
-      .select("final_score_us, final_score_them, opponent, closed_quarters, game_type, roster_id, period_format, regulation_periods, period_lengths, ot_minutes")
-      .eq("id", activeGameId)
-      .single()
+    // Opening a game online saves what it needs to keep going offline.
+    void prepareSharedForOffline().then(() => prepareGameForOffline(activeGameId));
+    fetchGameHeader(activeGameId)
       .then(({ data }) => {
         setGameFinal(data ? isGameFinal(data as any) : false);
         setActiveOpponent((data as any)?.opponent ?? "");

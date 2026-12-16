@@ -66,6 +66,18 @@ function SpecialsBlock({ calls, sections }: { calls: GameDayCall[]; sections: Ga
   );
 }
 
+function OpponentBlock({ calls, sections }: { calls: GameDayCall[]; sections: GameDaySectionRow[] }) {
+  const shown = sections.filter(s => s.group === "opponent" && !s.hidden);
+  // Nothing on it yet: leave it off the printout rather than print empty headings.
+  if (!shown.some(s => calls.some(c => c.section === s.key))) return null;
+  return (
+    <div>
+      <div style={{ background: "#eeedfe", color: "#3c3489", fontWeight: 600, padding: "4px 8px", marginBottom: 6 }}>OPPONENT</div>
+      {shown.map(s => <SectionBlock key={s.id} calls={calls} section={s.key} label={s.label} />)}
+    </div>
+  );
+}
+
 function PageShell({ children, name }: { children: React.ReactNode; name: string }) {
   return (
     <div className="print-page" style={{ background: "#fff", color: "#111", padding: 16, borderRadius: 8, marginBottom: 24, minWidth: PAGE_WIDTH_PX, maxWidth: PAGE_WIDTH_PX }}>
@@ -115,7 +127,7 @@ export default function GameDaySheetPrintView({ sheet, calls }: Props) {
         </button>
         {resolved && assignment !== "all-fit" && (
           <span style={{ fontSize: 12, color: "var(--muted)" }}>
-            Doesn't fit one page — {assignment === "specials-moved" ? "Specials moved to page 2" : "Specials and Defense moved to page 2"}
+            Doesn't fit one page — {assignment === "specials-moved" ? "Specials and Opponent moved to page 2" : "Defense, Specials and Opponent moved to page 2"}
           </span>
         )}
         {overflowsEvenAlone && (
@@ -131,6 +143,7 @@ export default function GameDaySheetPrintView({ sheet, calls }: Props) {
             <div>
               {page1IncludesDefense && <DefenseBlock calls={calls} sections={sections} />}
               {page1IncludesSpecials && <div style={{ marginTop: page1IncludesDefense ? 10 : 0 }}><SpecialsBlock calls={calls} sections={sections} /></div>}
+              {page1IncludesSpecials && <div style={{ marginTop: 10 }}><OpponentBlock calls={calls} sections={sections} /></div>}
             </div>
           </div>
         </div>
@@ -144,13 +157,17 @@ export default function GameDaySheetPrintView({ sheet, calls }: Props) {
               <div>
                 {page1IncludesDefense && <DefenseBlock calls={calls} sections={sections} />}
                 {page1IncludesSpecials && <div style={{ marginTop: page1IncludesDefense ? 10 : 0 }}><SpecialsBlock calls={calls} sections={sections} /></div>}
+                {page1IncludesSpecials && <div style={{ marginTop: 10 }}><OpponentBlock calls={calls} sections={sections} /></div>}
               </div>
             </div>
           </PageShell>
 
           {assignment === "specials-moved" && (
             <PageShell name={`${sheet.name} — continued`}>
-              <SpecialsBlock calls={calls} sections={sections} />
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                <SpecialsBlock calls={calls} sections={sections} />
+                <OpponentBlock calls={calls} sections={sections} />
+              </div>
             </PageShell>
           )}
 
@@ -158,7 +175,10 @@ export default function GameDaySheetPrintView({ sheet, calls }: Props) {
             <PageShell name={`${sheet.name} — continued`}>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
                 <DefenseBlock calls={calls} sections={sections} />
-                <SpecialsBlock calls={calls} sections={sections} />
+                <div>
+                  <SpecialsBlock calls={calls} sections={sections} />
+                  <div style={{ marginTop: 10 }}><OpponentBlock calls={calls} sections={sections} /></div>
+                </div>
               </div>
             </PageShell>
           )}

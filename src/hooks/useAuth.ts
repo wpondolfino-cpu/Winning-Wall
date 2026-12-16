@@ -2,6 +2,42 @@
 import { useEffect, useState } from "react";
 import { User, Session } from "@supabase/supabase-js";
 import { supabase, getProfile, Profile } from "../lib/supabase";
+import { setOfflineUser } from "../lib/offlineFetch";
+
+/**
+ * The session this browser has kept, read straight from storage. With no
+ * connection, an expired sign-in can't be renewed, so getSession() comes
+ * back empty even though the person never signed out -- this is how the
+ * app still knows who they are (and opens their saved data) until the
+ * connection is back and the sign-in renews itself.
+ */
+function storedSession(): Session | null {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) ?? "";
+      if (!/^sb-.+-auth-token$/.test(k)) continue;
+      const v = JSON.parse(localStorage.getItem(k) ?? "null");
+      const s = v?.currentSession ?? v;
+      if (s?.user?.id && s?.refresh_token) return s as Session;
+    }
+  } catch { /* nothing usable */ }
+  return null;
+}
+
+/** getSession, but never left hanging on gym wifi that connects to nothing. */
+async function sessionOrStored(): Promise<{ session: Session | null; offline: boolean }> {
+  const stored = storedSession();
+  // No connection at all: don't ask the sign-in library anything (it would
+  // try to renew the sign-in and wait); who's signed in is right here.
+  if (stored && typeof navigator !== "undefined" && !navigator.onLine) return { session: stored, offline: true };
+  const timeout = new Promise<"slow">((r) => setTimeout(() => r("slow"), 8000));
+  const got = await Promise.race([supabase.auth.getSession().catch(() => ({ data: { session: null }, error: true }) as any), timeout]);
+  if (got !== "slow" && got.data?.session) return { session: got.data.session, offline: false };
+  // No session back: signed out for real (nothing stored), or just no
+  // connection to renew it (still stored).
+  if (stored && (got === "slow" || got.error || !navigator.onLine)) return { session: stored, offline: true };
+  return { session: null, offline: false };
+}
 
 export type AuthState =
   | "loading"
@@ -31,9 +67,10 @@ export function useAuth() {
     const clearAddress = () => window.history.replaceState(window.history.state, document.title, window.location.pathname + window.location.search);
 
     async function normalCheck() {
-      const { data: { session } } = await supabase.auth.getSession();
+      const { session } = await sessionOrStored();
       setSession(session);
       setUser(session?.user ?? null);
+      setOfflineUser(session?.user?.id ?? null);
       if (session?.user) loadProfile(session.user.id);
       else setAuthState("unauthenticated");
     }
@@ -64,6 +101,7 @@ export function useAuth() {
         }
         setSession(data.session);
         setUser(now);
+        setOfflineUser(now.id);
         // Invites always start with choosing a password; reset links too.
         if (tokenType === "invite" || tokenType === "signup") setAuthState("invite");
         else if (tokenType === "recovery") setAuthState("recovery");
@@ -74,9 +112,13 @@ export function useAuth() {
     }
 
     // Listen for auth state changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      // No session only means signed out when it says so. Offline, the
+      // sign-in can't renew and comes back empty; that isn't signing out.
+      if (!session && event !== "SIGNED_OUT") return;
       setSession(session);
       setUser(session?.user ?? null);
+      setOfflineUser(session?.user?.id ?? null);
       if (session?.user) {
         loadProfile(session.user.id);
       } else {
@@ -89,16 +131,43 @@ export function useAuth() {
   }, []);
 
   async function loadProfile(userId: string) {
+    // The profile as last loaded on this device: with no connection it's
+    // what the app opens with, so a gym with no wifi never means signing in.
+    const keptKey = `ww_profile_${userId}`;
+    const kept = (): Profile | null => { try { return JSON.parse(localStorage.getItem(keptKey) ?? "null"); } catch { return null; } };
+    if (typeof navigator !== "undefined" && !navigator.onLine && kept()) {
+      setProfile(kept());
+      setAuthState(prev => (prev === "invite" || prev === "recovery" ? prev : "authenticated"));
+      return;
+    }
     try {
-      const p = await getProfile(userId);
-      setProfile(p);
+      // Slow or dead wifi: don't sit on the loading screen; use the kept profile.
+      const p = await Promise.race([
+        getProfile(userId),
+        new Promise<"slow">((r) => setTimeout(() => r("slow"), 10000)),
+      ]);
+      if (p === "slow" || (!p && kept() && !navigator.onLine)) {
+        const k = kept();
+        if (k) {
+          setProfile(k);
+          setAuthState(prev => (prev === "invite" || prev === "recovery" ? prev : "authenticated"));
+          if (p === "slow") getProfile(userId).then((fresh) => { if (fresh) { setProfile(fresh); try { localStorage.setItem(keptKey, JSON.stringify(fresh)); } catch { /* full */ } } }).catch(() => undefined);
+          return;
+        }
+        if (p === "slow") { setAuthState("unauthenticated"); return; }
+      }
+      if (p) { try { localStorage.setItem(keptKey, JSON.stringify(p)); } catch { /* full */ } }
+      setProfile(p as Profile | null);
       // Only set authenticated if not already in invite/recovery flow
       setAuthState(prev => {
         if (prev === "invite" || prev === "recovery") return prev;
         return p ? "authenticated" : "unauthenticated";
       });
     } catch {
-      setAuthState("unauthenticated");
+      // A failed load with a kept profile is a bad connection, not a sign-out.
+      const k = kept();
+      if (k) { setProfile(k); setAuthState(prev => (prev === "invite" || prev === "recovery" ? prev : "authenticated")); }
+      else setAuthState("unauthenticated");
     }
   }
 

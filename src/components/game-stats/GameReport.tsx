@@ -18,6 +18,7 @@ import { createReviewQuiz } from "../../lib/gameReviewQuiz";
 import { Fragment, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { supabase } from "../../lib/supabase";
+import { isOffline } from "../../lib/offlineFetch";
 import {
   computeTeamStats,
   computeShotQuality,
@@ -41,10 +42,12 @@ import {
   computeSecondChancePoints,
   computeDefenseEffectiveness,
   scoreAgainstGoal,
-  getReportLayout,
   resolveStatOrder,
   gameFormat,
   halfPeriods,
+  fetchReportGame,
+  fetchReportBasics,
+  getGamePossessionsMerged,
   periodsInPlay,
   periodLabel,
   qualityShotStatus,
@@ -91,17 +94,15 @@ export default function GameReport({ scope, title, variant = "full", canManage =
   const [opponentName, setOpponentName] = useState<string | undefined>(undefined);
   const [isPractice, setIsPractice] = useState(false);
   const [boxScore, setBoxScore] = useState<BoxScore | null>(null);
+  // Possessions in this report still waiting on this device to sync.
+  const [unsynced, setUnsynced] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => { load(); }, [JSON.stringify(scope)]);
 
   async function load() {
     setLoading(true);
-    const [{ data: goalRows }, { data: playRows }, savedOrder] = await Promise.all([
-      supabase.from("stat_goals").select("*"),
-      supabase.from("play_calls").select("*"),
-      getReportLayout(),
-    ]);
+    const [{ data: goalRows }, { data: playRows }, savedOrder] = await fetchReportBasics();
     setGoals((goalRows as StatGoal[]) ?? []);
     setPlayCalls((playRows as PlayCall[]) ?? []);
     setStatOrder(resolveStatOrder(savedOrder));
@@ -112,14 +113,12 @@ export default function GameReport({ scope, title, variant = "full", canManage =
     // which the half scope needs below.
     let fmt = gameFormat(null);
     if (scope.kind === "quarter" || scope.kind === "half" || scope.kind === "game" || scope.kind === "periods") {
-      const [{ data: game }, { data: scoring }] = await Promise.all([
-        supabase
-          .from("games")
-          .select("opponent, game_type, period_format, regulation_periods, period_lengths, ot_minutes, final_score_us, final_score_them")
-          .eq("id", scope.gameId)
-          .maybeSingle(),
-        // Every period's points for the box score line, whichever periods the report covers.
-        supabase.from("possessions").select("quarter, team, points").eq("game_id", scope.gameId),
+      // One game: what the server has plus anything tracked on this device
+      // that hasn't synced -- so the report works in a gym with no wifi,
+      // and is never behind the tracker's own score.
+      const [{ data: game }, merged] = await Promise.all([
+        fetchReportGame(scope.gameId),
+        getGamePossessionsMerged(scope.gameId),
       ]);
       setOpponentName((game as any)?.opponent ?? undefined);
       setIsPractice((game as any)?.game_type === "practice");
@@ -128,8 +127,13 @@ export default function GameReport({ scope, title, variant = "full", canManage =
         scope.kind === "game" ? null :
         scope.kind === "quarter" ? [scope.quarter] :
         scope.kind === "half" ? halfPeriods(fmt, scope.half) : scope.periods;
-      setBoxScore(buildBoxScore(fmt, (scoring ?? []) as { quarter: number; team: string; points: number | null }[], shown,
+      setBoxScore(buildBoxScore(fmt, merged.possessions as { quarter: number; team: string; points: number | null }[], shown,
         (game as any)?.final_score_us ?? null, (game as any)?.final_score_them ?? null));
+      setUnsynced(merged.queuedIds.size);
+      const inScope = shown == null ? merged.possessions : merged.possessions.filter((p) => shown.includes(p.quarter));
+      setPossessions(inScope);
+      setLoading(false);
+      return;
     } else {
       setOpponentName(undefined);
       setIsPractice(false);
@@ -137,14 +141,7 @@ export default function GameReport({ scope, title, variant = "full", canManage =
     }
 
     let query = supabase.from("possessions").select("*");
-    if (scope.kind === "quarter") query = query.eq("game_id", scope.gameId).eq("quarter", scope.quarter);
-    // Half periods come from the game's format now. For a 4-quarter game
-    // this resolves to [1,2] / [3,4] exactly as before; for a halves game
-    // it resolves to [1] / [2], which is what was broken -- a halves
-    // game's "Halftime" report used to match [1,2] and return everything.
-    if (scope.kind === "half") query = query.eq("game_id", scope.gameId).in("quarter", halfPeriods(fmt, scope.half));
-    if (scope.kind === "game") query = query.eq("game_id", scope.gameId);
-    if (scope.kind === "periods") query = query.eq("game_id", scope.gameId).in("quarter", scope.periods.length ? scope.periods : [-1]);
+    // (Single-game scopes returned above, from the merged possessions.)
     if (scope.kind === "season") {
       // Defaults to the "games" group -- real competition only. Without
       // this, a tracked scrimmage or practice would land in season
@@ -178,6 +175,11 @@ export default function GameReport({ scope, title, variant = "full", canManage =
 
   return (
     <>
+      {unsynced > 0 && (
+        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
+          Includes {unsynced} possession{unsynced === 1 ? "" : "s"} tracked on this device that haven't synced yet.
+        </div>
+      )}
       {canManage && scope.kind === "game" && variant !== "in_game" && possessions.length > 0 && (
         <ReviewQuizButton gameId={scope.gameId} />
       )}
@@ -285,6 +287,7 @@ function ReviewQuizButton({ gameId }: { gameId: string }) {
 
   async function go() {
     if (existing) { setOpenId(existing); return; }
+    if (isOffline()) { setError("Making a review quiz needs a connection."); return; }
     setBusy(true); setError(null);
     try { setOpenId((await createReviewQuiz(gameId)).id); }
     catch (e: any) { setError(e?.message ?? "Couldn't build the review quiz."); }

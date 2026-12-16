@@ -1144,6 +1144,54 @@ export async function getGamePossessionsMerged(gameId: string): Promise<{ posses
   return { possessions: sortGameOrder([...byId.values()]), queuedIds: new Set(mine.map((p) => p.id)) };
 }
 
+// ── The reads a game's screens make, in one place ──────────────
+// Each screen calls these, and so does getting a game ready for offline
+// (offlinePrep.ts) -- a read is only saved for offline use if it's asked
+// for exactly the same way, so they must never drift apart.
+
+/** The game row the Game Stats screens need when a game opens. */
+export function fetchGameHeader(gameId: string) {
+  return supabase
+    .from("games")
+    .select("final_score_us, final_score_them, opponent, closed_quarters, game_type, roster_id, period_format, regulation_periods, period_lengths, ot_minutes")
+    .eq("id", gameId)
+    .single();
+}
+
+/** The game row a game report needs. */
+export function fetchReportGame(gameId: string) {
+  return supabase
+    .from("games")
+    .select("opponent, game_type, period_format, regulation_periods, period_lengths, ot_minutes, final_score_us, final_score_them")
+    .eq("id", gameId)
+    .maybeSingle();
+}
+
+/** Goals, play calls and the report's layout: what every report reads. */
+export function fetchReportBasics() {
+  return Promise.all([
+    supabase.from("stat_goals").select("*"),
+    supabase.from("play_calls").select("*"),
+    getReportLayout(),
+  ]);
+}
+
+/** The play calls the tracker offers. */
+export function fetchActivePlayCalls() {
+  return supabase.from("play_calls").select("*").eq("status", "active");
+}
+
+/** Our name on the tracker's scoreboard: the school (Attleboro), else the program. */
+export async function fetchOurTeamName(gameId: string): Promise<string | null> {
+  const { data: g } = await supabase.from("games").select("program_id").eq("id", gameId).maybeSingle();
+  const pid = (g as any)?.program_id;
+  if (!pid) return null;
+  const { data: prog } = await supabase.from("programs").select("name, organizations(name, short_name)").eq("id", pid).maybeSingle();
+  const org = (prog as any)?.organizations;
+  const raw: string = org?.name || (prog as any)?.name || "";
+  return raw.replace(/\s+(High School|HS|Middle School|Academy|School)\b.*$/i, "").trim() || null;
+}
+
 /** Removes one possession everywhere: this device's queue and the server. */
 export async function deletePossession(id: string): Promise<{ error: string | null }> {
   await removeFromQueue(id).catch(() => undefined);

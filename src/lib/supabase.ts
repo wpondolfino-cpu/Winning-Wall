@@ -4,6 +4,7 @@
 // component imports from "../lib/supabase" continue to work unchanged.
 
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { offlineFetch, setOfflineTokenProvider, offlineAwareAuthStorage } from "./offlineFetch";
 
 const SUPABASE_URL      = (import.meta as any).env.VITE_SUPABASE_URL as string;
 const SUPABASE_ANON_KEY = (import.meta as any).env.VITE_SUPABASE_ANON_KEY as string;
@@ -13,8 +14,14 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   // Sign-in links (invites, password resets, one-time links) are handled in
   // useAuth, which switches to the link's account even when someone else is
   // signed in on this browser, and explains an expired link.
-  auth: { detectSessionInUrl: false },
+  // The sign-in's storage reads an expired sign-in as good while offline,
+  // so requests don't stall trying to renew it (offlineFetch.ts).
+  auth: { detectSessionInUrl: false, storage: offlineAwareAuthStorage },
+  // Saved reads and queued writes for gyms with no wifi (offlineFetch.ts).
+  global: { fetch: offlineFetch },
 });
+// Changes queued offline go out with a current sign-in, not the one they were made under.
+setOfflineTokenProvider(async () => (await supabase.auth.getSession()).data.session?.access_token ?? null);
 
 // ── Creating someone else's account ───────────────────────────
 // supabase.auth.signUp() signs the browser in as the account it just

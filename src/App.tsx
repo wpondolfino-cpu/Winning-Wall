@@ -44,6 +44,7 @@ import PageErrorBoundary from "./components/PageErrorBoundary";
 import HelpButton from "./components/help/HelpButton";
 import ProgramSwitcher from "./components/ProgramSwitcher";
 import ViewAsBanner from "./components/ViewAsBanner";
+import OfflineBar from "./components/OfflineBar";
 import { useInSandbox } from "./lib/sandbox";
 import { applyAppearance } from "./lib/theme";
 import AppearancePicker from "./components/AppearancePicker";
@@ -828,6 +829,7 @@ export default function App() {
   return (
     <div id="app-screen" className={`screen active${isPlayer ? " has-bottom-tabs" : ""}${currentViewAs(user.id) || sandboxBar ? " viewing-as" : ""}`}>
       <ViewAsBanner userId={user.id} inSandbox={sandboxBar} />
+      <OfflineBar />
       {notice}
       {/* Header */}
       <div className="app-header">
