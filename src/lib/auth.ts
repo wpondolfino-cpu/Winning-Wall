@@ -3,8 +3,8 @@
 
 import { supabase, Profile } from "./supabase";
 import { unlinkDevice } from "./onesignal";
-import { clearOfflineReads, getOfflineUser, setOfflineUser } from "./offlineFetch";
-import { forgetOfflineSignIn, rememberForOffline } from "./offlineSignIn";
+import { clearOfflineReads, setOfflineUser } from "./offlineFetch";
+import { rememberForOffline, rememberedUserId } from "./offlineSignIn";
 
 export async function signUp(
   email: string,
@@ -42,6 +42,10 @@ export async function signUp(
 export async function signIn(email: string, password: string) {
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw error;
+  // Someone else signing in on this device: the last person's saved
+  // games come off it, and only this account can sign in here offline.
+  const before = rememberedUserId();
+  if (before && data.user && before !== data.user.id) { try { await clearOfflineReads(before); } catch { /* fine */ } }
   // So this account can sign in again here with no connection (offlineSignIn.ts).
   await rememberForOffline(email, password, data.session);
   return data;
@@ -51,15 +55,15 @@ export async function signOut() {
   // Unlink this device from the account first, so it stops receiving
   // this player's notifications once they're signed out.
   try { await unlinkDevice(); } catch { /* offline: nothing to unlink from */ }
-  // This person's saved data comes off the device. (Changes still waiting
-  // to send stay, and go out the next time they sign in here.)
-  const uid = getOfflineUser();
+  // The saved sign-in and saved games STAY on the device, so the last
+  // account here can sign back in with no connection and still have its
+  // games (offlineSignIn.ts). Someone else signing in replaces them.
+  // Changes still waiting to send stay too, and go out after signing in.
   setOfflineUser(null);
-  forgetOfflineSignIn();
-  await clearOfflineReads(uid);
-  // With no connection the server can't be told; sign out on this device anyway.
-  const { error } = await supabase.auth.signOut();
-  if (error) await supabase.auth.signOut({ scope: "local" });
+  // Sign out on this device only. Signing out everywhere would cancel the
+  // kept sign-in on the server, and a game tracked after signing back in
+  // offline couldn't send when the connection returned.
+  await supabase.auth.signOut({ scope: "local" });
 }
 
 export async function getProfile(userId: string): Promise<Profile | null> {
