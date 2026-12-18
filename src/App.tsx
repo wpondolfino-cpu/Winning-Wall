@@ -61,6 +61,7 @@ import { loadFeaturesOff, tabsOff } from "./lib/features";
 import { unreadMessages } from "./lib/messages";
 import { staffUnread } from "./lib/staffMessages";
 import CoachAnnouncements from "./components/messages/CoachAnnouncements";
+import { warmForOffline } from "./lib/offlineWarmup";
 
 type PlayerTab = "workouts" | "leaderboard" | "lifting" | "h2h" | "hof" | "profile" | "progress" | "library" | "plays" | "gamestats" | "scoutsheets" | "quizzes" | "schedule" | "practiceschedule" | "more";
 // "playbooks" stays in these unions deliberately: a coach who reordered
@@ -428,6 +429,19 @@ export default function App() {
     if (profile?.is_test || currentViewAs(user?.id)) return;
     if (user && (profile?.role === "player" || profile?.role === "coach" || profile?.role === "admin" || profile?.role === "parent")) ensurePushTag(user.id);
   }, [user, profile]);
+
+  // Save plays, practices and game-day sheets on this device while there's a
+  // connection, so they open in a gym with no wifi (offlineWarmup.ts). A few
+  // seconds after opening, then every 15 minutes and whenever wifi returns.
+  useEffect(() => {
+    if (!user || !profile?.role || currentViewAs(user.id)) return;
+    const role = profile.role;
+    const run = () => { void warmForOffline(role); };
+    const first = window.setTimeout(run, 4000);
+    const every = window.setInterval(run, 15 * 60 * 1000);
+    window.addEventListener("online", run);
+    return () => { window.clearTimeout(first); window.clearInterval(every); window.removeEventListener("online", run); };
+  }, [user?.id, profile?.role]);
 
   // "Last seen": opening the app counts as checking in (migration 153).
   // Written at most once a day, so it costs nothing noticeable.

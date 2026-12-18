@@ -29,6 +29,9 @@ export async function logPracticeWin(practiceId: string, playerIds: string[], dr
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
   const rows = playerIds.map(playerId => ({
+    // Made here, not by the database, so a win logged with no wifi can be
+    // undone before it's sent (offlineFetch.ts).
+    id: crypto.randomUUID(),
     practice_id: practiceId,
     player_id: playerId,
     drill_name: drillName.trim() || null,
@@ -56,6 +59,8 @@ export async function logPracticeWinsFor(
   const rows = winners
     .filter(w => w.player_id || w.tryout_player_id)
     .map(w => ({
+      // Made here so a win logged with no wifi can be undone before it's sent.
+      id: crypto.randomUUID(),
       practice_id: practiceId,
       player_id: w.player_id,
       // Only sent when there is one, so this still works before SQL 226.

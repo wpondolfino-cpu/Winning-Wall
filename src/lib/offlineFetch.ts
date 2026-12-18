@@ -61,9 +61,29 @@ const QUEUE: Record<string, string[]> = {
   lineup_events: ["POST", "PATCH", "DELETE"],
   games: ["PATCH"],
   possessions: ["PATCH", "DELETE"],
+  // Practice in a gym with no wifi: wins, attendance, "attendance taken".
+  practice_wins: ["POST", "DELETE"],
+  practice_attendance_overrides: ["POST", "PATCH", "DELETE"],
+  practices: ["PATCH"],
+  // "Viewed" on a shared play or playbook, so coaches still see it was opened.
+  play_shares: ["PATCH"],
+  playbook_shares: ["PATCH"],
+  // Film-study time keeps counting offline and sends later.
+  "rpc/record_play_view": ["POST"],
+  "rpc/record_self_quiz": ["POST"],
+};
+/**
+ * Some tables only queue certain changes. A practice queues only "attendance
+ * taken"; editing a practice plan offline still says it couldn't save,
+ * rather than half-saving a plan whose drills can't be sent.
+ */
+const QUEUE_ONLY: Record<string, (body: string | null) => boolean> = {
+  practices: (body) => {
+    try { return Object.keys(JSON.parse(body ?? "{}")).every((k) => k === "attendance_taken_at"); } catch { return false; }
+  },
 };
 /** Tables whose saved reads follow every write made from this device. */
-const FOLLOW = new Set(["shifts", "lineup_events", "games", "possessions"]);
+const FOLLOW = new Set(["shifts", "lineup_events", "games", "possessions", "practice_wins", "practice_attendance_overrides", "practices"]);
 
 let user: string | null = null;
 let tokenProvider: (() => Promise<string | null>) | null = null;
@@ -218,14 +238,17 @@ export async function offlineFetch(input: RequestInfo | URL, init?: RequestInit)
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   const where = parse(url);
+  // "Who am I?" with no connection: the signed-in person this device already
+  // has. (Many screens ask before loading; offline that would fail them all.)
+  if (!where && method === "GET" && /\/auth\/v1\/user(\?|$)/.test(url)) return whoAmI(input, init);
   // Sign-in, storage, functions: straight through.
   if (!where) return network(input, init);
   const headers = headersOf(init, input);
 
   if (method === "GET" || method === "HEAD") return read(input, init, url, method, where.table, headers);
 
-  const queues = (QUEUE[where.table] ?? []).includes(method);
   const body = typeof init?.body === "string" ? init.body : null;
+  const queues = (QUEUE[where.table] ?? []).includes(method) && (QUEUE_ONLY[where.table]?.(body) ?? true);
   if (queues && user && (offline || !navigator.onLine || (await hasQueued(where.table)))) {
     return enqueue(where.table, method, url, headers, body);
   }
@@ -235,6 +258,32 @@ export async function offlineFetch(input: RequestInfo | URL, init?: RequestInit)
     return res;
   } catch (e) {
     if (queues && user) return enqueue(where.table, method, url, headers, body);
+    throw e;
+  }
+}
+
+/** The signed-in person as this device has them, when the server can't be asked. */
+function storedUser(): any | null {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) ?? "";
+      if (!/^sb-.+-auth-token$/.test(k)) continue;
+      const v = JSON.parse(localStorage.getItem(k) ?? "null");
+      const s = v?.currentSession ?? v;
+      if (s?.user?.id && s.user.id === user) return s.user;
+    }
+  } catch { /* nothing usable */ }
+  return null;
+}
+
+async function whoAmI(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const kept = storedUser();
+  const fromDevice = () => new Response(JSON.stringify(kept), { status: 200, headers: { "content-type": "application/json" } });
+  if (kept && offline && !navigator.onLine) return fromDevice();
+  try {
+    return await network(input, init);
+  } catch (e) {
+    if (kept) return fromDevice();
     throw e;
   }
 }
@@ -385,9 +434,13 @@ function applyOne(rows: any[], getParams: URLSearchParams, method: string, opPar
     const incoming = body ? JSON.parse(body) : [];
     const list = (Array.isArray(incoming) ? incoming : [incoming]).map((r: any) => ({ created_at: new Date().toISOString(), ...r }));
     const want = filtersOf(getParams);
+    // An upsert ("on_conflict=practice_id,player_id") replaces the row it matches.
+    const conflict = (opParams.get("on_conflict") ?? "").split(",").filter(Boolean);
     let out = [...rows];
     for (const r of list) {
-      const i = r.id != null ? out.findIndex((x) => x?.id === r.id) : -1;
+      const i = r.id != null ? out.findIndex((x) => x?.id === r.id)
+        : conflict.length ? out.findIndex((x) => x && conflict.every((c) => String(x[c]) === String(r[c])))
+        : -1;
       if (i >= 0) out[i] = { ...out[i], ...r };
       else if (matches(r, want)) out.push(r);
     }

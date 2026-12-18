@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { MyQuiz, getMyQuizzes, getReviewDeckCount } from "../../lib/quizzes";
+import { isNoConnection } from "../../lib/offlineSignIn";
 import { formatDateOnly } from "../../lib/schedule";
 import QuizTaker from "./QuizTaker";
 import QuizAttemptReview from "./QuizAttemptReview";
@@ -42,6 +43,9 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   // Quiz myself: a practice quiz the player builds; nothing saved.
   const [selfOpen, setSelfOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // No connection: coaches' quizzes are graded on the server, so they wait;
+  // Quiz myself works from the plays saved on this device.
+  const [offlineNote, setOfflineNote] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -51,7 +55,9 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
         : playbookId ? list.filter(q => q.playbook_id === playbookId)
         : list);
       setDeckCount(n);
+      setOfflineNote(false);
     } catch (e: any) {
+      if (isNoConnection(e)) { setQuizzes([]); setDeckCount(0); setOfflineNote(true); return; }
       setError(e?.message ?? "Couldn't load your quizzes.");
     }
   }, [scoutSheetId, playbookId]);
@@ -137,7 +143,12 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   // The Quizzes page.
   return (
     <div>
-      <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginBottom: 4,
+      {offlineNote && (
+        <div style={{ ...card, marginBottom: 8, borderColor: "rgba(186,117,23,0.5)", background: "rgba(240,192,64,0.10)", fontSize: 13, lineHeight: 1.45 }}>
+          📴 No connection. Quizzes from your coaches are checked as you answer, so they need wifi or data. Quiz myself works offline with your saved playbooks.
+        </div>
+      )}
+      {!offlineNote && <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginBottom: 4,
         background: deckCount ? "rgba(37,80,212,0.12)" : "var(--surface2)", borderColor: deckCount ? "var(--royal-light)" : "var(--border)" }}>
         <span style={{ fontSize: 20 }}>🃏</span>
         <div style={{ flex: 1 }}>
@@ -147,7 +158,7 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
           </div>
         </div>
         {deckCount > 0 && <button type="button" onClick={() => setDeckOpen(true)} style={primaryBtn}>Practice</button>}
-      </div>
+      </div>}
 
       <div style={{ marginTop: 8 }}><MyFilmStudy /></div>
       <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
@@ -159,8 +170,8 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
         <button type="button" onClick={() => setSelfOpen(true)} style={secondaryBtn}>Build</button>
       </div>
 
-      <div style={sectionTitle}>To do</div>
-      {todo.length ? todo.map(row) : <div style={{ fontSize: 13, color: "var(--muted)" }}>Nothing to do right now.</div>}
+      {!offlineNote && <div style={sectionTitle}>To do</div>}
+      {!offlineNote && (todo.length ? todo.map(row) : <div style={{ fontSize: 13, color: "var(--muted)" }}>Nothing to do right now.</div>)}
 
       {done.length > 0 && (
         <>
