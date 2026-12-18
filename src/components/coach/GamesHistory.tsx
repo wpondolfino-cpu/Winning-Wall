@@ -277,7 +277,7 @@ export default function GamesHistory({ userId, onOpenGame, onOpenShifts, onEditG
         </button>
       </div>
 
-      <OfflineReady upcoming={upcomingGameIds(games as any[]).length} />
+      <OfflineReady upcomingIds={upcomingGameIds(games as any[]).slice(0, 8)} />
 
       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
         <input

@@ -13,15 +13,41 @@ import {
 } from "./gameStats";
 import { listShifts, listLineupEvents, listGamePlayers } from "./lineups";
 import { getRosters } from "./practicePlanner";
-import { isOffline } from "./offlineFetch";
+import { isOffline, getOfflineUser } from "./offlineFetch";
 
 const DRAWN: PlayCallCategory[] = ["set", "motion", "blob", "slob", "zone"];
 const done = new Map<string, number>();
-/** Games whose reads have been saved on this device this visit, for the "ready offline" line. */
-const ready = new Set<string>();
+/**
+ * Games saved on this device, for the "ready offline" line. Kept in storage
+ * (per person, with when) so it's still right after the app is reopened
+ * with no connection -- when nothing new can be saved, but what was saved
+ * earlier is all there.
+ */
+const READY_KEY = "ww-offline-ready";
+const KEEP_MS = 14 * 24 * 3600 * 1000;
+type ReadyStore = Record<string, Record<string, number>>; // user -> game -> saved at
+function readStore(): ReadyStore {
+  try { return JSON.parse(localStorage.getItem(READY_KEY) ?? "{}") ?? {}; } catch { return {}; }
+}
+function readyFor(user: string | null): Set<string> {
+  const mine = user ? readStore()[user] ?? {} : {};
+  return new Set(Object.entries(mine).filter(([, at]) => Date.now() - at < KEEP_MS).map(([id]) => id));
+}
+function markReady(gameId: string) {
+  const user = getOfflineUser();
+  if (!user) return;
+  try {
+    const store = readStore();
+    const mine = store[user] ?? {};
+    mine[gameId] = Date.now();
+    for (const [id, at] of Object.entries(mine)) if (Date.now() - at > KEEP_MS) delete mine[id];
+    store[user] = mine;
+    localStorage.setItem(READY_KEY, JSON.stringify(store));
+  } catch { /* storage full */ }
+}
 const readyListeners = new Set<(ids: Set<string>) => void>();
 export function onGamesReady(cb: (ids: Set<string>) => void): () => void {
-  readyListeners.add(cb); cb(new Set(ready));
+  readyListeners.add(cb); cb(readyFor(getOfflineUser()));
   return () => { readyListeners.delete(cb); };
 }
 const AGAIN_MS = 10 * 60 * 1000;
@@ -43,7 +69,11 @@ export async function prepareGameForOffline(gameId: string): Promise<void> {
     quiet(listGamePlayers(rosterId, gameId)),
     quiet(fetchReportGame(gameId)),
   ]);
-  if (head?.data) { ready.add(gameId); readyListeners.forEach((cb) => cb(new Set(ready))); }
+  if (head?.data) {
+    markReady(gameId);
+    const now = readyFor(getOfflineUser());
+    readyListeners.forEach((cb) => cb(now));
+  }
 }
 
 /** Once per visit: what every game shares (play calls, report setup, rosters). */

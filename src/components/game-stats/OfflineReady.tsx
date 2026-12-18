@@ -7,11 +7,19 @@
 import { useEffect, useState } from "react";
 import { onGamesReady } from "../../lib/offlinePrep";
 
-export default function OfflineReady({ upcoming }: { upcoming: number }) {
+export default function OfflineReady({ upcomingIds }: { upcomingIds: string[] }) {
+  const upcoming = upcomingIds.length;
   const [appSaved, setAppSaved] = useState<boolean | null>(null);
-  const [games, setGames] = useState(0);
+  const [saved, setSaved] = useState<Set<string>>(new Set());
+  const [offline, setOffline] = useState(typeof navigator !== "undefined" && !navigator.onLine);
 
-  useEffect(() => onGamesReady((ids) => setGames(ids.size)), []);
+  useEffect(() => onGamesReady(setSaved), []);
+  useEffect(() => {
+    const on = () => setOffline(false), off = () => setOffline(true);
+    window.addEventListener("online", on); window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
+  const games = upcomingIds.filter((id) => saved.has(id)).length;
   useEffect(() => {
     (async () => {
       try {
@@ -39,7 +47,9 @@ export default function OfflineReady({ upcoming }: { upcoming: number }) {
           {appSaved ? "✓ App saved on this device" : "✗ App not saved on this device yet — close the app completely and open it again while online"}
           {" · "}
           {upcoming === 0 ? "no games in the next 10 days" : `${Math.min(games, upcoming)} of ${Math.min(upcoming, 8)} coming game${upcoming === 1 ? "" : "s"} saved`}
-          {!good && appSaved && games < Math.min(upcoming, 8) ? " (still saving — give it a few seconds)" : ""}
+          {!good && appSaved && games < Math.min(upcoming, 8)
+            ? offline ? " (connect once to save the rest)" : " (still saving — give it a few seconds)"
+            : ""}
         </div>
       </div>
     </div>
