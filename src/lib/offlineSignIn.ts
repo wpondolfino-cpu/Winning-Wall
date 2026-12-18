@@ -3,7 +3,8 @@
 // device. Normally signing in has to reach the sign-in server; in a gym with
 // no wifi a coach who got signed out would be locked out of the tracker.
 //
-// What's kept on the device (and erased by Sign out):
+// What's kept on the device (kept through Sign out; replaced when someone
+// else signs in on it):
 //   - the email and a scrambled form of the password (PBKDF2, 150,000
 //     rounds with a random salt). The password itself is never kept, and
 //     the scrambled form can't be turned back into it.
@@ -60,7 +61,16 @@ export function keepSessionCopy(session: Session | null): void {
   } catch { /* storage full */ }
 }
 
-/** Sign out: nothing stays behind that could open the account offline. */
+/** Whose sign-in is kept on this device, if anyone's. */
+export function rememberedUserId(): string | null {
+  try { return (JSON.parse(localStorage.getItem(LOGIN_KEY) ?? "null") as Kept | null)?.userId ?? null; } catch { return null; }
+}
+
+/**
+ * Erase the kept sign-in. Sign out does NOT call this (a coach who signs
+ * out by habit can still get back in at a gym with no wifi); signing in as
+ * someone else replaces it instead.
+ */
 export function forgetOfflineSignIn(): void {
   try { localStorage.removeItem(LOGIN_KEY); localStorage.removeItem(SESSION_KEY); } catch { /* */ }
 }
