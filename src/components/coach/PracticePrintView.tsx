@@ -5,7 +5,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, type ReactNode, type ReactElement } from "react";
 import { createPortal } from "react-dom";
-import { groupLetter, getPracticePrintData, stationMinutes, PrintPractice } from "../../lib/practicePlanner";
+import { groupLetter, getPracticePrintData, stationMinutes, PrintPractice, getMissingGroups, type MissingGroup } from "../../lib/practicePlanner";
 import PracticeOnePage from "./PracticeOnePage";
 import DrillDiagram from "../plays/DrillDiagram";
 
@@ -134,6 +134,14 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
       setPractices(results.filter((p): p is PrintPractice => !!p));
       setLoading(false);
     });
+  }, [practiceIds]);
+
+  // Drills that will print without names: groups never made. Checked here,
+  // the last stop before paper, on screen only.
+  const [missing, setMissing] = useState<Record<string, MissingGroup[]>>({});
+  useEffect(() => {
+    Promise.all(practiceIds.map(id => getMissingGroups(id).then(m => [id, m] as const).catch(() => [id, []] as const)))
+      .then(rows => setMissing(Object.fromEntries(rows)));
   }, [practiceIds]);
 
   // "3:30 PM–4:30 PM", wrapping after the dash rather than spilling into the Drill column.
@@ -341,6 +349,26 @@ export default function PracticePrintView({ practiceIds, onClose }: Props) {
 
       {/* 1 inch, for measuring pages in this screen's pixels. */}
       <div ref={inchRef} aria-hidden style={{ position: "absolute", visibility: "hidden", width: "1in", height: 0 }} />
+
+      {!loading && practices.some(p => (missing[p.id] ?? []).length > 0) && (
+        <div className="no-print" style={{ maxWidth: `${PAGE_W_IN}in`, margin: "14px auto 0", padding: "10px 14px", borderRadius: 8, background: "#fff6dd", border: "1px solid #e8c25a", color: "#5a4300", fontSize: 13, lineHeight: 1.5 }}>
+          {practices.filter(p => (missing[p.id] ?? []).length > 0).map(p => {
+            const m = missing[p.id];
+            return (
+              <div key={p.id} style={{ marginBottom: 8 }}>
+                <div style={{ fontWeight: 700 }}>⚠ {formatDate(p.practice_date)} · {m.length} will print without names</div>
+                {m.map(x => (
+                  <div key={x.scrollId}>{x.title}{x.time ? ` · ${x.time}` : ""} <span style={{ color: "#8a7230" }}>({x.what})</span></div>
+                ))}
+              </div>
+            );
+          })}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button onClick={onClose} style={{ background: "#fff", border: "1px solid #c9a43e", color: "#5a4300", borderRadius: 8, padding: "6px 14px", fontWeight: 600, cursor: "pointer" }}>Back to make groups</button>
+            <button onClick={() => window.print()} style={{ background: "#fff", border: "1px solid #999", color: "#222", borderRadius: 8, padding: "6px 14px", fontWeight: 600, cursor: "pointer" }}>Print anyway</button>
+          </div>
+        </div>
+      )}
 
       {!loading && withDescriptions && overflowing.length > 0 && (
         <div className="no-print" style={{ maxWidth: `${PAGE_W_IN}in`, margin: "14px auto 0", padding: "10px 14px", borderRadius: 8, background: "#fff6dd", border: "1px solid #e8c25a", color: "#5a4300", fontSize: 13, lineHeight: 1.45 }}>

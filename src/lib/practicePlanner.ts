@@ -3011,7 +3011,7 @@ export interface WinnableDrill {
    * every station. Otherwise it's the drill's own groups. Empty means the
    * tool falls back to individual names.
    */
-  groups: { label: string; memberIds: string[] }[];
+  groups: { label: string; memberIds: string[]; teams?: string[][] }[];
   /** Only that station's people, when a FIXED station split is in play. */
   poolIds: string[] | null;
 }
@@ -3063,12 +3063,29 @@ export async function getWinnableDrills(practiceId: string): Promise<WinnableDri
         const station = [...(d.station_member_ids ?? []), ...(d.station_tryout_member_ids ?? [])];
         // A rotating station splits whoever arrives, so its sub-teams only
         // exist for one round. The rotation groups are worth offering.
-        const offered = rotating && rotGroups.length > 0
-          ? rotGroups.map((g, i) => ({ label: `Group ${groupLetter(i)}`, memberIds: g.member_ids }))
-          : groups.filter(g => g.segment_drill_id === d.id).map(g => ({
-              label: g.group_label ?? "Group",
-              memberIds: orderedMembers.filter(m => m.group_id === g.id).map(m => m.player_id ?? m.tryout_player_id),
-            }));
+        // A group split into teams ("8 at the station, 4 on 4") offers each
+        // team too, the same teams the printout and the Stations box show.
+        const ruled = d.split_rule && d.split_rule !== "none";
+        // Split exactly as the printout does: rotation groups as they are,
+        // a drill's own groups through teamsInGroup.
+        const withTeams = (gi: number, memberIds: string[], rotation = false) => {
+          if (!ruled && !d.split_overrides?.[String(gi)]?.length) return undefined;
+          const parts = (rotation ? resolvedSplit(d, gi, memberIds).parts : teamsInGroup(d, gi, memberIds)).filter(t => t.length > 0);
+          return parts.length > 1 ? parts : undefined;
+        };
+        const ownGroups = groups.filter(g => g.segment_drill_id === d.id);
+        let offered: { label: string; memberIds: string[]; teams?: string[][] }[] = rotating && rotGroups.length > 0
+          ? rotGroups.map((g, i) => ({ label: `Group ${groupLetter(i)}`, memberIds: g.member_ids, teams: withTeams(i, g.member_ids, true) }))
+          : ownGroups.map((g, gi) => {
+              const memberIds = orderedMembers.filter(m => m.group_id === g.id).map(m => m.player_id ?? m.tryout_player_id);
+              return { label: g.group_label ?? "Group", memberIds, teams: withTeams(gi, memberIds) };
+            });
+        // A fixed station with no groups of its own, split by its rule: the
+        // station's people are the group, in their teams (as it prints).
+        if (!(rotating && rotGroups.length > 0) && (ruled || ownGroups.length === 0) && !seq && station.length > 0 && ruled) {
+          const parts = resolvedSplit(d, 0, station).parts.filter(t => t.length > 0);
+          if (parts.length > 1) offered = [{ label: "At this station", memberIds: station, teams: parts }];
+        }
         out.push({
           drillId: d.id,
           title: lib?.title ?? d.label ?? "Untitled drill",
@@ -3507,4 +3524,96 @@ export async function importPracticeFromExportPayload(payload: Awaited<ReturnTyp
   }
 
   return { id: practiceId };
+}
+
+// ── Groups still to make ──────────────────────────────────────
+// The check behind the blue Groups buttons' backstops: the popup at
+// Publish and the box above the print preview. Something needs groups when
+//   - it's a station block (2+ drills side by side, Stations mode) with no
+//     Station Groups and nobody placed at a station, or
+//   - it's a drill set to split ("groups of 3", "2 teams") or one carrying a
+//     number of groups from the library, with no groups made.
+// A whole-team drill never needs them.
+
+export interface MissingGroup {
+  /** The element to scroll to in Practice Builder. */
+  scrollId: string;
+  title: string;
+  /** When the block starts, "4:00 PM". */
+  time: string | null;
+  /** "station groups", "groups of 3"… */
+  what: string;
+}
+
+export function findMissingGroups(input: {
+  blocks: PracticeBlock[];
+  segByBlock: Record<string, BlockSegment[]>;
+  drillsBySeg: Record<string, SegmentDrill[]>;
+  /** segment_drill_id → how many groups it has. */
+  groupCounts: Record<string, number>;
+  /** Blocks with rotation groups made. */
+  blocksWithStationGroups: Set<string>;
+  titleOf: (d: SegmentDrill) => string;
+  startTime?: string | null;
+}): MissingGroup[] {
+  const sorted = [...input.blocks].sort((a, b) => a.order_index - b.order_index);
+  const timed = input.startTime ? computeBlockTimes(input.startTime, sorted) : null;
+  const out: MissingGroup[] = [];
+  sorted.forEach((block, bi) => {
+    const time = timed ? timed[bi].start : null;
+    for (const seg of input.segByBlock[block.id] ?? []) {
+      const drills = [...(input.drillsBySeg[seg.id] ?? [])].sort((a, b) => a.order_index - b.order_index);
+      const seq = isSequence(seg);
+      if (drills.length > 1 && !seq) {
+        const placed = input.blocksWithStationGroups.has(block.id)
+          || drills.some(d => (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0);
+        if (!placed) out.push({ scrollId: `pb-stations-${block.id}`, title: drills.map(input.titleOf).join(" / "), time, what: "station groups" });
+        continue;
+      }
+      for (const d of drills) {
+        const ruled = d.split_rule && d.split_rule !== "none";
+        const wantsGroups = ruled || (d.num_groups ?? 0) > 1 || (d.group_size ?? 0) > 0;
+        if (!wantsGroups) continue;
+        const has = (input.groupCounts[d.id] ?? 0) > 0
+          || (!seq && (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0);
+        if (has) continue;
+        out.push({
+          scrollId: `pb-drill-${d.id}`, title: input.titleOf(d), time,
+          what: ruled ? splitRuleText(d.split_rule, d.split_n ?? null)
+            : d.num_groups ? `${d.num_groups} groups` : `groups of ${d.group_size}`,
+        });
+      }
+    }
+  });
+  return out;
+}
+
+/** The same check, loaded from the database (the print preview). */
+export async function getMissingGroups(practiceId: string): Promise<MissingGroup[]> {
+  const practice = await getPractice(practiceId);
+  if (!practice) return [];
+  const blocks = await getPracticeBlocks(practiceId);
+  const blockIds = blocks.map(b => b.id);
+  const [segs, rots] = await Promise.all([
+    selectIn<BlockSegment>("block_segments", "*", "block_id", blockIds),
+    selectIn<RotationGroup>("block_rotation_groups", "*", "block_id", blockIds),
+  ]);
+  const drills = await selectIn<SegmentDrill>("segment_drills", "*", "segment_id", segs.map(s => s.id));
+  const [groups, lib] = await Promise.all([
+    selectIn<{ segment_drill_id: string }>("segment_drill_groups", "segment_drill_id", "segment_drill_id", drills.map(d => d.id)),
+    selectIn<{ id: string; title: string }>("practice_drills_library", "id, title", "id", drills.filter(d => d.drill_id).map(d => d.drill_id as string)),
+  ]);
+  const segByBlock: Record<string, BlockSegment[]> = {};
+  segs.forEach(s => (segByBlock[s.block_id] ??= []).push(s));
+  const drillsBySeg: Record<string, SegmentDrill[]> = {};
+  drills.forEach(d => (drillsBySeg[d.segment_id] ??= []).push(d));
+  const groupCounts: Record<string, number> = {};
+  groups.forEach(g => { groupCounts[g.segment_drill_id] = (groupCounts[g.segment_drill_id] ?? 0) + 1; });
+  const titleById = Object.fromEntries(lib.map(l => [l.id, l.title]));
+  return findMissingGroups({
+    blocks, segByBlock, drillsBySeg, groupCounts,
+    blocksWithStationGroups: new Set(rots.map(r => r.block_id)),
+    titleOf: d => (d.drill_id ? titleById[d.drill_id] : null) ?? d.label ?? "Untitled drill",
+    startTime: practice.start_time,
+  });
 }

@@ -254,9 +254,9 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
       {groupsHere.length > 0 && (
         <>
           <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>
-            {isRotation ? "Rotation groups" : "Groups at this drill"} · tap a name, or the whole group
+            {isRotation ? "Rotation groups" : "Groups at this drill"} · tap a name{groupsHere.some(g => g.teams) ? ", a team's Won" : ""}, or the whole group
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8, marginBottom: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(${groupsHere.some(g => g.teams) ? 260 : 160}px, 1fr))`, gap: 8, marginBottom: 10 }}>
             {groupsHere.map((g, gi) => {
               const here = g.memberIds.filter(id => !absent.has(id));
               const all = here.length > 0 && here.every(id => selected.has(id));
@@ -279,9 +279,40 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
                       Whole group
                     </button>
                   </div>
+                  {g.teams ? (
+                    // Split into teams: each team can win together.
+                    <div style={{ display: "grid", gridTemplateColumns: g.teams.length === 2 ? "1fr 1fr" : "1fr", gap: 6 }}>
+                      {g.teams.map((team, ti) => {
+                        const teamHere = team.filter(id => !absent.has(id));
+                        const teamAll = teamHere.length > 0 && teamHere.every(id => selected.has(id));
+                        return (
+                          <div key={ti} style={{ border: `1px solid ${teamAll ? "var(--royal)" : "var(--border)"}`, borderRadius: 8, padding: 6 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4, marginBottom: 4 }}>
+                              <span style={{ fontSize: 12, fontWeight: 700 }}>Team {ti + 1}</span>
+                              <button type="button"
+                                onClick={() => setSelected(prev => {
+                                  const next = new Set(prev);
+                                  teamAll ? teamHere.forEach(id => next.delete(id)) : teamHere.forEach(id => next.add(id));
+                                  return next;
+                                })}
+                                style={{ fontSize: 11, fontWeight: 600, padding: "3px 8px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
+                                  border: `1px solid ${teamAll ? "var(--royal)" : "var(--border)"}`,
+                                  background: teamAll ? "var(--royal)" : "transparent", color: teamAll ? "#fff" : "var(--text)" }}>
+                                Won
+                              </button>
+                            </div>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                              {team.map(nameBtn)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     {g.memberIds.map(nameBtn)}
                   </div>
+                  )}
                 </div>
               );
             })}

@@ -27,6 +27,8 @@ import DrillDetailCard from "./DrillDetailCard";
 import { getDrillDiagrams, type Play } from "../../lib/plays";
 import PracticeTodayPlan from "./PracticeTodayPlan";
 import PracticePrintView from "./PracticePrintView";
+import PracticeWinsTool from "./PracticeWinsTool";
+import { findMissingGroups, type MissingGroup } from "../../lib/practicePlanner";
 import PracticeCoverList from "../quizzes/PracticeCoverList";
 import NotesBox from "./NotesBox";
 import CoachNotesBox from "./CoachNotesBox";
@@ -85,6 +87,10 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const [loading, setLoading]     = useState(true);
   const [saving, setSaving]       = useState(false);
   const [showAttendance, setShowAttendance] = useState(false);
+  // 🏆 Wins, opened from here like attendance.
+  const [showWins, setShowWins] = useState(false);
+  // Publish with groups still to make: the list, while the popup is open.
+  const [publishAsk, setPublishAsk] = useState<MissingGroup[] | null>(null);
   const [completing, setCompleting] = useState(false);
   // Per-team start / end on a combined practice (SQL 231).
   const [teamTimes, setTeamTimes] = useState<TeamTimes>({});
@@ -384,11 +390,22 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
     if (error) alert("Couldn't save: " + error);
   }
 
-  async function handlePublish() {
+  async function handlePublish(force = false) {
+    // Groups still to make: say so first. Publishing goes ahead either way --
+    // groups often get made after the plan is out.
+    if (!force && missingGroups.length > 0) { setPublishAsk(missingGroups); return; }
+    setPublishAsk(null);
     const id = await ensurePracticeSaved();
     if (!id) return;
     await setPracticeStatus(id, "published");
     await load(); onSaved();
+  }
+
+  /** "Make groups": close the popup and take you to the first one. */
+  function goToMissing(m: MissingGroup | undefined) {
+    setPublishAsk(null);
+    if (!m) return;
+    requestAnimationFrame(() => document.getElementById(m.scrollId)?.scrollIntoView({ behavior: "smooth", block: "center" }));
   }
 
   async function handleUnpublish() {
@@ -1060,6 +1077,12 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   // ── Derived display data ────────────────────────────────────
 
   const timedBlocks = practice ? computeBlockTimes(startTime + ":00", blocks) : [];
+  // Groups still to make (the popup at Publish; the print preview runs the same check).
+  const missingGroups = findMissingGroups({
+    blocks, segByBlock, drillsBySeg, groupCounts, blocksWithStationGroups,
+    titleOf: d => (d.drill_id ? drillsById[d.drill_id]?.title : null) ?? d.label ?? "Untitled drill",
+    startTime: startTime + ":00",
+  });
   // "JV arrives 3:30" / "JV leaves 5:00" on the block where it happens (SQL 231).
   const teamMarks: Record<number, { team: string; kind: "arrives" | "leaves"; at: string }[]> = {};
   if (practice && rosterIds.length > 1 && startTime) {
@@ -1100,9 +1123,31 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   if (showPrint && practice) {
     return <PracticePrintView practiceIds={[practice.id]} onClose={() => setShowPrint(false)} />;
   }
+  if (showWins && practice) {
+    return <PracticeWinsTool practiceId={practice.id} onClose={() => setShowWins(false)} />;
+  }
 
   return (
     <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 14, padding: "18px 20px" }}>
+      {publishAsk && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 300, padding: 16 }}
+          onClick={() => setPublishAsk(null)}>
+          <div role="dialog" aria-label="Groups still to make" onClick={e => e.stopPropagation()}
+            style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 14, padding: 18, width: "100%", maxWidth: 380 }}>
+            <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{publishAsk.length} still need{publishAsk.length === 1 ? "s" : ""} groups</div>
+            <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 10, lineHeight: 1.45 }}>Players see the plan either way. You can make groups after publishing.</div>
+            <div style={{ border: "1px solid rgba(186,117,23,0.5)", background: "rgba(240,192,64,0.10)", borderRadius: 8, padding: "8px 10px", marginBottom: 14, fontSize: 13, lineHeight: 1.6 }}>
+              {publishAsk.map(m => (
+                <div key={m.scrollId}>{m.title}{m.time ? ` · ${m.time}` : ""} <span style={{ color: "var(--muted)" }}>{m.what}</span></div>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => goToMissing(publishAsk[0])} style={{ ...secondaryBtn, flex: 1 }}>Make groups</button>
+              <button onClick={() => void handlePublish(true)} style={{ ...primaryBtn, flex: 1 }}>Publish anyway</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* ── Previous / next practice ── */}
       {nav && practice && !isTemplate && (nav.prev || nav.next) && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 12, marginBottom: 14, borderBottom: "1px solid var(--border)" }}>
@@ -1149,7 +1194,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
         ) : (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {practice?.status === "published" && <button onClick={handleUnpublish} style={secondaryBtn}>Revert to draft</button>}
-          {practice?.status === "draft" && <button onClick={handlePublish} style={primaryBtn}>Publish</button>}
+          {practice?.status === "draft" && <button onClick={() => void handlePublish()} style={primaryBtn}>Publish</button>}
           {practice && <button onClick={() => setShowPrint(true)} style={secondaryBtn}>🖨️ Print</button>}
           {practice && <button onClick={handleDuplicate} style={secondaryBtn}>Duplicate</button>}
           {practice && (
@@ -1399,6 +1444,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
             <button onClick={() => setShowAttendance(s => !s)} style={smallBtn}>
               {showAttendance ? "Hide" : "Show"} attendance ({effectiveAttendees.length} attending)
             </button>
+            <button onClick={() => setShowWins(true)} style={smallBtn}>🏆 Wins</button>
             {undoButton}
           </div>
           {showAttendance && (
@@ -1773,7 +1819,10 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                               </span>
                             ) : (
                             <button onClick={() => openGroupingEditor(d, seg)}
-                              style={drillFlags[d.id] ? { ...smallBtn, borderColor: warnLine, color: "var(--amber-text, #f0c96a)", background: warnBg } : smallBtn}>
+                              style={drillFlags[d.id] ? { ...smallBtn, borderColor: warnLine, color: "var(--amber-text, #f0c96a)", background: warnBg }
+                                // Grey until the groups are made, then blue.
+                                : (gCount > 0 || (!seq && (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0)) ? { ...smallBtn, ...doneBtn }
+                                : smallBtn}>
                               {drillFlags[d.id] && drillFlags[d.id].groupsTotal > 0 ? `⚠ ${drillFlags[d.id].groupsOut} of ${drillFlags[d.id].groupsTotal} group${drillFlags[d.id].groupsTotal === 1 ? "" : "s"}` : drillFlags[d.id] ? "⚠ " : null}
                               {drillFlags[d.id] && drillFlags[d.id].groupsTotal > 0 ? null : <>
                               {/* With a station set but no groups yet, the
@@ -1869,13 +1918,17 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                           {drills.length > 1 && !seq && (
                             <button id={`pb-stations-${block.id}`} onClick={() => setStationsTarget({ segment: seg, drills, block })}
                               title={rotFlags[block.id] ? `Out: ${rotFlags[block.id].out.join(", ")}` : undefined}
-                              style={{ background: "var(--gold)", color: "#1a1a1a", border: "none", borderRadius: 7, padding: "6px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
+                              style={{ ...((blocksWithStationGroups.has(block.id) || drills.some(d => (d.station_member_ids ?? []).length > 0))
+                                         // Grey until the station groups are made, then blue.
+                                         ? { background: "var(--royal)", color: "#fff", border: "1px solid var(--royal-light)" }
+                                         : { background: "var(--surface2)", color: "var(--muted)", border: "1px solid var(--border)" }),
+                                       borderRadius: 7, padding: "6px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
                                        ...(rotFlags[block.id] ? { boxShadow: `0 0 0 2px ${warnLine}` } : {}) }}>
                               {rotFlags[block.id] && <>⚠ {rotFlags[block.id].groupsOut} group{rotFlags[block.id].groupsOut === 1 ? "" : "s"} · </>}
                               {/* Like a drill's "+ Groups": a + until it's set
                                   up, then a tick. */}
                               {(blocksWithStationGroups.has(block.id) || drills.some(d => (d.station_member_ids ?? []).length > 0))
-                                ? <>Station Groups<span style={{ color: "#2d6b45", marginLeft: 5 }}>✓</span></>
+                                ? <>Station Groups<span style={{ marginLeft: 5 }}>✓</span></>
                                 : "+ Station Groups"}
                             </button>
                           )}
@@ -2210,6 +2263,8 @@ const dangerBtn: React.CSSProperties = {
   background: "rgba(226,75,74,0.1)", color: "var(--danger-text)", border: "1px solid rgba(226,75,74,0.3)", borderRadius: 8,
   padding: "8px 16px", fontSize: 12, fontWeight: 600, fontFamily: "inherit", cursor: "pointer",
 };
+/** A Groups button whose groups are made. */
+const doneBtn: React.CSSProperties = { background: "var(--royal)", color: "#fff", borderColor: "var(--royal-light)" };
 const smallBtn: React.CSSProperties = {
   background: "var(--surface2)", border: "1px solid var(--border)", color: "var(--muted)", borderRadius: 6,
   padding: "5px 10px", fontSize: 11, fontFamily: "inherit", cursor: "pointer",
