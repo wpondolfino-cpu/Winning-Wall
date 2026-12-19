@@ -229,7 +229,13 @@ export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpe
         // up to — filtering by home roster here would hide the call-ups.
         .filter(i => isCoach || i.kind === "practice" || !i.rosterIds?.length || !homeRosterId || i.rosterIds.includes(homeRosterId)
           || (extraRosterIds ?? []).some(id => i.rosterIds!.includes(id)))
-        .filter(i => showPast || i.date >= today)
+        // What's already happened:
+        //   Next 2 weeks: games from this week stay (results, reports);
+        //     practices and events drop off once they're past.
+        //   Whole season / Games only: everything stays -- finished weeks
+        //     move to the bottom instead (see `visible`).
+        .filter(i => lens !== "fortnight" || showPast || i.date >= today
+          || (i.kind === "game" && i.date >= weekStartOf(today)))
         // The games lens is the fixture list, whatever the kind filter says.
         .filter(i => lens !== "games" || i.kind === "game")
         .filter(i => lens !== "fortnight" || i.date <= addDays(weekStartOf(today), 13) || showPast),
@@ -267,18 +273,34 @@ export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpe
     return out.sort((a, b) => (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999"));
   })();
 
-  const visible = scaffold;
+  /**
+   * Whole season and Games only keep every week. Finished weeks (ended
+   * before this one) go to the bottom, oldest first, so the page still
+   * opens on what's coming up.
+   */
+  const visible = lens === "fortnight" ? scaffold : (() => {
+    const thisWeek = weekStartOf(today);
+    const done = (w: ScheduleWeek) => !!w.end_date && w.end_date < thisWeek;
+    const byStart = (a: ScheduleWeek, b: ScheduleWeek) => (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999");
+    const upcoming = scaffold.filter(w => !done(w)).sort(byStart);
+    const finished = scaffold.filter(done).sort(byStart);
+    return [...upcoming, ...finished];
+  })();
+  const firstFinished = lens === "fortnight" ? -1
+    : visible.findIndex(w => !!w.end_date && w.end_date < weekStartOf(today));
 
   /**
    * Players: games from the last 7 days stay at the top of the schedule,
    * so a report pushed the next day (or after a weekend) is one tap from
    * the page the app opens on. Seven days rather than "this week" since
    * weeks start Sunday -- a Saturday game's Sunday report would otherwise
-   * vanish the moment it came out. Coaches see everything already.
+   * vanish the moment it came out. This week's games already stay in
+   * place, so this only holds last week's (and only on Next 2 weeks --
+   * the other views keep everything). Coaches see everything already.
    */
-  const recentGames = (isCoach || showPast) ? [] : weeks
+  const recentGames = (isCoach || showPast || lens !== "fortnight") ? [] : weeks
     .flatMap(w => w.items)
-    .filter(i => i.kind === "game" && i.date < today && i.date >= addDays(today, -7))
+    .filter(i => i.kind === "game" && i.date < weekStartOf(today) && i.date >= addDays(today, -7))
     .filter(i => !i.rosterIds?.length || !homeRosterId || i.rosterIds.includes(homeRosterId)
       || (extraRosterIds ?? []).some(id => i.rosterIds!.includes(id)))
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -480,9 +502,12 @@ export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpe
             {f === "all" ? "All" : f === "game" ? "Games" : f === "practice" ? "Practices" : "Events"}
           </button>
         ))}
-        <button onClick={() => setShowPast(v => !v)} style={{ ...chip, marginLeft: "auto" }}>
-          {showPast ? "Upcoming only" : "Show past"}
-        </button>
+        {/* Whole season and Games only already keep everything. */}
+        {lens === "fortnight" && (
+          <button onClick={() => setShowPast(v => !v)} style={{ ...chip, marginLeft: "auto" }}>
+            {showPast ? "Upcoming only" : "Show past"}
+          </button>
+        )}
       </div>
 
       {isCoach && (
@@ -578,8 +603,13 @@ export default function SchedulePage({ role, homeRosterId, extraRosterIds, onOpe
         </div>
       )}
 
-      {visible.map(w => (
+      {visible.map((w, wi) => (
         <div key={w.id ?? "loose"}>
+          {wi === firstFinished && (
+            <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: "var(--muted)", margin: "22px 0 8px" }}>
+              Finished weeks
+            </div>
+          )}
           <div
             onClick={() => setToggled(t => { const n = new Set(t); const k = weekKey(w); n.has(k) ? n.delete(k) : n.add(k); return n; })}
             style={{
