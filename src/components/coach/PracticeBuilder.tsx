@@ -1809,7 +1809,36 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                 button even with a team rule: the rule then
                                 means "teams in each group", set in that box. */}
                             {/* One after another: every drill has its own groups. */}
-                            {!seq && ((block.station_mode === "rotating" && (drillsBySeg[seg.id] ?? []).length > 1)
+                            {/* Stations with Station Groups made: those ARE the groups,
+                                so each station shows who's there instead of its own
+                                "+ Groups" (a second way to do the same job). Splitting
+                                a station ("2 teams") is in Station Groups; tapping the
+                                label opens it. Groups a drill already had stay saved. */}
+                            {(() => {
+                              if (seq || drills.length < 2) return null;
+                              const rotating = block.station_mode === "rotating";
+                              const rot = rotMembersByBlock[block.id] ?? [];
+                              const set = blocksWithStationGroups.has(block.id) || drills.some(x => (x.station_member_ids ?? []).length > 0);
+                              if (!set) return null;
+                              const letter = String.fromCharCode(65 + di);
+                              const here = (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length;
+                              const ruled = d.split_rule && d.split_rule !== "none";
+                              const label = rotating
+                                ? (di < rot.length ? `Group ${letter} starts here` : "No group starts here")
+                                : here > 0 ? `Group ${letter} · ${here} player${here === 1 ? "" : "s"}` : "Nobody placed here";
+                              const split = ruled ? (d.split_rule === "teams" ? `${d.split_n ?? 2} teams`
+                                : d.split_rule === "size" ? `groups of ${d.split_n ?? 2}`
+                                : `groups of exactly ${d.split_n ?? 2}`) : null;
+                              return (
+                                <button type="button" onClick={() => setStationsTarget({ segment: seg, drills, block })}
+                                  title="Change in Station Groups"
+                                  style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", textAlign: "left",
+                                    fontSize: 11, fontWeight: 600, color: "var(--royal-light)" }}>
+                                  {label}{split ? ` · ${split}` : ""}
+                                </button>
+                              );
+                            })() ?? (
+                            !seq && ((block.station_mode === "rotating" && (drillsBySeg[seg.id] ?? []).length > 1)
                               || (d.split_rule && d.split_rule !== "none" && gCount === 0 && (d.station_member_ids ?? []).length + (d.station_tryout_member_ids ?? []).length > 0)) ? (
                               <span style={{ fontSize: 11, color: "var(--muted)" }}>
                                 {d.split_rule === "teams" ? `${d.split_n ?? 2} teams`
@@ -1838,7 +1867,7 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                                   : "+ Groups"}
                               </>}
                             </button>
-                            )}
+                            ))}
                             {/* "Same as Blob off": the drill before's groups, one tap. */}
                             {seq && prevD && gCount === 0 && (groupCounts[prevD.id] ?? 0) > 0 && (
                               <button onClick={() => void handleSameAs(prevD, d, block.id)} title={`Copy the groups and teams from ${prevTitle}`}
