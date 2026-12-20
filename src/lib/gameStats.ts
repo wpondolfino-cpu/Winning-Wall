@@ -53,7 +53,19 @@ export type TurnoverType = "live" | "dead" | "charge";
 // the presses we attack (Trap, 2-2-1, ...) -- their alignment, not our
 // call, which is why a possession stores it in press_break_type_id and
 // leaves play_call_id free for whatever set the break flows into.
-export type PlayCallCategory = "set" | "motion" | "blob" | "slob" | "zone" | "press_type";
+export type PlayCallCategory = "set" | "motion" | "blob" | "slob" | "zone" | "press_type"
+  // OUR defenses (migration 241): which man, which zone, which press. On a
+  // defensive look they sit in play_call_id, which defense never used.
+  | "def_man" | "def_zone" | "def_press";
+
+export const DEFENSE_CALL_CATEGORIES: PlayCallCategory[] = ["def_man", "def_zone", "def_press"];
+
+/** Seeded once, the first time a program's tracker opens -- rename or archive freely. */
+export const DEFAULT_DEFENSE_CALLS: Record<"def_man" | "def_zone" | "def_press", string[]> = {
+  def_man: ["Pack line", "Deny"],
+  def_zone: ["2-3", "3-2", "1-3-1", "Matchup"],
+  def_press: ["Full-court man", "2-2-1", "1-2-1-1"],
+};
 
 /** Seeded on first use so the press picker isn't empty on day one. Editable and extendable like any other play call. */
 export const DEFAULT_PRESS_TYPES = ["Trap", "2-2-1", "2-1-2", "1-2-1-1", "1-2-2"];
@@ -1676,6 +1688,30 @@ export function computePlayCallEffectiveness(possessions: Possession[], playCall
       ppp: runs.length ? round2(runs.reduce((s, r) => s + r.look.points, 0) / runs.length) : 0,
     };
   }).sort((a, b) => b.calls - a.calls);
+}
+
+/**
+ * Our defensive calls (which man / zone / press), per defensive look the
+ * call was in: how many times, points allowed per look, turnovers forced,
+ * and their shooting against it. A press that broke down into man or zone
+ * is one look for the press and another for whatever we got into.
+ */
+export function computeDefenseCallEffectiveness(possessions: Possession[], playCalls: PlayCall[]) {
+  const looks = countedLooks(possessions, "opponent");
+  const calls = playCalls.filter((c) => DEFENSE_CALL_CATEGORIES.includes(c.category));
+  return calls.map((call) => {
+    const runs = looks.filter((r) => r.look.play_call_id === call.id);
+    const points = runs.reduce((s, r) => s + r.look.points, 0);
+    const turnovers = runs.filter((r) => r.look.outcome === "turnover").length;
+    const fgm = runs.filter((r) => r.look.outcome === "fg_made").length;
+    const fga = fgm + runs.filter((r) => r.look.outcome === "fg_missed").length;
+    return {
+      playCallId: call.id, name: call.name, category: call.category,
+      looks: runs.length, points,
+      ppp: runs.length ? round2(points / runs.length) : 0,
+      turnovers, fgm, fga,
+    };
+  }).filter((r) => r.looks > 0).sort((a, b) => b.looks - a.looks);
 }
 
 /**

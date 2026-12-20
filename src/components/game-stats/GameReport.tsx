@@ -24,6 +24,7 @@ import {
   computeShotQuality,
   computeStreaks,
   computePlayCallEffectiveness,
+  computeDefenseCallEffectiveness,
   computeOobEffectiveness,
   computePressBreakEffectiveness,
   computeInboundsDefense,
@@ -401,6 +402,8 @@ export function ReportBody({
   const setPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "set"));
   const motionPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "motion"));
   const zonePlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "zone"));
+  // Which of OUR defenses (pack line, 2-3, 2-2-1...) and how each did.
+  const defenseCalls = computeDefenseCallEffectiveness(possessions, playCalls);
   const pressBreak = computePressBreakEffectiveness(possessions, playCalls);
   const inbounds = computeInboundsDefense(possessions);
   // Their inbounds, split by what we were in -- the mirror of the block above.
@@ -517,6 +520,19 @@ export function ReportBody({
                     {inbounds.tagged} of {inbounds.total} inbounds looks tagged
                     {inbounds.untagged > 0 && " - the rest can be tagged in the possession editor"}
                   </div>
+                </div>
+              )}
+              {defenseCalls.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ fontSize: 12, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>Our defenses</div>
+                  {defenseCalls.map((r) => (
+                    <div key={r.playCallId} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, padding: "4px 0", flexWrap: "wrap" }}>
+                      <span>{r.name} <span style={{ fontSize: 11, color: "var(--muted)" }}>{r.category === "def_press" ? "press" : r.category === "def_zone" ? "zone" : "man"}</span></span>
+                      <span style={{ color: "var(--muted)" }}>
+                        {r.looks} trip{r.looks === 1 ? "" : "s"} · {r.ppp.toFixed(2)} ppp allowed · {r.turnovers} TO forced · {r.fgm}/{r.fga} FG
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

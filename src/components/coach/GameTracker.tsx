@@ -117,6 +117,7 @@ import {
   getGamePossessionsMerged,
   fetchOurTeamName,
   fetchActivePlayCalls,
+  DEFAULT_DEFENSE_CALLS,
   deletePossession,
   tidyGameOrder,
   computeFinalScore,
@@ -168,6 +169,8 @@ type Step =
   | "oob_result"
   | "oob_reclassify"
   | "press_result"
+  /** Defense: which of OUR man / zone / press calls (after Man, Zone or Press). */
+  | "def_call"
   | "press_break_type"
   | "press_break_result"
   | "ft_award_type"
@@ -223,7 +226,9 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
   // While this screen is open, the header ? opens its help.
   useHelpTopic("gametracker");
   const [playCalls, setPlayCalls] = useState<PlayCall[]>([]);
-  const [drawnPlays, setDrawnPlays] = useState<Record<PlayCallCategory, DrawnPlay[]>>({ set: [], motion: [], blob: [], slob: [], zone: [], press_type: [] });
+  const [drawnPlays, setDrawnPlays] = useState<Record<PlayCallCategory, DrawnPlay[]>>({ set: [], motion: [], blob: [], slob: [], zone: [], press_type: [], def_man: [], def_zone: [], def_press: [] });
+  /** Drawn plays whose tracker entry was archived: they stay out of the picker. */
+  const [retiredDrawn, setRetiredDrawn] = useState<Set<string>>(new Set());
   const [unsynced, setUnsynced] = useState(0);
   const [syncErrorCount, setSyncErrorCount] = useState(0);
   // Every possession of this game (synced, plus still queued on this
@@ -340,7 +345,13 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
     const { data } = await fetchActivePlayCalls();
     let calls = (data as PlayCall[]) ?? [];
     calls = await seedPressTypes(calls);
+    calls = await seedDefenseCalls(calls);
     setPlayCalls(calls);
+    // Drawn plays archived from the picker: their entry is archived, so the
+    // drawn play mustn't come back as a fresh chip.
+    const { data: retired } = await supabase.from("play_calls").select("linked_play_id")
+      .eq("status", "archived").not("linked_play_id", "is", null);
+    setRetiredDrawn(new Set(((retired ?? []) as { linked_play_id: string }[]).map((r) => r.linked_play_id)));
     // Only categories a coach actually draws plays for. Press types are the
     // opponent's alignment rather than our call, so there's nothing in the
     // Plays feature to surface for them.
@@ -349,7 +360,23 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
     // press_type is in the Record because it's a PlayCallCategory, but
     // presses are the opponent's alignment -- there's nothing in the Plays
     // feature to surface, so it stays empty rather than being fetched.
-    setDrawnPlays({ set: results[0], motion: results[1], blob: results[2], slob: results[3], zone: results[4], press_type: [] });
+    setDrawnPlays({ set: results[0], motion: results[1], blob: results[2], slob: results[3], zone: results[4], press_type: [], def_man: [], def_zone: [], def_press: [] });
+  }
+
+  /**
+   * Our defenses' starting lists, the first time ever (archived ones count
+   * as "ever", so archiving them all doesn't bring them back).
+   */
+  async function seedDefenseCalls(calls: PlayCall[]): Promise<PlayCall[]> {
+    const cats = Object.keys(DEFAULT_DEFENSE_CALLS) as (keyof typeof DEFAULT_DEFENSE_CALLS)[];
+    const { data: existing } = await supabase.from("play_calls").select("category").in("category", cats);
+    const had = new Set(((existing ?? []) as { category: string }[]).map((r) => r.category));
+    const rows = cats.filter((c) => !had.has(c))
+      .flatMap((c) => DEFAULT_DEFENSE_CALLS[c].map((name) => ({ category: c, name, created_by: userId })));
+    if (!rows.length) return calls;
+    const { data, error } = await supabase.from("play_calls").insert(rows).select();
+    if (error || !data) return calls;
+    return [...calls, ...(data as PlayCall[])];
   }
 
   /**
@@ -670,7 +697,10 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
       : `Archive "${pc.name}"? It disappears from the picker. Past games that used it are unaffected.`;
     if (!window.confirm(msg)) return;
     const { error } = await supabase.from("play_calls").update({ status: "archived" }).eq("id", pc.id);
-    if (!error) setPlayCalls((list) => list.filter((p) => p.id !== pc.id));
+    if (!error) {
+      setPlayCalls((list) => list.filter((p) => p.id !== pc.id));
+      if (pc.linked_play_id) setRetiredDrawn((s) => new Set(s).add(pc.linked_play_id as string));
+    }
   }
 
   async function pickDrawnPlay(dp: DrawnPlay, category: PlayCallCategory, nextStep: Step) {
@@ -684,7 +714,45 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
 
   const playsForCategory = (cat: PlayCallCategory) => playCalls.filter((p) => p.category === cat);
   const unlinkedDrawnFor = (cat: PlayCallCategory) =>
-    drawnPlays[cat].filter((dp) => !playCalls.some((pc) => pc.linked_play_id === dp.id));
+    (drawnPlays[cat] ?? []).filter((dp) => !retiredDrawn.has(dp.id) && !playCalls.some((pc) => pc.linked_play_id === dp.id));
+
+  /**
+   * A drawn play that hasn't been picked yet has no tracker entry. Renaming
+   * or archiving one makes the entry first, then works on it -- so drawn
+   * plays get the same ✎ and ✕ as every other play. (The drawn play itself,
+   * in Plays, keeps its own name.)
+   */
+  async function entryForDrawn(dp: DrawnPlay, category: PlayCallCategory): Promise<PlayCall | null> {
+    const pc = await ensurePlayCallForPlay(dp, category, userId);
+    if (pc) setPlayCalls((list) => (list.some((x) => x.id === pc.id) ? list : [...list, pc]));
+    return pc;
+  }
+  const renameDrawn = (category: PlayCallCategory) => async (dp: DrawnPlay) => {
+    const pc = await entryForDrawn(dp, category);
+    if (pc) await renamePlayCall(pc);
+  };
+  const archiveDrawn = (category: PlayCallCategory) => async (dp: DrawnPlay) => {
+    const pc = await entryForDrawn(dp, category);
+    if (pc) await archivePlayCall(pc);
+  };
+
+  /** Which of our defenses this look gets picked from. */
+  const defCategory: PlayCallCategory = possessionType === "press" ? "def_press" : defenseScheme === "zone" ? "def_zone" : "def_man";
+  /** The call last used in that list, so staying in a defense is one tap. */
+  const lastDefCall = (() => {
+    const ids = new Set(playsForCategory(defCategory).map((p) => p.id));
+    for (let i = log.length - 1; i >= 0; i--) {
+      if (log[i].team !== "opponent") continue;
+      const ls = looksOf(log[i]);
+      for (let j = ls.length - 1; j >= 0; j--) if (ls[j].play_call_id && ids.has(ls[j].play_call_id as string)) return ls[j].play_call_id;
+    }
+    return null;
+  })();
+  function chooseDefCall(id: string | null) {
+    pushHistory();
+    setPlayCallId(id);
+    setStep(possessionType === "press" ? "press_result" : "flags");
+  }
 
   /**
    * The four half-court structure buttons, shared by every entry point
@@ -714,6 +782,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
   /** Where a play-call pick lands next, by the list it came from rather than by possession type -- a press break that flowed into a set is possession_type half_court by then. */
   function afterPlayCallStep(category: PlayCallCategory): Step {
     if (category === "press_type") return "press_break_result";
+    if (category === "def_press") return "press_result";
     if (category === "blob" || category === "slob") return "oob_result";
     return "flags";
   }
@@ -931,7 +1000,7 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
                 setPossessionType("half_court");
                 setDefenseScheme("man");
                 setOrebOccurred(false);
-                setStep("flags");
+                setStep("def_call");
               }}
             >
               Man
@@ -942,12 +1011,12 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
                 setPossessionType("half_court");
                 setDefenseScheme("zone");
                 setOrebOccurred(false);
-                setStep("flags");
+                setStep("def_call");
               }}
             >
               Zone
             </Btn>
-            <Btn onClick={() => { pushHistory(); setPossessionType("press"); setStep("press_result"); }}>Press</Btn>
+            <Btn onClick={() => { pushHistory(); setPossessionType("press"); setStep("def_call"); }}>Press</Btn>
             <Btn onClick={() => { pushHistory(); setPossessionType("blob"); setStep("oob_result"); }}>BLOB</Btn>
             <Btn onClick={() => { pushHistory(); setPossessionType("slob"); setStep("oob_result"); }}>SLOB</Btn>
           </Grid>
@@ -1025,12 +1094,35 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
         </Section>
       )}
 
+      {step === "def_call" && (
+        <Section label={defCategory === "def_press" ? "Which press" : defCategory === "def_zone" ? "Which zone" : "Which man"} accent>
+          <PlayCallPicker
+            plays={playsForCategory(defCategory)}
+            drawn={[]}
+            selectedId={playCallId}
+            hintId={lastDefCall}
+            onPick={(id) => chooseDefCall(id)}
+            onPickDrawn={() => {}}
+            onRename={renamePlayCall}
+            onArchive={archivePlayCall}
+            adding={addingPlayFor === defCategory}
+            onStartAdd={() => setAddingPlayFor(defCategory)}
+            newName={newPlayName}
+            onNewName={setNewPlayName}
+            onSaveNew={() => addPlayCall(defCategory)}
+            addLabel={defCategory === "def_press" ? "+ Add press" : "+ Add defense"}
+            skipLabel="No call"
+            onSkip={() => chooseDefCall(null)}
+          />
+        </Section>
+      )}
+
       {step === "press_result" && (
         <Section label="What it turned into" accent>
           <Grid cols={3}>
             <Btn onClick={() => choosePressResult("turnover", "turnover_type")}>Turnover</Btn>
-            <Btn onClick={() => choosePressResult("man", "flags", "half_court", "man")}>Man</Btn>
-            <Btn onClick={() => choosePressResult("zone", "flags", "half_court", "zone")}>Zone</Btn>
+            <Btn onClick={() => choosePressResult("man", "def_call", "half_court", "man")}>Man</Btn>
+            <Btn onClick={() => choosePressResult("zone", "def_call", "half_court", "zone")}>Zone</Btn>
           </Grid>
           <Grid cols={3} style={{ marginTop: 8 }}>
             <Btn subtitle="They got out" onClick={() => choosePressResult("transition", "flags", "transition")}>Transition</Btn>
@@ -1054,6 +1146,8 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
             selectedId={playCallId}
             onPick={(id) => { pushHistory(); setPlayCallId(id); setStep("flags"); }}
             onPickDrawn={(dp) => pickDrawnPlay(dp, halfCourtCategory, "flags")}
+            onRenameDrawn={renameDrawn(halfCourtCategory)}
+            onArchiveDrawn={archiveDrawn(halfCourtCategory)}
             onRename={renamePlayCall}
             onArchive={archivePlayCall}
             adding={addingPlayFor === halfCourtCategory}
@@ -1075,6 +1169,8 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
                 selectedId={playCallId}
                 onPick={(id) => { pushHistory(); setPlayCallId(id); }}
                 onPickDrawn={(dp) => pickDrawnPlay(dp, possessionType, "oob_result")}
+                onRenameDrawn={renameDrawn(possessionType)}
+                onArchiveDrawn={archiveDrawn(possessionType)}
                 onRename={renamePlayCall}
                 onArchive={archivePlayCall}
                 adding={addingPlayFor === possessionType}
@@ -1429,10 +1525,23 @@ function PlayCallPicker({
   newName,
   onNewName,
   onSaveNew,
+  hintId,
+  onRenameDrawn,
+  onArchiveDrawn,
+  addLabel = "+ Add play",
+  skipLabel,
+  onSkip,
 }: {
   plays: PlayCall[];
   drawn: DrawnPlay[];
   selectedId?: string | null;
+  /** Last used: outlined so staying with it is quick, but not picked. */
+  hintId?: string | null;
+  onRenameDrawn?: (dp: DrawnPlay) => void;
+  onArchiveDrawn?: (dp: DrawnPlay) => void;
+  addLabel?: string;
+  skipLabel?: string;
+  onSkip?: () => void;
   onPick: (id: string) => void;
   onPickDrawn: (play: DrawnPlay) => void;
   onRename?: (pc: PlayCall) => void;
@@ -1447,8 +1556,11 @@ function PlayCallPicker({
     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
       {plays.map((p) => {
         const active = p.id === selectedId;
+        const hinted = !active && p.id === hintId;
         return (
-          <div key={p.id} style={{ display: "inline-flex", alignItems: "center", borderRadius: 20, overflow: "hidden", border: active ? "2px solid var(--gold)" : "1px solid var(--border)" }}>
+          <div key={p.id} title={hinted ? "Used last" : undefined}
+            style={{ display: "inline-flex", alignItems: "center", borderRadius: 20, overflow: "hidden",
+              border: active ? "2px solid var(--gold)" : hinted ? "2px solid var(--royal-light)" : "1px solid var(--border)" }}>
             <button
               onClick={() => onPick(p.id)}
               style={{
@@ -1480,15 +1592,28 @@ function PlayCallPicker({
           </div>
         );
       })}
+      {/* Drawn plays look and work like every other play: same chip, same ✎ and ✕. */}
       {drawn.map((dp) => (
-        <button
-          key={dp.id}
-          onClick={() => onPickDrawn(dp)}
-          title="From your drawn Plays"
-          style={{ padding: "10px 16px", fontSize: 14, borderRadius: 20, border: "1px solid var(--royal-light)", background: "var(--surface2)", color: "var(--text)", cursor: "pointer" }}
-        >
-          🏀 {dp.title}
-        </button>
+        <div key={dp.id} style={{ display: "inline-flex", alignItems: "center", borderRadius: 20, overflow: "hidden", border: "1px solid var(--border)" }}>
+          <button
+            onClick={() => onPickDrawn(dp)}
+            style={{ padding: "10px 16px", fontSize: 14, border: "none", background: "var(--surface2)", color: "var(--text)", cursor: "pointer" }}
+          >
+            {dp.title}
+          </button>
+          {onRenameDrawn && (
+            <button onClick={(e) => { e.stopPropagation(); onRenameDrawn(dp); }} title="Rename this play"
+              style={{ padding: "10px 10px", fontSize: 13, border: "none", borderLeft: "1px solid var(--border)", cursor: "pointer", background: "var(--surface2)", color: "var(--muted)" }}>
+              ✎
+            </button>
+          )}
+          {onArchiveDrawn && (
+            <button onClick={(e) => { e.stopPropagation(); onArchiveDrawn(dp); }} title="Archive this play (hides it from the picker; past games keep it)"
+              style={{ padding: "10px 10px", fontSize: 13, border: "none", borderLeft: "1px solid var(--border)", cursor: "pointer", background: "var(--surface2)", color: "var(--muted)" }}>
+              ✕
+            </button>
+          )}
+        </div>
       ))}
       {adding ? (
         <span style={{ display: "flex", gap: 6 }}>
@@ -1508,7 +1633,13 @@ function PlayCallPicker({
           onClick={onStartAdd}
           style={{ padding: "10px 16px", fontSize: 14, borderRadius: 20, border: "1px dashed var(--border)", background: "transparent", color: "var(--muted)", cursor: "pointer" }}
         >
-          + Add play
+          {addLabel}
+        </button>
+      )}
+      {onSkip && (
+        <button onClick={onSkip}
+          style={{ padding: "10px 16px", fontSize: 14, borderRadius: 20, border: "1px solid var(--border)", background: "transparent", color: "var(--muted)", cursor: "pointer" }}>
+          {skipLabel ?? "Skip"}
         </button>
       )}
     </div>
