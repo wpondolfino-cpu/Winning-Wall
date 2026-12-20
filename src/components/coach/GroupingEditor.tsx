@@ -8,7 +8,7 @@
 
 import { supabase } from "../../lib/supabase";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, practiceTeamOf, copyDrillGroups, type CoachLite } from "../../lib/practicePlanner";
+import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, generateBalancedGroups, generateGroupsByGrade, generateGradeMixedGroups, saveGeneratedGroups, assignSavedArrangementToSegmentDrill, createSavedArrangement, getSavedGroupingArrangement, deleteSavedGrouping, clearSegmentDrillGroups, removeGroupMember, addGroupMember, updateSegmentDrill, getCurrentSeason, splitGroupingsBySeason, setDrillSplitRule, clearSplitOverrides, setAllSplitOverrides, teamsInGroup, updateGroupPlaceAndCoaches, getAssignableCoaches, setGroupMemberOrder, addEmptyGroup, removeGroup, practiceTeamOf, copyDrillGroups, splitForStation, shuffleInPlace, type CoachLite } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; grade?: number | null; }
 
@@ -97,10 +97,13 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
     setOverrides(next); overridesRef.current = next;
     await setAllSplitOverrides(drill.id, next);
   }
-  function frozenTeams(gs: SegmentDrillGroup[], rule: TeamRule, n: number, keep: Record<string, string[][]>) {
+  function frozenTeams(gs: SegmentDrillGroup[], rule: TeamRule, n: number, keep: Record<string, string[][]>, mix = false) {
     const next: Record<string, string[][]> = {};
     gs.forEach((g, gi) => {
-      next[String(gi)] = keep[String(gi)] ?? teamsInGroup({ split_rule: rule, split_n: n, split_overrides: {} }, gi, g.member_ids);
+      next[String(gi)] = keep[String(gi)] ?? (mix
+        // Generate: new teams every tap, not the same split of the same list.
+        ? splitForStation(shuffleInPlace([...g.member_ids]), rule, n)
+        : teamsInGroup({ split_rule: rule, split_n: n, split_overrides: {} }, gi, g.member_ids));
     });
     return next;
   }
@@ -274,7 +277,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
       }
       // New groups get fresh teams, worked out once and saved.
       const { gs } = await load();
-      if (teamRule !== "none") await writeOverrides(frozenTeams(gs, teamRule, teamN, {}));
+      if (teamRule !== "none") await writeOverrides(frozenTeams(gs, teamRule, teamN, {}, true));
       else if (Object.keys(overrides).length) { await clearSplitOverrides(drill.id); setOverrides({}); }
       onChanged(); flashSaved();
     } finally { setBusy(false); }

@@ -2152,10 +2152,21 @@ export function generateBalancedGroups<P extends { id: string; home_roster_id: s
     const key = p.home_roster_id ?? "_none";
     (byRoster[key] ??= []).push(p);
   });
+  // Shuffled within each team, and each team starts dealing at a different
+  // group, so Generate gives a new mix every tap -- still spread evenly
+  // across teams, but never the same groups just because the list is.
+  let start = Math.floor(Math.random() * Math.max(1, numGroups));
   Object.values(byRoster).forEach(list => {
-    list.forEach((p, i) => groups[i % numGroups].push(p.id));
+    shuffleInPlace(list).forEach((p, i) => groups[(start + i) % numGroups].push(p.id));
+    start = (start + list.length) % Math.max(1, numGroups);
   });
   return { groups };
+}
+
+/** Fisher–Yates, in place. */
+export function shuffleInPlace<T>(a: T[]): T[] {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
 }
 
 // A–Z, then AA, AB… so a big practice never falls back to numbers.
