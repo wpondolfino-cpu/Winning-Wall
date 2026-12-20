@@ -546,19 +546,34 @@ export function formatDuration(totalMinutes: number): string {
 export function columnTotals(
   blocks: PracticeBlock[],
   segmentsByBlock: Record<string, BlockSegment[]>,
-  rosterIds: string[]
+  rosterIds: string[],
+  /**
+   * When teams arrive or leave at different times ("JV arrives 3:30"):
+   * the practice start, in minutes after midnight, and each team's window.
+   * A team only gets the part of a block it's actually there for.
+   */
+  timing?: { startMin: number; windows: Record<string, { start?: number | null; end?: number | null }> }
 ): Record<string, number> {
   const totals: Record<string, number> = {};
   rosterIds.forEach(id => { totals[id] = 0; });
+  let cursor = timing?.startMin ?? 0;
   blocks.forEach(b => {
+    const from = cursor, to = cursor + (b.duration_minutes || 0);
+    cursor = to;
+    const minutesFor = (id: string) => {
+      const w = timing?.windows[id];
+      if (!timing || !w) return b.duration_minutes;
+      const a = Math.max(from, w.start ?? from), z = Math.min(to, w.end ?? to);
+      return Math.max(0, z - a);
+    };
     const segs = segmentsByBlock[b.id] ?? [];
     const combined = segs.some(s => s.scope_type === "combined");
     if (combined) {
       // A combined segment counts toward every column at once.
-      rosterIds.forEach(id => { totals[id] += b.duration_minutes; });
+      rosterIds.forEach(id => { totals[id] += minutesFor(id); });
     } else {
       segs.forEach(s => {
-        if (s.roster_id && totals[s.roster_id] !== undefined) totals[s.roster_id] += b.duration_minutes;
+        if (s.roster_id && totals[s.roster_id] !== undefined) totals[s.roster_id] += minutesFor(s.roster_id);
       });
     }
   });
