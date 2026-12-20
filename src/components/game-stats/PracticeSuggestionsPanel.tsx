@@ -15,8 +15,9 @@ function Card({ item, showNote }: { item: SuggestionItem; showNote: boolean }) {
         <span style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase" }}>{item.side === "offense" ? "Offense" : "Defense"}</span>
       </div>
       <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-        {item.raw ?? item.value} vs. goal {item.goal} — {pct}% {item.ratio < 1 ? "under" : "over"}
-        {item.streak > 1 && <span style={{ color: "var(--tx-ff9b9b)" }}> · {item.streak} reports in a row</span>}
+        {/* A percentage stat reads as one: "44% vs. goal 70%", not "74/168". */}
+        {item.percent ? `${Math.round(item.value)}%` : (item.raw ?? item.value)} vs. goal {item.goal}{item.percent ? "%" : ""} — {pct}% {item.ratio < 1 ? "under" : "over"}
+        {item.streak > 1 && <span style={{ color: "var(--tx-ff9b9b)" }}> · {item.streak} games in a row</span>}
       </div>
       {showNote && item.note && (
         <div style={{ fontSize: 12, color: "var(--text)", marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)" }}>

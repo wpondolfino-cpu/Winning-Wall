@@ -1,6 +1,6 @@
 // src/lib/practiceSuggestions.ts
 import { supabase } from "./supabase";
-import { StatRow, StatGoal } from "./gameStats";
+import { StatRow, StatGoal, Possession, computeTeamStats } from "./gameStats";
 
 export interface SuggestionItem {
   stat_key: string;
@@ -12,7 +12,14 @@ export interface SuggestionItem {
   ratio: number; // same normalization as the existing red/yellow/green coloring — <1 under goal, >1 over
   raw?: string;
   note?: string | null; // weaknesses only; strengths never carry a note
-  streak: number; // consecutive reports flagged as a weakness (0 for strengths / first-time)
+  /**
+   * Games in a row this stat has missed its goal, counting back from the
+   * newest game in the report (0 for strengths). Worked out from the games
+   * themselves each time -- opening a report never changes it.
+   */
+  streak: number;
+  /** The stat is a percentage: show "44%" against "goal 70%". */
+  percent?: boolean;
 }
 
 export interface PracticeSuggestions {
@@ -48,6 +55,8 @@ function buildCandidates(rows: StatRow[], goals: StatGoal[], team: "us" | "oppon
       return {
         stat_key: r.key, label: r.label, team, side,
         value: r.value, goal: r.goal as number, ratio, raw: r.raw,
+        // A rate with a made/attempted line under it is a percentage.
+        percent: !!r.raw && /\d+\s*\/\s*\d+/.test(r.raw) && !r.display,
         note: g?.note ?? null, streak: 0, eligible,
       };
     });
@@ -66,7 +75,50 @@ function pickTopTwoEachSide(items: Candidate[], direction: "worst" | "best"): Su
   return [...withTies(offense), ...withTies(defense)];
 }
 
-export async function computePracticeSuggestions(usStats: StatRow[], oppStats: StatRow[], goals: StatGoal[]): Promise<PracticeSuggestions> {
+/**
+ * For each flagged stat, how many games in a row it's missed its goal:
+ * the newest game in the report first, then the games before it (same
+ * kind -- games, scrimmages or practices -- tracked, up to 12 back). A game
+ * where it hit the goal ends the run; a game with too little of it to judge
+ * (under the goal's minimum sample) is skipped rather than counted.
+ */
+async function gamesInARow(flagged: SuggestionItem[], possessions: Possession[], goals: StatGoal[]): Promise<Map<string, number>> {
+  const inReport = [...new Set(possessions.map(p => p.game_id))];
+  const { data: reportGames } = await supabase.from("games").select("id, game_date, game_type").in("id", inReport);
+  const rg = (reportGames ?? []) as { id: string; game_date: string; game_type: string }[];
+  if (!rg.length) return new Map();
+  const newest = rg.reduce((a, b) => (b.game_date > a.game_date ? b : a)).game_date;
+  const types = [...new Set(rg.map(g => g.game_type))];
+  const { data: recent } = await supabase.from("games").select("id, game_date")
+    .eq("track_stats", true).in("game_type", types).lte("game_date", newest)
+    .order("game_date", { ascending: false }).limit(12);
+  const games = (recent ?? []) as { id: string; game_date: string }[];
+  if (!games.length) return new Map();
+  const { data: poss } = await supabase.from("possessions").select("*").in("game_id", games.map(g => g.id));
+  const byGame = new Map<string, Possession[]>();
+  ((poss ?? []) as Possession[]).forEach(p => { const l = byGame.get(p.game_id); l ? l.push(p) : byGame.set(p.game_id, [p]); });
+
+  const counts = new Map<string, number>();
+  const running = new Set(flagged.map(f => `${f.team}:${f.stat_key}`));
+  for (const g of games) {
+    const ps = byGame.get(g.id);
+    if (!ps?.length || !running.size) continue;
+    const rows = {
+      us: buildCandidates(computeTeamStats(ps, "us", goals), goals, "us"),
+      opponent: buildCandidates(computeTeamStats(ps, "opponent", goals), goals, "opponent"),
+    };
+    for (const key of [...running]) {
+      const [team, stat] = key.split(/:(.+)/) as ["us" | "opponent", string];
+      const c = rows[team].find(r => r.stat_key === stat);
+      if (!c || !c.eligible) continue;           // too little to judge: skip this game
+      if (c.ratio < 1) counts.set(key, (counts.get(key) ?? 0) + 1);
+      else running.delete(key);                    // hit the goal: the run ends
+    }
+  }
+  return counts;
+}
+
+export async function computePracticeSuggestions(usStats: StatRow[], oppStats: StatRow[], goals: StatGoal[], possessions: Possession[] = []): Promise<PracticeSuggestions> {
   const all = [...buildCandidates(usStats, goals, "us"), ...buildCandidates(oppStats, goals, "opponent")]
     .filter(c => c.eligible);
 
@@ -76,29 +128,12 @@ export async function computePracticeSuggestions(usStats: StatRow[], oppStats: S
   const weaknesses = pickTopTwoEachSide(weaknessCandidates, "worst");
   const strengths = pickTopTwoEachSide(strengthCandidates, "best");
 
-  // Chronic-flag streaks: increment for anything flagged this time,
-  // reset to 0 for anything with a goal that's eligible but wasn't
-  // flagged. Stats excluded by the sample-size floor are left alone --
-  // not enough information to say whether they're actually fine.
-  const flaggedKeys = new Set(weaknesses.map(w => `${w.team}:${w.stat_key}`));
-
-  const { data: existingStreaks } = await supabase.from("stat_flag_streaks").select("*");
-  const streakMap = new Map((existingStreaks ?? []).map((s: any) => [`${s.team}:${s.stat_key}`, s.current_streak as number]));
-
-  const streakWrites = all.map(c => {
-    const k = `${c.team}:${c.stat_key}`;
-    const flagged = flaggedKeys.has(k);
-    const nextStreak = flagged ? (streakMap.get(k) ?? 0) + 1 : 0;
-    return { stat_key: c.stat_key, team: c.team, current_streak: nextStreak, updated_at: new Date().toISOString() };
-  });
-  if (streakWrites.length) {
-    await supabase.from("stat_flag_streaks").upsert(streakWrites, { onConflict: "program_id,stat_key,team" });
+  if (weaknesses.length && possessions.length) {
+    try {
+      const streaks = await gamesInARow(weaknesses, possessions, goals);
+      weaknesses.forEach(w => { w.streak = streaks.get(`${w.team}:${w.stat_key}`) ?? 1; });
+    } catch { /* no streak shown */ }
   }
-
-  weaknesses.forEach(w => {
-    const k = `${w.team}:${w.stat_key}`;
-    w.streak = (streakMap.get(k) ?? 0) + 1;
-  });
 
   return { weaknesses, strengths };
 }

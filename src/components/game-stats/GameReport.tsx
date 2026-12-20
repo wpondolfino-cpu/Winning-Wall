@@ -363,7 +363,7 @@ export function ReportBody({
   const [suggestions, setSuggestions] = useState<PracticeSuggestions | null>(null);
   useEffect(() => {
     if (variant === "in_game" || !possessions.length) { setSuggestions(null); return; }
-    computePracticeSuggestions(usStatsAll, oppStatsAll, goals).then(setSuggestions).catch(console.error);
+    computePracticeSuggestions(usStatsAll, oppStatsAll, goals, possessions).then(setSuggestions).catch(console.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [possessions, goals, variant]);
 
