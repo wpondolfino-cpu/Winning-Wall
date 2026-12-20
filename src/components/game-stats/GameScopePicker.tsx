@@ -127,8 +127,8 @@ export default function GameScopePicker({ games, selected, onChange, noun = "gam
         >
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
             <PresetChip label="All" on={preset === "all"} onClick={() => apply("all")} />
-            {played.length > 5 && <PresetChip label="Last 5" on={preset === "last5"} onClick={() => apply("last5")} />}
-            {played.length > 10 && <PresetChip label="Last 10" on={preset === "last10"} onClick={() => apply("last10")} />}
+            {played.length > 0 && <PresetChip label="Last 5" on={preset === "last5"} onClick={() => apply("last5")} />}
+            {played.length > 0 && <PresetChip label="Last 10" on={preset === "last10"} onClick={() => apply("last10")} />}
             {/* Only where results exist — a practice has no winner. */}
             {decided.length > 1 && <PresetChip label="Wins" on={preset === "wins"} onClick={() => apply("wins")} />}
             {decided.length > 1 && <PresetChip label="Losses" on={preset === "losses"} onClick={() => apply("losses")} />}
