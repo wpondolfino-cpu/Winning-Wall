@@ -1096,15 +1096,34 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
       if (i < 0) return;
       (teamMarks[i] = teamMarks[i] ?? []).push({ team, kind, at: clock12(at) });
     };
+    // A team's own times, else the practice's (blank = start time and
+    // expected end). Marked wherever that's not the plan's own start or end,
+    // so "JV leaves 10:30" shows even when 10:30 is the expected end and
+    // varsity stays later.
+    const planEnd = cursor;
     for (const r of rosters.filter(x => rosterIds.includes(x.id))) {
       const t = teamTimes[r.id];
-      if (t?.start && t.start !== startTime) place(t.start, r.name, "arrives");
-      if (t?.end && t.end !== expectedEnd) place(t.end, r.name, "leaves");
+      const s0 = t?.start || startTime;
+      const e0 = t?.end || expectedEnd || null;
+      if (s0 && mins(s0) > mins(startTime)) place(s0, r.name, "arrives");
+      if (e0 && mins(e0) < planEnd) place(e0, r.name, "leaves");
     }
   }
   const total = totalDurationMinutes(blocks);
-  const colTotals = columnTotals(blocks, segByBlock, rosterIds);
-  const colValues = Object.values(colTotals);
+  // Each team's total counts only the time it's there: JV arriving at 3:30
+  // doesn't get credit for the 3:00 block. The "columns don't match" check
+  // still compares the plan itself, before arrival times.
+  const toMin = (t?: string | null) => { if (!t) return null; const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+  const colTotals = startTime
+    ? columnTotals(blocks, segByBlock, rosterIds, {
+        startMin: toMin(startTime) ?? 0,
+        windows: Object.fromEntries(rosterIds.map(id => [id, {
+          start: toMin(teamTimes[id]?.start || startTime),
+          end: toMin(teamTimes[id]?.end || expectedEnd || null),
+        }])),
+      })
+    : columnTotals(blocks, segByBlock, rosterIds);
+  const colValues = Object.values(columnTotals(blocks, segByBlock, rosterIds));
   const columnsUnbalanced = rosterIds.length > 1 && colValues.length > 0 && Math.max(...colValues) - Math.min(...colValues) > 0;
 
   const lastUndo = undoStack[undoStack.length - 1];
