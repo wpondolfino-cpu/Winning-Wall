@@ -44,6 +44,15 @@ export default function GameScopePicker({ games, selected, onChange, noun = "gam
   const ref = useRef<HTMLDivElement>(null);
 
   const decided = useMemo(() => games.filter((g) => g.won !== null), [games]);
+  // "Last 5" means the last 5 played as of today, newest first -- not the
+  // last 5 on the schedule. Games are on the schedule before they're
+  // played, so the season's final weeks would otherwise be picked.
+  const played = useMemo(() => {
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return games.filter((g) => (g.game_date ?? "").slice(0, 10) <= today)
+      .sort((a, b) => b.game_date.localeCompare(a.game_date));
+  }, [games]);
 
   // Grouped by opponent, each group keeping the newest-first order it arrived in.
   const grouped = useMemo(() => {
@@ -66,8 +75,8 @@ export default function GameScopePicker({ games, selected, onChange, noun = "gam
   function apply(p: Preset) {
     setPreset(p);
     const ids =
-      p === "last5" ? games.slice(0, 5).map((g) => g.id) :
-      p === "last10" ? games.slice(0, 10).map((g) => g.id) :
+      p === "last5" ? played.slice(0, 5).map((g) => g.id) :
+      p === "last10" ? played.slice(0, 10).map((g) => g.id) :
       p === "wins" ? games.filter((g) => g.won === true).map((g) => g.id) :
       p === "losses" ? games.filter((g) => g.won === false).map((g) => g.id) :
       games.map((g) => g.id);
@@ -118,8 +127,8 @@ export default function GameScopePicker({ games, selected, onChange, noun = "gam
         >
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
             <PresetChip label="All" on={preset === "all"} onClick={() => apply("all")} />
-            {games.length > 5 && <PresetChip label="Last 5" on={preset === "last5"} onClick={() => apply("last5")} />}
-            {games.length > 10 && <PresetChip label="Last 10" on={preset === "last10"} onClick={() => apply("last10")} />}
+            {played.length > 5 && <PresetChip label="Last 5" on={preset === "last5"} onClick={() => apply("last5")} />}
+            {played.length > 10 && <PresetChip label="Last 10" on={preset === "last10"} onClick={() => apply("last10")} />}
             {/* Only where results exist — a practice has no winner. */}
             {decided.length > 1 && <PresetChip label="Wins" on={preset === "wins"} onClick={() => apply("wins")} />}
             {decided.length > 1 && <PresetChip label="Losses" on={preset === "losses"} onClick={() => apply("losses")} />}
