@@ -2163,6 +2163,15 @@ export function describePossession(p: Possession): string {
   else if (isPressBreak(p) && p.possession_type !== "press_break") type = `press break → ${type}`;
   let action = p.outcome.replace("_", " ");
   if (p.outcome === "fg_made" || p.outcome === "fg_missed") action = `${p.outcome === "fg_made" ? "made" : "missed"} ${p.shot_type ?? "?"}pt`;
+  // And-1: the free throw after the make. Its attempt sits on the final
+  // look; older trips only have it in the points (a 2 worth 3).
+  if (p.outcome === "fg_made") {
+    const last = p.looks?.length ? p.looks[p.looks.length - 1] : null;
+    const extra = p.points - (p.shot_type ?? 2) - (p.looks ?? []).slice(0, -1).reduce((s, l) => s + (l.points ?? 0), 0);
+    const att = last?.outcome === "fg_made" && last.ft_attempts ? last.ft_attempts : extra > 0 ? 1 : 0;
+    const made = last?.outcome === "fg_made" && last.ft_attempts ? last.ft_made ?? 0 : Math.max(0, extra);
+    if (att) action += ` + and-1 (${made}/${att} FT)`;
+  }
   if (p.outcome === "ft_trip") action = `FT trip (${p.points}/${p.ft_attempts ?? "?"})`;
   if (p.outcome === "turnover") action = `turnover (${p.turnover_type ?? "?"})`;
   return `Q${p.quarter} · ${who} · ${type} · ${action}`;
