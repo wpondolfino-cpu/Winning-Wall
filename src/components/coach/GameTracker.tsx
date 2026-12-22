@@ -171,6 +171,8 @@ type Step =
   | "press_result"
   /** Defense: which of OUR man / zone / press calls (after Man, Zone or Press). */
   | "def_call"
+  /** Free throws, some made and some missed: was the LAST one the miss? Only that one is live. */
+  | "ft_last"
   | "press_break_type"
   | "press_break_result"
   | "ft_award_type"
@@ -267,6 +269,8 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
   const [putback, setPutback] = useState(false);
   const [pendingShot, setPendingShot] = useState<PendingShot | null>(null);
   const [pendingCommit, setPendingCommit] = useState<PendingCommit | null>(null);
+  /** Free throws made, held while "ft_last" asks which one missed. */
+  const [ftMadeN, setFtMadeN] = useState(0);
   const [orebOccurred, setOrebOccurred] = useState(false); // true once any OREB happens in this trip
   const [ftAttempts, setFtAttempts] = useState<1 | 2 | 3 | null>(null);
   const [newPlayName, setNewPlayName] = useState("");
@@ -1383,6 +1387,27 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
         </Section>
       )}
 
+      {step === "ft_last" && ftAttempts != null && (
+        <Section label="Which one missed?">
+          <Grid cols={2}>
+            {(() => {
+              const detail: Partial<Look> = { points: ftMadeN, ft_attempts: ftAttempts, ft_made: ftMadeN, shot_quality: "great" };
+              const two = ftAttempts === 2;
+              return <>
+                <Btn subtitle="Live ball: rebound next" onClick={() => {
+                  pushHistory();
+                  setPendingCommit({ outcome: "ft_trip", detail, label: "missed FT" });
+                  setStep("oreb_check");
+                }}>{two ? "Made 1st · missed 2nd" : "Last one missed"}</Btn>
+                <Btn subtitle="Trip over, no rebound" onClick={() => commit("ft_trip", detail)}>
+                  {two ? "Missed 1st · made 2nd" : "Last one made"}
+                </Btn>
+              </>;
+            })()}
+          </Grid>
+        </Section>
+      )}
+
       {step === "ft_points" && ftAttempts != null && (
         <Section label={`Points made (of ${ftAttempts})`}>
           <Grid cols={ftAttempts + 1}>
@@ -1400,6 +1425,13 @@ export default function GameTracker({ gameId, userId, quarter, format = DEFAULT_
                     const deadBall = ftAwardType === "technical" || ftAwardType === "flagrant";
                     if (!missed || deadBall) {
                       commit("ft_trip", detail);
+                    } else if (n > 0) {
+                      // Some made, some missed: only a miss on the LAST one
+                      // is a live ball. Miss-then-make ends the trip with
+                      // no rebound to ask about.
+                      pushHistory();
+                      setFtMadeN(n);
+                      setStep("ft_last");
                     } else {
                       pushHistory();
                       setPendingCommit({ outcome: "ft_trip", detail, label: "missed FT" });
