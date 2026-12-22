@@ -43,6 +43,7 @@ import {
   computeSecondChancePoints,
   computeDefenseEffectiveness,
   scoreAgainstGoal,
+  COUNT_STAT_KEYS,
   resolveStatOrder,
   gameFormat,
   halfPeriods,
@@ -330,6 +331,8 @@ export function ReportBody({
   canManage = false,
   sections = null,
   boxScore = null,
+  perGame: perGameProp,
+  onPerGame,
 }: {
   possessions: Possession[];
   playCalls: PlayCall[];
@@ -344,7 +347,14 @@ export function ReportBody({
   sections?: StatSection[] | null;
   /** One game's score by period; shown across the top when given. */
   boxScore?: BoxScore | null;
+  /** Several games: counts per game instead of totals. Kept by the report builder so a save remembers it. */
+  perGame?: boolean;
+  onPerGame?: (v: boolean) => void;
 }) {
+  const gameCount = new Set(possessions.map((p) => p.game_id)).size;
+  const [perGameOwn, setPerGameOwn] = useState(false);
+  const perGame = gameCount > 1 && (perGameProp ?? perGameOwn);
+  const setPerGame = (v: boolean) => { onPerGame ? onPerGame(v) : setPerGameOwn(v); };
   const visible = statOrder.filter((s) => {
     if (!statInSections(s.key, sections)) return false;
     if (s.builderOnly) return variant === "custom";
@@ -387,6 +397,20 @@ export function ReportBody({
   const scOpp = scoreAgainstGoal(goals, "second_chance_points", "opponent", secondChance.opponent);
   usByKey.set("second_chance_points", { key: "second_chance_points", label: "Second Chance Points", value: secondChance.us, goal: scUs.goal, role: scUs.role });
   oppByKey.set("second_chance_points", { key: "second_chance_points", label: "Second Chance Points", value: secondChance.opponent, goal: scOpp.goal, role: scOpp.role });
+
+  // Per game: counts divided by the number of games, colored against their
+  // goals again (a goal on a count is a one-game goal). Rates are left alone.
+  if (perGame) {
+    for (const [byKey, team] of [[usByKey, "us"], [oppByKey, "opponent"]] as const) {
+      for (const key of COUNT_STAT_KEYS) {
+        const r = byKey.get(key);
+        if (!r) continue;
+        const v = Math.round((r.value / gameCount) * 10) / 10;
+        const scored = key === "extra_possessions" ? { goal: null, role: signRole(v) } : scoreAgainstGoal(goals, key, team, v);
+        byKey.set(key, { ...r, value: v, display: (r.signed && v > 0 ? "+" : "") + v.toFixed(1), goal: scored.goal, role: scored.role as StatRow["role"] });
+      }
+    }
+  }
 
   const usRows = numberStats.map((s) => usByKey.get(s.key)).filter(Boolean) as StatRow[];
   const oppRows = numberStats.map((s) => oppByKey.get(s.key)).filter(Boolean) as StatRow[];
@@ -433,7 +457,19 @@ export function ReportBody({
         <div style={{ fontSize: 14, fontWeight: 500, color: "var(--muted)" }}>
           {opponentName ? (isPractice ? `${title} - ${opponentName}` : `${title} - Us vs. ${opponentName}`) : title}
         </div>
-        <div className="gs-no-print" style={{ display: "flex", gap: 8 }}>
+        <div className="gs-no-print" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {gameCount > 1 && (
+            <div role="group" aria-label="Totals or per game" title="Per game divides the counts (points off TO, second chance, extra possessions, possessions) by the number of games. Percentages and rates are the same either way."
+              style={{ display: "inline-flex", border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
+              {([false, true] as const).map((pg) => (
+                <button key={String(pg)} onClick={() => setPerGame(pg)}
+                  style={{ padding: "5px 10px", fontSize: 12, border: "none", cursor: "pointer", fontFamily: "inherit",
+                    background: perGame === pg ? "var(--royal)" : "var(--surface2)", color: perGame === pg ? "#fff" : "var(--text)" }}>
+                  {pg ? `Per game (${gameCount})` : "Totals"}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             onClick={() => window.print()}
             style={{ padding: "5px 10px", fontSize: 12, borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface2)", color: "var(--text)", cursor: "pointer" }}

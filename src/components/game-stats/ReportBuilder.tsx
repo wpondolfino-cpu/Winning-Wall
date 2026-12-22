@@ -65,6 +65,8 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
   const [saved, setSaved] = useState(false);
   // "Show" filter: which sections of the report appear. Empty = all of them.
   const [sections, setSections] = useState<StatSection[]>(initial?.sections ?? []);
+  // Totals or per game (multi-game reports); a saved report remembers it.
+  const [perGame, setPerGame] = useState<boolean>(!!initial?.per_game);
   const toggleSection = (k: StatSection) => {
     setSaved(false);
     setSections((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
@@ -152,6 +154,8 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
       // Which sections to show (migration 182). Left off entirely for a
       // whole-report save, so saving still works if that column is missing.
       ...(sections.length ? { sections } : {}),
+      // Per game (migration 242), likewise only sent when it's on.
+      ...(perGame ? { per_game: true } : {}),
       created_by: userId,
     });
     if (!error) {
@@ -229,6 +233,8 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
           title={`${gameLabel} · ${CATEGORY_LABEL[category]}${sectionLabel ? ` · ${sectionLabel}` : ""}`}
           canManage={true}
           sections={sections}
+          perGame={perGame}
+          onPerGame={setPerGame}
         />
       )}
     </div>

@@ -488,6 +488,13 @@ export function statInSections(key: string, sections: StatSection[] | null | und
   return !!sec && sections.includes(sec);
 }
 
+/**
+ * Stats that are counts, so a multi-game report can show them per game.
+ * Everything else is already a rate (per shot, per trip, per look) and
+ * reads the same either way.
+ */
+export const COUNT_STAT_KEYS = new Set(["possessions", "extra_possessions", "points_off_live_to", "second_chance_points"]);
+
 export const DEFAULT_STAT_ORDER: StatDef[] = [
   { key: "efg_pct", label: "eFG%", kind: "number", inGame: true, defaultDirection: "higher_better" },
   { key: "fg2_pct", label: "2PT FG%", kind: "number", inGame: true, defaultDirection: "higher_better" },
@@ -979,6 +986,8 @@ export interface SavedReport {
   game_ids?: string[] | null;
   /** Report builder "Show" filter (migration 182). Null = the whole report. */
   sections?: StatSection[] | null;
+  /** Counts shown per game instead of totals (migration 242). */
+  per_game?: boolean | null;
   created_by: string;
   created_at: string;
 }
@@ -1548,14 +1557,29 @@ export function computeExtraPossessions(all: Possession[]): { us: number; oppone
  * list at once (it's about adjacency between two consecutive rows), same
  * reason computeExtraPossessions and computeStreaks aren't per-team.
  */
+/**
+ * Counted trips in game order, one list per game. Anything about "the trip
+ * before this one" must walk each game on its own: sequence numbers restart
+ * every game, so ordering a multi-game report by sequence alone shuffles
+ * games together and pairs trips that never happened next to each other.
+ */
+function gamesInOrder(possessions: Possession[]): Possession[][] {
+  const byGame = new Map<string, Possession[]>();
+  countedPossessions(possessions).forEach((p) => {
+    const l = byGame.get(p.game_id);
+    l ? l.push(p) : byGame.set(p.game_id, [p]);
+  });
+  return [...byGame.values()].map(sortGameOrder);
+}
+
 export function computePointsOffLiveTurnovers(possessions: Possession[]): { us: number; opponent: number } {
   // Non-possession free throws are dropped BEFORE the adjacency walk, not
   // skipped inside it -- a technical logged between a live turnover and
   // the trip it led to would otherwise break the two rows apart and lose
   // the points entirely.
-  const ordered = countedPossessions(possessions).sort((a, b) => a.sequence - b.sequence);
   let us = 0;
   let opponent = 0;
+  for (const ordered of gamesInOrder(possessions))
   for (let i = 1; i < ordered.length; i++) {
     const prev = ordered[i - 1];
     const cur = ordered[i];
@@ -1621,29 +1645,22 @@ export function qualityShotStatus(qualityPct: number | null, goal: number | null
 
 /** Scoring runs (us) and stop runs (opponent held scoreless), 3+ consecutive trips, plus best run. */
 export function computeStreaks(possessions: Possession[]) {
-  const ordered = countedPossessions(possessions).sort((a, b) => a.sequence - b.sequence);
+  // One game at a time: a run doesn't carry from one game into the next.
+  const games = gamesInOrder(possessions);
+  const across = (team: Team, hit: (p: Possession) => boolean) => {
+    const each = games.map((g) => countRuns(g.filter((p) => p.team === team), hit));
+    return { count: each.reduce((s, r) => s + r.count, 0), best: Math.max(0, ...each.map((r) => r.best)) };
+  };
 
   // Four runs, not two. The same trips read from both sides: our stop run
   // IS them failing to score, and their stop run IS us coming up empty.
   // The two added here are the uncomfortable half — a defence conceding
   // three straight, an offence dry for three straight — which is the half
   // that tells you where a game got away.
-  const scoringRuns = countRuns(
-    ordered.filter((p) => p.team === "us"),
-    (p) => p.points > 0
-  );
-  const stopRuns = countRuns(
-    ordered.filter((p) => p.team === "opponent"),
-    (p) => p.points === 0
-  );
-  const theirScoringRuns = countRuns(
-    ordered.filter((p) => p.team === "opponent"),
-    (p) => p.points > 0
-  );
-  const theirStopRuns = countRuns(
-    ordered.filter((p) => p.team === "us"),
-    (p) => p.points === 0
-  );
+  const scoringRuns = across("us", (p) => p.points > 0);
+  const stopRuns = across("opponent", (p) => p.points === 0);
+  const theirScoringRuns = across("opponent", (p) => p.points > 0);
+  const theirStopRuns = across("us", (p) => p.points === 0);
 
   return { scoringRuns, stopRuns, theirScoringRuns, theirStopRuns };
 }
@@ -2074,8 +2091,8 @@ export function computePeriodSplits(possessions: Possession[]): PeriodSplit[] {
  * answer doesn't break the pair apart.
  */
 export function computePrevPossession(possessions: Possession[]) {
-  const ordered = countedPossessions(possessions).sort((a, b) => a.sequence - b.sequence);
   const buckets = { afterScore: [] as Possession[], afterMiss: [] as Possession[], afterTurnover: [] as Possession[] };
+  for (const ordered of gamesInOrder(possessions))
   for (let i = 1; i < ordered.length; i++) {
     const cur = ordered[i];
     const prev = ordered[i - 1];
