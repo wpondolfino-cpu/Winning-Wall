@@ -423,9 +423,9 @@ export function ReportBody({
   const streaks = computeStreaks(possessions);
   const blob = computeOobEffectiveness(possessions, "blob");
   const slob = computeOobEffectiveness(possessions, "slob");
-  const setPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "set"));
-  const motionPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "motion"));
-  const zonePlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "zone"));
+  const setPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "set")).filter((r) => r.calls > 0);
+  const motionPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "motion")).filter((r) => r.calls > 0);
+  const zonePlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "zone")).filter((r) => r.calls > 0);
   // Which of OUR defenses (pack line, 2-3, 2-2-1...) and how each did.
   const defenseCalls = computeDefenseCallEffectiveness(possessions, playCalls);
   const pressBreak = computePressBreakEffectiveness(possessions, playCalls);
@@ -440,8 +440,8 @@ export function ReportBody({
   const tovBreak = computeTurnoverBreakdown(possessions);
   const periods = computePeriodSplits(possessions);
   const prev = computePrevPossession(possessions);
-  const blobPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "blob"));
-  const slobPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "slob"));
+  const blobPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "blob")).filter((r) => r.calls > 0);
+  const slobPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "slob")).filter((r) => r.calls > 0);
 
   return (
     <div className="card gs-report-printable" style={{ width: "100%", maxWidth: 1400 }}>
@@ -521,6 +521,9 @@ export function ReportBody({
           return (
             <div key={s.key}>
               <SectionDivider label="Set plays" />
+              {!setPlays.length && !motionPlays.length && !zonePlays.length && (
+                <div style={{ fontSize: 13, color: "var(--muted)", padding: "4px 0" }}>No set, motion or zone plays called in these games.</div>
+              )}
               <PlayCallTable rows={setPlays} />
               <div style={{ height: 8 }} />
               <PlayCallTable rows={motionPlays} />
@@ -1183,13 +1186,16 @@ function StatChip({ row, flagThin = false, onExplainSample }: { row: StatRow; fl
 }
 
 function PlayCallTable({ rows }: { rows: ReturnType<typeof computePlayCallEffectiveness> }) {
+  // Only plays that were actually run in these games (the lists are
+  // filtered where they're built; this is the safety net).
+  rows = rows.filter((r) => r.calls > 0);
   if (!rows.length) return null;
   return (
     <div>
       {rows.map((r) => (
         <div key={r.playCallId} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "4px 0" }}>
           <span>{r.name}</span>
-          <span style={{ color: "var(--muted)" }}>{r.calls} calls · {r.conversionPct}% · {r.ppp} ppp</span>
+          <span style={{ color: "var(--muted)" }}>{r.calls} call{r.calls === 1 ? "" : "s"} · {r.conversionPct}% · {r.ppp} ppp</span>
         </div>
       ))}
     </div>
