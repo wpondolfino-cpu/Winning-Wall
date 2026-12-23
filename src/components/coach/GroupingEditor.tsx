@@ -12,7 +12,12 @@ import { SavedGrouping, SegmentDrillGroup, SegmentDrill, getSegmentDrillGroups, 
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; grade?: number | null; }
 
+import BorrowPicker from "./BorrowPicker";
+
 interface Props {
+  /** Split block: players from the team below who can be borrowed for this drill, and that team's name. */
+  borrowable?: PlayerLite[];
+  borrowFrom?: string;
   drill: SegmentDrill;
   attendees: PlayerLite[];       // effective attendees available to this segment
   // On a tryout practice the parent supplies pool names here in PlayerLite
@@ -34,14 +39,16 @@ interface Props {
   sameAs?: { id: string; title: string } | null;
 }
 
-export default function GroupingEditor({ drill, attendees, excusedIds, outNames = {}, rosterId, teams = [], tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged, sameAs }: Props) {
+export default function GroupingEditor({ drill, attendees: baseAttendees, borrowable = [], borrowFrom = "", excusedIds, outNames = {}, rosterId, teams = [], tryoutIds, savedGroupings, onGroupingsChanged, onClose, onChanged, sameAs }: Props) {
   const [groups, setGroups]     = useState<SegmentDrillGroup[]>([]);
   const [loading, setLoading]   = useState(true);
   const [groupSize, setGroupSize] = useState(drill.group_size ?? 5);
   // How Generate splits: across teams (the original), one group per grade,
   // or the chosen number of groups with grades spread evenly.
   const [splitBy, setSplitBy] = useState<"teams" | "grade" | "gradeMix" | "roster">("teams");
-  const noGradeCount = attendees.filter(p => p.grade == null || p.grade < 9 || p.grade > 12).length;
+  // Borrowed for this drill: anyone picked, plus anyone already in its groups.
+  const [borrowedPicked, setBorrowedPicked] = useState<string[]>([]);
+  const noGradeCount = baseAttendees.filter(p => p.grade == null || p.grade < 9 || p.grade > 12).length;
   const [numGroups, setNumGroups] = useState(drill.num_groups ?? 2);
   const [groupSizeDraft, setGroupSizeDraft] = useState<string | null>(null);
   const [numGroupsDraft, setNumGroupsDraft] = useState<string | null>(null);
@@ -210,6 +217,14 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   }, [load]);
 
   const assignedIds = new Set(groups.flatMap(g => g.member_ids));
+  // Today's pool: this team, plus anyone borrowed from the team below
+  // (tagged so it's clear they're not ours).
+  const attendees: PlayerLite[] = [
+    ...baseAttendees,
+    ...borrowable
+      .filter(b => (assignedIds.has(b.id) || borrowedPicked.includes(b.id)) && !baseAttendees.some(a => a.id === b.id))
+      .map(b => ({ ...b, name: `${b.name} (${borrowFrom})` })),
+  ];
   // How many groups each player is in (only above 1 with repeat players on).
   const useCount: Record<string, number> = {};
   // With teams in each group, a player can also be in two teams of one
@@ -224,6 +239,7 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
   // A drill saved with someone in 3 groups needs at least 2 extra copies.
   useEffect(() => { if (maxUse > 1) setExtraCopies(c => Math.max(c, maxUse - 1)); }, [maxUse]);
   const bench = attendees.filter(p => !assignedIds.has(p.id));
+  const borrowOptions = borrowable.filter(b => !attendees.some(a => a.id === b.id));
   // With repeat players on, everyone else stays on the bench too (greyed,
   // with how many groups they're in) so they can go into another lineup.
   // A "+N" chip per player with copies left: drag it into another group to
@@ -904,7 +920,10 @@ export default function GroupingEditor({ drill, attendees, excusedIds, outNames 
 
             <div onDragOver={e => e.preventDefault()} onDrop={() => handleDrop(null)} onClick={tapZone(() => handleDrop(null))}
               style={{ background: "var(--surface2)", border: "1px dashed var(--border)", borderRadius: 10, padding: 10, cursor: dragPlayer ? "pointer" : undefined }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 6 }}>{repeat ? `Bench · ${bench.length} not used yet` : `Bench / unassigned (${bench.length})`}</div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>{repeat ? `Bench · ${bench.length} not used yet` : `Bench / unassigned (${bench.length})`}</div>
+                <BorrowPicker from={borrowFrom} options={borrowOptions} onAdd={id => setBorrowedPicked(b => [...b, id])} />
+              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {bench.map(p => (
                   <div key={p.id} draggable onDragStart={() => handleDragStart(p.id, null)} onDragEnd={() => setDragPlayer(null)}

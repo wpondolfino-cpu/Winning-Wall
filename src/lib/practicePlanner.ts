@@ -489,6 +489,32 @@ export function practiceTeamOf(p: TeamMember, practiceRosterIds: string[]): stri
   return teamsOf(p).find(id => practiceRosterIds.includes(id)) ?? null;
 }
 
+/**
+ * The team a player is with AT THIS PRACTICE: the team they were called up
+ * to, if they were, else their own (practiceTeamOf). A JV kid called up to
+ * varsity is varsity for the whole practice -- varsity's split blocks,
+ * groups, stations, printout and totals -- and out of JV's.
+ */
+export function practiceTeamFor(
+  p: TeamMember & { id: string },
+  practiceRosterIds: string[],
+  overrides: { player_id: string; override_type: string; called_up_to_roster_id?: string | null }[],
+): string | null {
+  const up = overrides.find(o => o.player_id === p.id && o.override_type === "call_up" && o.called_up_to_roster_id);
+  if (up && practiceRosterIds.includes(up.called_up_to_roster_id as string)) return up.called_up_to_roster_id as string;
+  return practiceTeamOf(p, practiceRosterIds);
+}
+
+/**
+ * The team one level down (Varsity -> JV -> Freshman), by the teams' order.
+ * Call-ups and borrowing come from here; the bottom team has none.
+ */
+export function rosterBelow<R extends { id: string; sort_order: number; status?: string }>(rosters: R[], rosterId: string): R | null {
+  const ordered = rosters.filter(r => r.status !== "archived").sort((a, b) => a.sort_order - b.sort_order);
+  const i = ordered.findIndex(r => r.id === rosterId);
+  return i >= 0 ? ordered[i + 1] ?? null : null;
+}
+
 export function computeEffectiveAttendees<
   P extends { id: string; home_roster_id: string | null; extra_roster_ids?: string[] | null }
 >(allPlayers: P[], practiceRosterIds: string[], overrides: AttendanceOverride[]): P[] {
@@ -3255,6 +3281,8 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
         rosterName: seg.scope_type === "roster" && seg.roster_id ? (rosterNameById[seg.roster_id] ?? null) : null,
         drills: drillPrintData,
         ...(seq ? { sequence: true } : {}),
+        // Which team's section, for tagging borrowed players; removed below.
+        ...({ _rosterId: seg.scope_type === "roster" ? seg.roster_id ?? null : null } as {}),
       });
     }
     // A rotating block is written out in full: the grid of who's where
@@ -3298,12 +3326,22 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
   const [memberProfiles, memberTryouts, absentRows, tryoutOut] = await Promise.all([
     selectIn<any>("profiles", "*", "id", Array.from(allMemberIds)),
     selectIn<any>("tryout_players", "*", "id", Array.from(allMemberIds)),
-    supabase.from("practice_attendance_overrides").select("player_id").eq("practice_id", practiceId).eq("override_type", "absent"),
+    supabase.from("practice_attendance_overrides").select("player_id, override_type, called_up_to_roster_id").eq("practice_id", practiceId),
     getTryoutAbsent(practiceId),
   ]);
   // Out today: left off the sheet. They stay in their groups in the app
   // (crossed out), so a coach who doesn't re-balance still prints clean.
-  const outToday = new Set<string>([...((absentRows.data ?? []) as any[]).map(r => r.player_id), ...tryoutOut]);
+  const overrideRows = (absentRows.data ?? []) as { player_id: string; override_type: string; called_up_to_roster_id: string | null }[];
+  const outToday = new Set<string>([...overrideRows.filter(r => r.override_type === "absent").map(r => r.player_id), ...tryoutOut]);
+  // A player in another team's section (borrowed for a drill) prints tagged
+  // with their team: "Sam (JV)". Called-up players count as the team they
+  // were called up to, so they print plain.
+  const teamOfMember = new Map<string, string | null>(memberProfiles.map((p: any) => [p.id, practiceTeamFor(p, practice.roster_ids ?? [], overrideRows)]));
+  const tagFor = (id: string, sectionRoster: string | null | undefined) => {
+    if (!sectionRoster) return "";
+    const t = teamOfMember.get(id);
+    return t && t !== sectionRoster ? ` (${rosterNameById[t] ?? "other team"})` : "";
+  };
   const linkedIds = memberTryouts.map((t: any) => t.linked_profile_id).filter((id: string | null) => id && !memberProfiles.some((p: any) => p.id === id));
   const linkedProfiles = linkedIds.length ? await selectIn<any>("profiles", "*", "id", linkedIds) : [];
   const nickByProfile = Object.fromEntries([...memberProfiles, ...linkedProfiles].map((p: any) => [p.id, p.nickname ?? null]));
@@ -3327,19 +3365,20 @@ export async function getPracticePrintData(practiceId: string): Promise<PrintPra
     }));
   });
 
-  blockPrintData.forEach(b => b.segments.forEach(s => s.drills.forEach((d: any) => {
+  blockPrintData.forEach(b => b.segments.forEach((s: any) => { const sec = s._rosterId as string | null | undefined; delete s._rosterId; s.drills.forEach((d: any) => {
     const raw = d._rawGroups as SegmentDrillGroup[] | undefined;
     const teams = d._teams as string[][][] | null | undefined;
+    const named = (id: string) => (nameById[id] ? nameById[id] + tagFor(id, sec) : "");
     if (raw) d.groups = raw.map((g, gi) => ({
-      label: g.group_label ?? "Group", memberNames: g.member_ids.map(id => nameById[id]).filter(Boolean),
+      label: g.group_label ?? "Group", memberNames: g.member_ids.map(named).filter(Boolean),
       place: g.location ?? null,
       coachNames: (g.coach_ids ?? []).map(id => coachNameById[id]).filter(Boolean) as string[],
       ...(teams?.[gi] && teams[gi].length > 1
-        ? { teams: teams[gi].map(t => t.map(id => nameById[id]).filter(Boolean)) } : {}),
+        ? { teams: teams[gi].map(t => t.map(named).filter(Boolean)) } : {}),
     }));
     delete d._rawGroups;
     delete d._teams;
-  })));
+  }); }));
 
   // The back page: each drill once, in the order it first comes up, with
   // its minutes added up if it's used in more than one block.

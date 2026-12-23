@@ -22,7 +22,7 @@ import {
   Roster, Practice, AttendanceOverride,
   getRosters, getPractice, getAttendanceOverrides, setAttendanceOverride,
   clearAttendanceOverride, markAttendanceTaken, lastNameKey,
-  setAbsenceExcused, countGroupsHolding, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer, practiceTeamOf, teamTimesLabel } from "../../lib/practicePlanner";
+  setAbsenceExcused, countGroupsHolding, getTryoutPlayers, getTryoutAbsent, setTryoutAbsent, getCurrentSeason, TryoutPlayer, practiceTeamOf, practiceTeamFor, rosterBelow, teamTimesLabel } from "../../lib/practicePlanner";
 
 interface PlayerLite { id: string; name: string; home_roster_id: string | null; extra_roster_ids?: string[] | null; }
 
@@ -35,6 +35,8 @@ interface Props {
 export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: Props) {
   const [practice, setPractice] = useState<Practice | null>(null);
   const [rosters, setRosters] = useState<Roster[]>([]);
+  // Every team, for "one level down" call-ups (Varsity calls up JV).
+  const [allTeams, setAllTeams] = useState<Roster[]>([]);
   const [players, setPlayers] = useState<PlayerLite[]>([]);
   const [overrides, setOverrides] = useState<AttendanceOverride[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,6 +56,7 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
     ]);
     setPractice(p);
     setRosters(allRosters.filter(r => (p?.roster_ids ?? []).includes(r.id)).sort((a, b) => a.sort_order - b.sort_order));
+    setAllTeams(allRosters);
     setPlayers(allPlayers ?? []);
     setOverrides(ov);
     // Tryouts: the pool in contention for this practice's teams, same as the practice designer shows.
@@ -144,10 +147,17 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
     return new Date(ts).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   }
 
-  // Every player not on any of this practice's rosters is a candidate to call up, per roster section.
-  // (A swing player is already on these teams, so isn't a call-up.)
+  // Call-ups come from the team one level down (Varsity <- JV <- Freshman);
+  // the bottom team has none. A JV kid already here moves up for the day.
   const practiceTeams = rosters.map(r => r.id);
-  const callUpCandidates = players.filter(p => practiceTeamOf(p, practiceTeams) === null);
+  const teamToday = (p: PlayerLite) => practiceTeamFor(p, practiceTeams, callUps);
+  const callUpCandidatesFor = (rosterId: string) => {
+    const below = rosterBelow(allTeams, rosterId);
+    if (!below) return [];
+    return players.filter(p => [p.home_roster_id, ...(p.extra_roster_ids ?? [])].includes(below.id)
+      && teamToday(p) !== rosterId && !callUps.some(o => o.player_id === p.id))
+      .sort((a, b) => lastNameKey(a.name).localeCompare(lastNameKey(b.name)));
+  };
 
   let totalAttending = 0;
   let totalRoster = 0;
@@ -174,7 +184,7 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
       {rosters.map(roster => {
         const base = players
           // Home team, or a team they swing to (listed once, under home if both are here).
-          .filter(p => practiceTeamOf(p, practiceTeams) === roster.id)
+          .filter(p => practiceTeamOf(p, practiceTeams) === roster.id && !callUps.some(o => o.player_id === p.id && o.called_up_to_roster_id && o.called_up_to_roster_id !== roster.id))
           .sort((a, b) => lastNameKey(a.name).localeCompare(lastNameKey(b.name)));
         const rosterCallUps = callUps
           .filter(o => o.called_up_to_roster_id === roster.id)
@@ -266,15 +276,15 @@ export default function PracticeDayAttendance({ practiceId, onClose, onSaved }: 
               {base.length + rosterCallUps.length === 0 && <div style={{ fontSize: 12, color: "var(--muted)" }}>No players on this roster.</div>}
             </div>
 
-            {showCallUpFor === roster.id ? (
+            {callUpCandidatesFor(roster.id).length === 0 ? null : showCallUpFor === roster.id ? (
               <select autoFocus onChange={e => { if (e.target.value) addCallUp(e.target.value, roster.id); }} style={{ ...inputStyle, marginTop: 6 }} defaultValue="">
-                <option value="">Choose a player…</option>
-                {callUpCandidates.filter(p => !callUps.some(o => o.player_id === p.id)).map(p => (
+                <option value="">Choose a {rosterBelow(allTeams, roster.id)?.name} player…</option>
+                {callUpCandidatesFor(roster.id).map(p => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
             ) : (
-              <button onClick={() => setShowCallUpFor(roster.id)} style={{ ...smallBtn, marginTop: 6 }}>+ Call up a player</button>
+              <button onClick={() => setShowCallUpFor(roster.id)} style={{ ...smallBtn, marginTop: 6 }}>+ Call up from {rosterBelow(allTeams, roster.id)?.name}</button>
             )}
           </div>
         );

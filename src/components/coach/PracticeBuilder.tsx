@@ -28,7 +28,7 @@ import { getDrillDiagrams, type Play } from "../../lib/plays";
 import PracticeTodayPlan from "./PracticeTodayPlan";
 import PracticePrintView from "./PracticePrintView";
 import PracticeWinsTool from "./PracticeWinsTool";
-import { findMissingGroups, type MissingGroup } from "../../lib/practicePlanner";
+import { findMissingGroups, practiceTeamFor, rosterBelow, type MissingGroup } from "../../lib/practicePlanner";
 import PracticeCoverList from "../quizzes/PracticeCoverList";
 import NotesBox from "./NotesBox";
 import CoachNotesBox from "./CoachNotesBox";
@@ -943,6 +943,10 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   const rosterAttendees = practice ? computeEffectiveAttendees(players, rosterIds, overrides) : relevantPlayers;
   const isTryout = Boolean(practice?.is_tryout);
   const tryoutIds = new Set<string>(tryoutPool.map(t => t.id));
+  /** The team a player is with today: a call-up's new team, else their own. */
+  const teamToday = (p: { id: string; home_roster_id: string | null; extra_roster_ids?: string[] | null }) => practiceTeamFor(p, rosterIds, overrides);
+  /** The team one level down from this one, if it's at this practice too. */
+  const belowAtPractice = (rosterId: string) => { const b = rosterBelow(rosters, rosterId); return b && rosterIds.includes(b.id) ? b : null; };
   // A tryout practice shows the pool ALONGSIDE the roster, not instead of
   // it. Returning players attend tryouts too -- swapping the roster out
   // meant the kids already on the team had no way to appear, which would
@@ -1075,6 +1079,38 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
   }
 
   // ── Derived display data ────────────────────────────────────
+
+  /**
+   * Who a team's section in a split block can use, for its Groups and
+   * Station Groups:
+   *   base: the team's players here today (call-ups counted on the team
+   *     they were called up to), minus anyone another section of this
+   *     block is already using -- a JV kid borrowed into a varsity drill
+   *     isn't also in JV's drill at the same time.
+   *   borrowable: the team one level down's players, same rule, for
+   *     "+ Borrow from JV".
+   * A combined section uses everyone, as before.
+   */
+  function sectionPool(seg: BlockSegment): { base: typeof effectiveAttendees; borrowable: typeof effectiveAttendees; borrowFrom: string } {
+    if (seg.scope_type !== "roster" || !seg.roster_id) return { base: effectiveAttendees, borrowable: [], borrowFrom: "" };
+    const used = new Set<string>();
+    const blockSegs = segByBlock[seg.block_id] ?? [];
+    const stationsSeg = blockSegs.find(x => (drillsBySeg[x.id] ?? []).length > 1 && !isSequence(x));
+    for (const other of blockSegs) {
+      if (other.id === seg.id) continue;
+      for (const d of drillsBySeg[other.id] ?? []) {
+        (groupMembersByDrill[d.id] ?? []).flat().forEach(id => used.add(id));
+        (d.station_member_ids ?? []).forEach(id => used.add(id));
+      }
+    }
+    if (stationsSeg && stationsSeg.id !== seg.id) (rotMembersByBlock[seg.block_id] ?? []).flat().forEach(id => used.add(id));
+    const below = belowAtPractice(seg.roster_id);
+    return {
+      base: effectiveAttendees.filter(p => teamToday(p) === seg.roster_id && !used.has(p.id)),
+      borrowable: below ? effectiveAttendees.filter(p => teamToday(p) === below.id && !used.has(p.id)) : [],
+      borrowFrom: below?.name ?? "",
+    };
+  }
 
   const timedBlocks = practice ? computeBlockTimes(startTime + ":00", blocks) : [];
   // Groups still to make (the popup at Publish; the print preview runs the same check).
@@ -1541,23 +1577,23 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
                     : "✔ Complete attendance"}
                 </button>
               )}
-              {rosterIds.length > 1 ? (
-                rosters.filter(r => rosterIds.includes(r.id)).map(r => (
+              {/* Call-ups come from the team one level down: Varsity calls up
+                  JV, JV calls up Freshman, the bottom team has none. A JV kid
+                  already at this practice moves to varsity for the day. */}
+              {rosters.filter(r => rosterIds.includes(r.id)).map(r => {
+                const below = rosterBelow(rosters, r.id);
+                if (!below) return null;
+                const pool = players.filter(p => [p.home_roster_id, ...(p.extra_roster_ids ?? [])].includes(below.id)
+                  && !calledUpIds.has(p.id) && teamToday(p) !== r.id)
+                  .sort((a, b) => a.name.localeCompare(b.name));
+                if (!pool.length) return null;
+                return (
                   <select key={r.id} onChange={e => { if (e.target.value) addCallUp(e.target.value, r.id); e.target.value = ""; }} style={{ ...inputStyle, flex: "1 1 180px", width: "auto", minWidth: 0 }} defaultValue="">
-                    <option value="">+ Call up a player to {r.name}…</option>
-                    {players.filter(p => !relevantPlayers.some(x => x.id === p.id) && !calledUpIds.has(p.id)).map(p => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
+                    <option value="">+ Call up {below.name} to {r.name}…</option>
+                    {pool.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
-                ))
-              ) : (
-                <select onChange={e => { if (e.target.value) addCallUp(e.target.value, rosterIds[0]); e.target.value = ""; }} style={{ ...inputStyle, flex: "1 1 180px", width: "auto", minWidth: 0 }} defaultValue="">
-                  <option value="">+ Call up a player…</option>
-                  {players.filter(p => !relevantPlayers.some(r => r.id === p.id) && !calledUpIds.has(p.id)).map(p => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              )}
+                );
+              })}
               </div>
             </div>
           )}
@@ -2219,11 +2255,9 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
         <StationsEditor
           block={stationsTarget.block}
           drills={stationsTarget.drills}
-          attendees={
-            stationsTarget.segment.scope_type === "roster" && stationsTarget.segment.roster_id
-              ? effectiveAttendees.filter(p => practiceTeamOf(p, rosterIds) === stationsTarget.segment.roster_id)
-              : effectiveAttendees
-          }
+          attendees={sectionPool(stationsTarget.segment).base}
+          borrowable={sectionPool(stationsTarget.segment).borrowable}
+          borrowFrom={sectionPool(stationsTarget.segment).borrowFrom}
           tryoutIds={isTryout ? tryoutIds : undefined}
           outNames={Object.fromEntries([...absentIds].map(id => [id, outName(id)]))}
           rosters={rosters.map(r => ({ id: r.id, name: r.name }))}
@@ -2240,19 +2274,21 @@ export default function PracticeBuilder({ practiceId, onClose, onSaved, startFro
           drill={groupingTarget.drill}
           teams={groupingTarget.segment.scope_type === "roster" || isTryout ? [] : rosters.filter(r => rosterIds.includes(r.id)).map(r => ({ id: r.id, name: r.name }))}
           attendees={(() => {
-            const base = groupingTarget.segment.scope_type === "roster" && groupingTarget.segment.roster_id
-              ? effectiveAttendees.filter(p => practiceTeamOf(p, rosterIds) === groupingTarget.segment.roster_id)
-              : effectiveAttendees;
+            const sec = sectionPool(groupingTarget.segment);
             // With a station split saved, this drill's groups come out of
-            // that station's people — otherwise the whole practice, as
-            // before.
+            // that station's people (borrowed ones included, tagged) —
+            // otherwise the whole section.
             // One after another: the whole section, every drill.
             const station = isSequence(groupingTarget.segment) ? [] : [
               ...(groupingTarget.drill.station_member_ids ?? []),
               ...(groupingTarget.drill.station_tryout_member_ids ?? []),
             ];
-            return station.length ? base.filter(p => station.includes(p.id)) : base;
+            if (!station.length) return sec.base;
+            const tagged = sec.borrowable.map(p => ({ ...p, name: `${p.name} (${sec.borrowFrom})` }));
+            return [...sec.base, ...tagged].filter(p => station.includes(p.id));
           })()}
+          borrowable={(isSequence(groupingTarget.segment) || !(groupingTarget.drill.station_member_ids ?? []).length) ? sectionPool(groupingTarget.segment).borrowable : []}
+          borrowFrom={sectionPool(groupingTarget.segment).borrowFrom}
           excusedIds={absentIds}
           outNames={Object.fromEntries([...absentIds].map(id => [id, outName(id)]))}
           rosterId={

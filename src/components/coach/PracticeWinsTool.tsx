@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { formatDateOnly } from "../../lib/schedule";
 import { supabase } from "../../lib/supabase";
-import { getPractice, getRosters, getWinnableDrills, WinnableDrill, Practice, getAttendanceOverrides, practiceTeamOf, getTryoutPlayers, getTryoutAbsent, getCurrentSeason } from "../../lib/practicePlanner";
+import { getPractice, getRosters, getWinnableDrills, WinnableDrill, Practice, getAttendanceOverrides, practiceTeamFor, getTryoutPlayers, getTryoutAbsent, getCurrentSeason } from "../../lib/practicePlanner";
 import { PracticeWin, getPracticeWins, logPracticeWinsFor, deletePracticeWins } from "../../lib/practiceWins";
 import { inputStyle } from "../../lib/inputStyle";
 
@@ -75,7 +75,8 @@ export default function PracticeWinsTool({ practiceId, onClose }: Props) {
     const secs = myRosters.map(r => ({
       key: r.id, title: r.name,
       // Home team, or the team they swing to here (listed once).
-      ids: ((allPlayers ?? []) as any[]).filter(pl => practiceTeamOf(pl, rosterIds) === r.id).map(pl => pl.id as string),
+      // A call-up counts with the team they were called up to.
+      ids: ((allPlayers ?? []) as any[]).filter(pl => practiceTeamFor(pl, rosterIds, overrides) === r.id).map(pl => pl.id as string),
     }));
     const onTeams = new Set(secs.flatMap(s => s.ids));
     const poolHere = pool.filter(t => !(t.linked_profile_id && onTeams.has(t.linked_profile_id)));

@@ -27,7 +27,12 @@ import { inputStyle } from "../../lib/inputStyle";
 interface PlayerLite { id: string; name: string; grade?: number | null; home_roster_id?: string | null; extra_roster_ids?: string[] | null; }
 type Rule = "none" | "teams" | "size" | "size_exact";
 
+import BorrowPicker from "./BorrowPicker";
+
 interface Props {
+  /** Split block: players from the team below who can be borrowed for these stations, and that team's name. */
+  borrowable?: PlayerLite[];
+  borrowFrom?: string;
   block: PracticeBlock;
   drills: SegmentDrill[];
   attendees: PlayerLite[];
@@ -49,7 +54,7 @@ interface Props {
   onChanged: () => void;
 }
 
-export default function StationsEditor({ block, drills, attendees, tryoutIds, outNames = {}, rosters = [], tryoutTeams = {}, tryoutProfile = {}, savedRosterIds = [], onClose, onChanged }: Props) {
+export default function StationsEditor({ block, drills, attendees: baseAttendees, borrowable = [], borrowFrom = "", tryoutIds, outNames = {}, rosters = [], tryoutTeams = {}, tryoutProfile = {}, savedRosterIds = [], onClose, onChanged }: Props) {
   // Saved groupings (the same list a drill's groups use): to start from, and to save into.
   const [saved, setSaved] = useState<{ id: string; name: string; earlier?: boolean }[]>([]);
   const loadSavedList = async () => {
@@ -116,6 +121,18 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
     })();
     getOtherBlockGroups(block.practice_id, block.id).then(setSources).catch(() => setSources([]));
   }, [block.id, block.practice_id]);
+
+  // Borrowed for these stations: anyone picked, plus anyone already placed
+  // or in a group. Tagged with their team.
+  const [borrowedPicked, setBorrowedPicked] = useState<string[]>([]);
+  const inUse = new Set([...Object.values(assigned).flat(), ...groups.flat()]);
+  const attendees: PlayerLite[] = [
+    ...baseAttendees,
+    ...borrowable
+      .filter(b => (inUse.has(b.id) || borrowedPicked.includes(b.id)) && !baseAttendees.some(a => a.id === b.id))
+      .map(b => ({ ...b, name: `${b.name} (${borrowFrom})` })),
+  ];
+  const borrowOptions = borrowable.filter(b => !attendees.some(a => a.id === b.id));
 
   const splitPlayers: SplitPlayer[] = attendees.map(p => ({
     id: p.id, name: p.name, grade: p.grade ?? null,
@@ -462,6 +479,11 @@ export default function StationsEditor({ block, drills, attendees, tryoutIds, ou
           </div>
         )}
 
+        {borrowOptions.length > 0 && (
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+            <BorrowPicker from={borrowFrom} options={borrowOptions} onAdd={id => setBorrowedPicked(b => [...b, id])} />
+          </div>
+        )}
         {mode === "fixed" ? (
           <>
             <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
