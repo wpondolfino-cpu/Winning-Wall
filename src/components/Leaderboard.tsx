@@ -152,7 +152,9 @@ export default function Leaderboard({ currentUserId, canManage = false }: Props)
 
   async function loadSnapshots() {
     const { data } = await supabase.from("period_snapshots").select("*").order("created_at", { ascending: false });
-    setSnapshots(data ?? []);
+    // Practice-win competitions are in-season: their standings are on the
+    // In-season tab's History.
+    setSnapshots(((data ?? []) as Snapshot[]).filter(s => (s.scored_by ?? "points") !== "practice_wins"));
   }
 
   async function deleteSnapshot(snapId: string) {
@@ -352,7 +354,7 @@ export default function Leaderboard({ currentUserId, canManage = false }: Props)
         <span className="live-badge"><span className="live-dot" /> LIVE</span>
       </div>
 
-      {canManage && <ChampionsPanel />}
+      {canManage && <ChampionsPanel scoring="points" />}
 
       {/* ── Main tabs: Overall | Current competition | History ── */}
       <div style={{ display: "flex", background: "var(--surface2)", borderRadius: 12, padding: 4, marginBottom: 16, border: "1px solid var(--border)" }}>

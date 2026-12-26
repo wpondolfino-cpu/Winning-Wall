@@ -74,7 +74,7 @@ export default function LeaderboardHub({ currentUserId, canManage = false, profi
       )}
 
       {topTab === "offseason" && <Leaderboard currentUserId={currentUserId} canManage={canManage} />}
-      {topTab === "inseason" && <InSeasonLeaderboard />}
+      {topTab === "inseason" && <InSeasonLeaderboard currentUserId={currentUserId} canManage={canManage} />}
       {topTab === "history" && <ArchivedSeasons />}
     </div>
   );

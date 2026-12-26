@@ -12,8 +12,15 @@ import { supabase } from "../../lib/supabase";
 import { getCompetitionStandings, crownCompetition, crownCompetitionByWins } from "../../lib/leaderboard";
 import { Competition, useCompetition, loadCurrentCompetition, competitionRange, competitionLabel, daysLeft, SCORING_LABEL } from "../../lib/periods";
 
-export default function ChampionsPanel() {
-  const { current } = useCompetition();
+/**
+ * One per season tab: Offseason shows competitions scored on points,
+ * In-season the ones scored on practice wins. Changing how a waiting
+ * competition is scored moves it to the other tab.
+ */
+export default function ChampionsPanel({ scoring = "points" }: { scoring?: "points" | "practice_wins" }) {
+  const { current: running } = useCompetition();
+  const scoredHere = (c: { scored_by?: string | null } | null | undefined) => !!c && (c.scored_by ?? "points") === scoring;
+  const current = scoredHere(running) ? running : null;
   const [waiting, setWaiting] = useState<Competition[]>([]);
   const [lastCrowned, setLastCrowned] = useState<Competition | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -26,10 +33,10 @@ export default function ChampionsPanel() {
         .order("ends_at", { ascending: true }),
       supabase.from("competitions").select("*")
         .not("crowned_at", "is", null)
-        .order("crowned_at", { ascending: false }).limit(1),
+        .order("crowned_at", { ascending: false }).limit(20),
     ]);
-    setWaiting((w as Competition[]) ?? []);
-    setLastCrowned(((lc as Competition[]) ?? [])[0] ?? null);
+    setWaiting(((w as Competition[]) ?? []).filter(scoredHere));
+    setLastCrowned(((lc as Competition[]) ?? []).filter(scoredHere)[0] ?? null);
   }
   useEffect(() => { load(); }, []);
 
@@ -142,7 +149,9 @@ export default function ChampionsPanel() {
       <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
         {current
           ? <>Running: {competitionLabel(current)} · {daysLeft(current) === 1 ? "last day" : `${daysLeft(current)} days left`}</>
-          : "No competition running. Schedule one in Settings → Competitions."}
+          : running
+            ? `${running.name} is scored on ${scoring === "points" ? "practice wins — it's on the In-season tab" : "points — it's on the Offseason tab"}.`
+            : "No competition running. Schedule one in Settings → Competitions."}
       </div>
 
       {waiting.length === 0 ? (
