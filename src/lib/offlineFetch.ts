@@ -71,6 +71,8 @@ const QUEUE: Record<string, string[]> = {
   // Film-study time keeps counting offline and sends later.
   "rpc/record_play_view": ["POST"],
   "rpc/record_self_quiz": ["POST"],
+  "rpc/record_film_watch": ["POST"],
+  "rpc/record_playlist_watch": ["POST"],
 };
 /**
  * Some tables only queue certain changes. A practice queues only "attendance

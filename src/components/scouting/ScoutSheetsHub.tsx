@@ -12,6 +12,7 @@ import { deleteScoutSheet, renameOpponent, deleteOpponent,
 import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/pdfDataExport";
 import ScoutSheetBuilder from "./ScoutSheetBuilder";
 import { inputStyle } from "../../lib/inputStyle";
+import FilmToWatch from "../film/FilmToWatch";
 
 interface Props {
   /** Opens straight to this game's scout sheet — what tapping a Schedule row means. */
@@ -322,6 +323,7 @@ export default function ScoutSheetsHub(props: Props) {
       <div style={{ width: "100%", maxWidth: 1400, margin: "0 auto" }}>
         <button type="button" onClick={() => setActiveOpponent(null)} style={{ marginBottom: 16, background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 13 }}>← All opponents</button>
         {error && <div className="error-msg">{error}</div>}
+        {!canManage && <FilmToWatch team={activeOpponent.name} />}
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
           <div onClick={() => canManage && fileRef.current?.click()} style={{ width: 56, height: 56, borderRadius: 12, background: "var(--surface2)", display: "flex", alignItems: "center", justifyContent: "center", cursor: canManage ? "pointer" : "default", overflow: "hidden" }}>
@@ -473,6 +475,8 @@ export default function ScoutSheetsHub(props: Props) {
           <button type="button" onClick={() => importFileRef.current?.click()} style={{ background: "var(--surface2)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 8, padding: "8px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>📥 Import scout sheet from PDF</button>
         </div>
       )}
+      {/* Players: film the coaches shared with their team, and clip playlists. */}
+      {!canManage && <FilmToWatch />}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {opponents.map(o => (
           <div key={o.id} onClick={() => openOpponent(o)}

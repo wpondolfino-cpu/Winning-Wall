@@ -28,11 +28,15 @@ function localDay(d = new Date()): string {
  * is in front and someone is using it, and hands them to `sender` every 30
  * seconds and at the end. A failed send is kept for the next one.
  */
-function useActiveTimer(
+export function useActiveTimer(
   key: string | null, enabled: boolean,
   sender: (seconds: number, opens: number) => Promise<boolean>,
   busy?: () => boolean,
+  /** Count ONLY while busy() is true -- game film: seconds actually playing, nothing else. */
+  onlyWhileBusy = false,
 ) {
+  const onlyRef = useRef(onlyWhileBusy);
+  onlyRef.current = onlyWhileBusy;
   const lastActive = useRef(Date.now());
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -55,7 +59,7 @@ function useActiveTimer(
       if (document.visibilityState !== "visible") return;
       const inVideo = document.activeElement?.tagName === "IFRAME";
       const idle = Date.now() - lastActive.current;
-      if (busyRef.current?.() || idle < (inVideo ? VIDEO_IDLE_MS : IDLE_MS)) pending.current.seconds += 1;
+      if (onlyRef.current ? busyRef.current?.() : (busyRef.current?.() || idle < (inVideo ? VIDEO_IDLE_MS : IDLE_MS))) pending.current.seconds += 1;
     }, 1000);
 
     const send = async () => {
@@ -257,14 +261,17 @@ export function weekStart(): string {
  * A player's own film study this week: plays plus Quiz myself. Only their
  * own rows come back (the database allows nothing else for a player).
  */
-export async function getMyStudyThisWeek(userId: string): Promise<{ seconds: number; playSeconds: number; quizSeconds: number }> {
+export async function getMyStudyThisWeek(userId: string): Promise<{ seconds: number; playSeconds: number; quizSeconds: number; filmSeconds: number }> {
   const from = weekStart();
-  const [plays, quizzes] = await Promise.all([
+  const [plays, quizzes, film] = await Promise.all([
     supabase.from("play_view_time").select("seconds").eq("player_id", userId).gte("day", from),
     supabase.from("self_quiz_time").select("seconds").eq("player_id", userId).gte("day", from),
+    // Game film (SQL 243/244): YouTube time actually playing.
+    supabase.from("film_watch_time").select("seconds").eq("player_id", userId).gte("day", from),
   ]);
   const sum = (r: any) => ((r.data ?? []) as { seconds: number }[]).reduce((t, x) => t + (x.seconds ?? 0), 0);
   const playSeconds = plays.error ? 0 : sum(plays);
   const quizSeconds = quizzes.error ? 0 : sum(quizzes);
-  return { seconds: playSeconds + quizSeconds, playSeconds, quizSeconds };
+  const filmSeconds = film.error ? 0 : sum(film);
+  return { seconds: playSeconds + quizSeconds + filmSeconds, playSeconds, quizSeconds, filmSeconds };
 }

@@ -30,15 +30,19 @@ import { inputStyle } from "../../lib/inputStyle";
 import {
   ScoutingGame, Ranking, OurGame, ScoutMode, getScoutingGames, getRankings, getOurUpcomingGames,
   addScout, setScoutMode, setScoutTeam, removeScout, addVideo, removeVideo, deleteScoutingGame, updateScoutingGame, videoInfo,
-  teamKey, isTBA, pickOurGame, isVarsityName, isoDate, parseIso, weekStart, addDays, seasonStartYear,
+  teamKey, isTBA, pickOurGame, isVarsityName, isoDate, parseIso, weekStart, addDays, seasonStartYear, shortTeamName,
 } from "../../lib/scoutingCalendar";
 import { PasteGamesModal, AddGameModal, RankingsModal } from "./ScoutingImport";
+import ShareFilm from "./ShareFilm";
+import type { ClipSource } from "../film/ClipsManager";
 
 interface Props {
   /** Opens the Scout Sheets tab on our game's sheet. */
   onOpenSheet: (ourGameId: string) => void;
   /** Opens the Scout Sheets tab on a sheet that isn't tied to a game. */
   onOpenLooseSheet: (target: { sheetId: string; opponentId: string }) => void;
+  /** Opens the Clips tab on a YouTube film, to cut clips into a playlist. */
+  onMakeClips?: (film: ClipSource) => void;
 }
 
 type View = "night" | "week";
@@ -69,7 +73,7 @@ function monthDay(iso: string) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet }: Props) {
+export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet, onMakeClips }: Props) {
   const today = isoDate(new Date());
   const [week, setWeek] = useState<Date>(() => weekStart(new Date()));
   const [view, setView] = useState<View>(() => { try { return (localStorage.getItem(VIEW_KEY) as View) || "night"; } catch { return "night"; } });
@@ -302,7 +306,7 @@ export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet }: Prop
               <div key={g.id}>
                 {divider && <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--gold-text)", margin: "6px 0 8px", letterSpacing: 0.5 }}>UPCOMING</div>}
                 <div style={{ opacity: past ? 0.6 : 1 }}>
-                  <GameCard g={g} showDay={true} ours={ours} onTeam={openTeamSheet}
+                  <GameCard g={g} showDay={true} ours={ours} onTeam={openTeamSheet} onMakeClips={onMakeClips}
                     staff={staff} me={me} coachLabel={coachLabel} act={act} />
                 </div>
               </div>
@@ -396,7 +400,7 @@ export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet }: Prop
           </div>
           <div style={{ display: "grid", gap: 10 }}>
             {nightGames.map(g => (
-              <GameCard key={g.id} g={g} showDay={mine} ours={ours} onTeam={openTeamSheet}
+              <GameCard key={g.id} g={g} showDay={mine} ours={ours} onTeam={openTeamSheet} onMakeClips={onMakeClips}
                 staff={staff} me={me} coachLabel={coachLabel} act={act} />
             ))}
             {!loading && nightGames.length === 0 && (
@@ -475,8 +479,9 @@ export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet }: Prop
 }
 
 // ── One game ─────────────────────────────────────────────────
-function GameCard({ g, showDay, ours, staff, me, coachLabel, act, onTeam }: {
+function GameCard({ g, showDay, ours, staff, me, coachLabel, act, onTeam, onMakeClips }: {
   g: ScoutingGame; showDay: boolean;
+  onMakeClips?: (film: ClipSource) => void;
   /** Tapping a team's name opens its scout sheet (or offers to start one). */
   onTeam: (name: string) => void;
   ours: Map<string, OurGame>;
@@ -581,6 +586,14 @@ function GameCard({ g, showDay, ours, staff, me, coachLabel, act, onTeam }: {
                     </button>
                   )}
                   <a href={v.url} target="_blank" rel="noopener noreferrer" style={{ ...linkBtn, textDecoration: "none" }}>Open in {info.label} ↗</a>
+                  {info.kind === "youtube" && onMakeClips && (
+                    <button type="button" style={linkBtn} title="Cut clips from this film into a playlist for players"
+                      onClick={() => onMakeClips({ url: v.url, videoId: v.id, label: `${shortTeamName(g.away_team)} @ ${shortTeamName(g.home_team)} · ${shortDate(g.game_date)}${v.note ? ` · ${v.note}` : ""}`, teams: [g.away_team, g.home_team] })}>
+                      ✂ Make clips
+                    </button>
+                  )}
+                  <ShareFilm videoId={v.id} sharedRosterIds={v.shared_roster_ids ?? []} playerNote={v.player_note ?? null} isYouTube={info.kind === "youtube"}
+                    onSaved={(ids, pn) => act(Promise.resolve({ error: null }), patchGame(x => ({ ...x, videos: x.videos.map(y => y.id === v.id ? { ...y, shared_roster_ids: ids, player_note: pn } : y) })))} />
                   <button type="button" title="Remove this link" aria-label="Remove video link"
                     onClick={() => { if (confirm("Remove this video link?")) act(removeVideo(v.id), patchGame(x => ({ ...x, videos: x.videos.filter(y => y.id !== v.id) }))); }}
                     style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 14 }}>×</button>

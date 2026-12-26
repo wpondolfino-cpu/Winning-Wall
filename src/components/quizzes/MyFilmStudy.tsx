@@ -8,7 +8,7 @@ import { getMyStudyThisWeek, formatDuration } from "../../lib/playViewTime";
 import { supabase } from "../../lib/supabase";
 
 export default function MyFilmStudy({ compact = false }: { compact?: boolean }) {
-  const [t, setT] = useState<{ seconds: number; playSeconds: number; quizSeconds: number } | null>(null);
+  const [t, setT] = useState<{ seconds: number; playSeconds: number; quizSeconds: number; filmSeconds: number } | null>(null);
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       const id = data.session?.user?.id;
@@ -19,6 +19,7 @@ export default function MyFilmStudy({ compact = false }: { compact?: boolean }) 
   const parts = [
     t.playSeconds ? `${formatDuration(t.playSeconds)} on plays` : "",
     t.quizSeconds ? `${formatDuration(t.quizSeconds)} quizzing yourself` : "",
+    t.filmSeconds ? `${formatDuration(t.filmSeconds)} of game film` : "",
   ].filter(Boolean).join(" · ");
   return (
     <div style={{

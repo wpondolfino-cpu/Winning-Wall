@@ -13,6 +13,7 @@ import {
   getViewTimeSince, getAssignedPlaysByPlayer, getPlayTitles, totalsByPlayer, dayOffset,
   formatDuration, formatWhen, getSelfQuizTimeSince, type ViewTimeRow, type SelfQuizRow,
 } from "../../lib/playViewTime";
+import { getFilmWatchSince, filmTotalsByPlayer, type FilmWatchRow } from "../../lib/filmShare";
 
 type Range = "week" | "7" | "30" | "all";
 const RANGES: { key: Range; label: string }[] = [
@@ -31,6 +32,8 @@ export default function FilmStudy() {
   const [range, setRange] = useState<Range>("week");
   const [rows, setRows] = useState<ViewTimeRow[] | null>(null);
   const [quizRows, setQuizRows] = useState<SelfQuizRow[]>([]);
+  // Game film shared from Scouting and clip playlists (SQL 243/244).
+  const [filmRows, setFilmRows] = useState<FilmWatchRow[]>([]);
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
   const [books, setBooks] = useState<Playbook[]>([]);
   const [assigned, setAssigned] = useState<Map<string, Set<string>>>(new Map());
@@ -46,6 +49,7 @@ export default function FilmStudy() {
   useEffect(() => {
     setRows(null);
     getSelfQuizTimeSince(fromDay(range)).then(setQuizRows).catch(() => setQuizRows([]));
+    getFilmWatchSince(fromDay(range)).then(setFilmRows).catch(() => setFilmRows([]));
     getViewTimeSince(fromDay(range)).then(async (list) => {
       setRows(list);
       const ids = [...new Set(list.map((x) => x.play_id))].filter((id) => !titles.has(id));
@@ -69,20 +73,21 @@ export default function FilmStudy() {
     }
     return m;
   }, [quizRows]);
-  const allSeconds = (id: string) => (totals.get(id)?.seconds ?? 0) + (quizTotals.get(id)?.seconds ?? 0);
+  const filmTotals = useMemo(() => filmTotalsByPlayer(filmRows), [filmRows]);
+  const allSeconds = (id: string) => (totals.get(id)?.seconds ?? 0) + (quizTotals.get(id)?.seconds ?? 0) + (filmTotals.get(id)?.seconds ?? 0);
   const lastOf = (id: string) => {
-    const a = totals.get(id)?.last ?? null, b = quizTotals.get(id)?.last ?? null;
-    return !a ? b : !b ? a : a > b ? a : b;
+    const all = [totals.get(id)?.last, quizTotals.get(id)?.last, filmTotals.get(id)?.last].filter(Boolean) as string[];
+    return all.length ? all.sort().slice(-1)[0] : null;
   };
   const inSeason = getSeasonMode() === "inseason";
   const players = useMemo(() => {
     const onTeam = (p: RosterPlayer) => !!p.home_roster_id || (p.extra_roster_ids ?? []).length > 0;
     return roster
-      .filter((p) => !inSeason || onTeam(p) || totals.has(p.id) || quizTotals.has(p.id))
-      .filter((p) => totals.has(p.id) || quizTotals.has(p.id) || (assigned.get(p.id)?.size ?? 0) > 0)
+      .filter((p) => !inSeason || onTeam(p) || totals.has(p.id) || quizTotals.has(p.id) || filmTotals.has(p.id))
+      .filter((p) => totals.has(p.id) || quizTotals.has(p.id) || filmTotals.has(p.id) || (assigned.get(p.id)?.size ?? 0) > 0)
       .sort((a, b) => allSeconds(b.id) - allSeconds(a.id) || a.name.localeCompare(b.name));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roster, totals, quizTotals, assigned, inSeason]);
+  }, [roster, totals, quizTotals, filmTotals, assigned, inSeason]);
 
   const bookName = (id: string) => (id ? books.find((b) => b.id === id)?.name ?? "A playbook" : "Plays shared on their own");
   const grid = "minmax(0,1fr) 72px 92px 120px";
@@ -95,7 +100,7 @@ export default function FilmStudy() {
     <div>
       <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 2 }}>🎬 Film study</div>
       <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 10 }}>
-        Time players have spent on plays (every playbook and every play you've shared) and on quizzes they built themselves. Only time with something open and in use counts.
+        Time players have spent on plays (every playbook and every play you've shared), on quizzes they built themselves, and on game film you shared from Scouting (YouTube time actually playing). Only time with something open and in use counts.
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
         {RANGES.map((r) => <button key={r.key} type="button" onClick={() => setRange(r.key)} style={pill(range === r.key)}>{r.label}</button>)}
@@ -125,8 +130,20 @@ export default function FilmStudy() {
                   <span style={{ color: "var(--muted)" }}>{given.size ? `${opened} of ${given.size}` : "—"}</span>
                   <span style={{ color: "var(--muted)" }}>{formatWhen(lastOf(p.id))}</span>
                 </button>
-                {isOpen && (t || qz) && (
+                {isOpen && (t || qz || filmTotals.get(p.id)) && (
                   <div style={{ padding: "0 10px 8px 22px" }}>
+                    {(() => {
+                      const ft = filmTotals.get(p.id);
+                      if (!ft || (!ft.seconds && !ft.opens)) return null;
+                      return (
+                        <div style={{ display: "grid", gridTemplateColumns: grid, gap: 8, padding: "4px 0", fontSize: 12.5 }}>
+                          <span>🎥 Game film</span>
+                          <span>{formatDuration(ft.seconds)}</span>
+                          <span style={{ color: "var(--muted)" }}>{ft.opens} open{ft.opens === 1 ? "" : "s"}</span>
+                          <span style={{ color: "var(--muted)" }}>{formatWhen(ft.last)}</span>
+                        </div>
+                      );
+                    })()}
                     {qz && qz.seconds > 0 && (
                       <div style={{ display: "grid", gridTemplateColumns: grid, gap: 8, padding: "4px 0", fontSize: 12.5 }}>
                         <span>🎯 Quiz myself</span>

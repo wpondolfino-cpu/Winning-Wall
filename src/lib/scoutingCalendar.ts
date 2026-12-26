@@ -19,7 +19,11 @@ export type ScoutMode = "live" | "film";
 
 /** sheet_team: which team this coach is watching (a label; null = both / not set). */
 export interface ScoutAssignment { id: string; coach_id: string; mode: ScoutMode; sheet_team: string | null }
-export interface ScoutVideo { id: string; url: string; note: string | null; created_at: string }
+export interface ScoutVideo {
+  id: string; url: string; note: string | null; created_at: string;
+  /** Shared with players on these teams (SQL 243), and what to watch for. */
+  shared_roster_ids?: string[] | null; player_note?: string | null;
+}
 export interface ScoutingGame {
   id: string;
   game_date: string;            // YYYY-MM-DD
@@ -82,7 +86,7 @@ export function addDays(d: Date, n: number): Date {
 export async function getScoutingGames(from: string, to: string): Promise<ScoutingGame[]> {
   const { data, error } = await supabase
     .from("scouting_games")
-    .select("id, game_date, tip_time, away_team, home_team, location, note, scouting_assignments(id, coach_id, mode, sheet_team), scouting_videos(id, url, note, created_at)")
+    .select("id, game_date, tip_time, away_team, home_team, location, note, scouting_assignments(id, coach_id, mode, sheet_team), scouting_videos(*)")
     .gte("game_date", from).lte("game_date", to)
     .order("game_date", { ascending: true })
     .order("tip_time", { ascending: true, nullsFirst: false })
