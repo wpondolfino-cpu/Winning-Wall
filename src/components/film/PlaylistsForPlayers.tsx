@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { clock, getPlaylists, getClips, playlistsOfTeam, type FilmPlaylist, type FilmClip } from "../../lib/filmClips";
 import PlaylistPlayer from "./PlaylistPlayer";
 
-export default function PlaylistsForPlayers({ team, counted = true }: { team?: string; counted?: boolean }) {
+export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly = false }: { team?: string; counted?: boolean; untaggedOnly?: boolean }) {
   const [lists, setLists] = useState<FilmPlaylist[] | null>(null);
   const [clips, setClips] = useState<Record<string, FilmClip[]>>({});
   const [open, setOpen] = useState<string | null>(null);
@@ -15,12 +15,12 @@ export default function PlaylistsForPlayers({ team, counted = true }: { team?: s
   useEffect(() => {
     getPlaylists().then(async all => {
       const mine = all.filter(p => p.shared_roster_ids.length > 0);
-      const shown = team ? playlistsOfTeam(mine, team) : mine;
+      const shown = team ? playlistsOfTeam(mine, team) : untaggedOnly ? mine.filter(p => !p.opponent) : mine;
       setLists(shown);
       const entries = await Promise.all(shown.map(async p => [p.id, await getClips(p.id)] as const));
       setClips(Object.fromEntries(entries));
     });
-  }, [team]);
+  }, [team, untaggedOnly]);
 
   if (!lists || !lists.length) return null;
   return (

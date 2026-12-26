@@ -13,6 +13,8 @@ import { embedJsonInPdf, extractJsonFromPdf, drawTextDocument } from "../../lib/
 import ScoutSheetBuilder from "./ScoutSheetBuilder";
 import { inputStyle } from "../../lib/inputStyle";
 import FilmToWatch from "../film/FilmToWatch";
+import { useFilmByTeam, FilmAlert, FilmBadge } from "../film/FilmAlert";
+import { teamKey } from "../../lib/scoutingCalendar";
 
 interface Props {
   /** Opens straight to this game's scout sheet — what tapping a Schedule row means. */
@@ -35,6 +37,9 @@ export default function ScoutSheetsHub(props: Props) {
   const [opponents, setOpponents] = useState<Opponent[]>([]);
   const [newOpponentName, setNewOpponentName] = useState("");
   const [activeOpponent, setActiveOpponent] = useState<Opponent | null>(null);
+  // Players: which teams have shared film (and what's still unwatched), for the alert and row badges.
+  const film = useFilmByTeam(!canManage, opponents.map(o => o.name));
+  useEffect(() => { if (!activeOpponent && !canManage) film.refresh(); }, [activeOpponent]);
   const [error, setError] = useState<string | null>(null);
   const [oppGames, setOppGames] = useState<OpponentGame[]>([]);
   const [teams, setTeams] = useState<TeamTag[]>([]);
@@ -475,8 +480,8 @@ export default function ScoutSheetsHub(props: Props) {
           <button type="button" onClick={() => importFileRef.current?.click()} style={{ background: "var(--surface2)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 8, padding: "8px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>📥 Import scout sheet from PDF</button>
         </div>
       )}
-      {/* Players: film the coaches shared with their team, and clip playlists. */}
-      {!canManage && <FilmToWatch />}
+      {/* Players: an alert naming teams with new film; the films are on each team's page. */}
+      {!canManage && <FilmAlert byTeam={film.byTeam} untagged={film.untagged} opponents={opponents} onOpen={o => openOpponent(o)} />}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {opponents.map(o => (
           <div key={o.id} onClick={() => openOpponent(o)}
@@ -485,6 +490,7 @@ export default function ScoutSheetsHub(props: Props) {
               {o.logo_url && <img src={o.logo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
             </div>
             <span style={{ fontWeight: 600, fontSize: 14 }}>{o.name}</span>
+            {!canManage && <FilmBadge film={film.byTeam.get(teamKey(o.name))} />}
           </div>
         ))}
         {opponents.length === 0 && <div style={{ color: "var(--muted)", fontSize: 13, padding: 12 }}>No opponents yet — add one above.</div>}
