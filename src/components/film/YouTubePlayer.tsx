@@ -40,6 +40,8 @@ interface Props {
   start?: number;
   end?: number;
   autoplay?: boolean;
+  /** Fill the parent's height (full screen) instead of a 16:9 box. */
+  fill?: boolean;
   /** Called whenever playing starts or stops. */
   onPlayingChange?: (playing: boolean) => void;
   /** Reached the end (or the clip's end second). */
@@ -57,7 +59,7 @@ const ERRORS: Record<number, string> = {
 };
 
 const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function YouTubePlayer(
-  { videoId, start, end, autoplay = false, onPlayingChange, onEnded, onError }, ref,
+  { videoId, start, end, autoplay = false, fill = false, onPlayingChange, onEnded, onError }, ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
   const player = useRef<any>(null);
@@ -111,7 +113,9 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function YouTubePla
   }), []);
 
   return (
-    <div style={{ position: "relative", paddingTop: "56.25%", borderRadius: 10, overflow: "hidden", background: "#000" }}>
+    <div style={fill
+      ? { position: "absolute", inset: 0, background: "#000" }
+      : { position: "relative", paddingTop: "56.25%", borderRadius: 10, overflow: "hidden", background: "#000" }}>
       <div ref={host} style={{ position: "absolute", inset: 0 }} />
     </div>
   );

@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { getYouTubeId } from "../../lib/youtube";
+import { getYouTubeId, parseClock } from "../../lib/youtube";
 import { getRosters, type RosterWithCount } from "../../lib/practicePlanner";
 import { getScoutingGames, isoDate, addDays, shortTeamName, videoInfo } from "../../lib/scoutingCalendar";
 import { filmTotalsByPlayer, type FilmWatchRow } from "../../lib/filmShare";
@@ -27,6 +27,21 @@ export interface ClipSource { url: string; videoId?: string | null; label: strin
 
 interface Player { id: string; name: string; home_roster_id: string | null; extra_roster_ids: string[] | null }
 
+// ── Pick up where you left off (this device, 3 days) ────────
+interface Resume { playlistId: string; film: ClipSource; t: number; start: number | null; end: number | null; name: string; note: string; savedAt: number }
+const RESUME_KEY = "ww-clip-resume";
+const RESUME_MS = 3 * 24 * 3600 * 1000;
+function readResume(): Resume | null {
+  try {
+    const r = JSON.parse(localStorage.getItem(RESUME_KEY) ?? "null") as Resume | null;
+    if (!r || !r.playlistId || !r.film?.url || Date.now() - r.savedAt > RESUME_MS) return null;
+    return r;
+  } catch { return null; }
+}
+function writeResume(r: Omit<Resume, "savedAt"> | null) {
+  try { r ? localStorage.setItem(RESUME_KEY, JSON.stringify({ ...r, savedAt: Date.now() })) : localStorage.removeItem(RESUME_KEY); } catch { /* private mode */ }
+}
+
 const box: React.CSSProperties = { border: "1px solid var(--border)", borderRadius: 12, padding: 12, background: "var(--surface)" };
 const field: React.CSSProperties = { fontSize: 13, padding: "7px 9px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface2)", color: "var(--text)", fontFamily: "inherit", boxSizing: "border-box" };
 const btn = (kind: "main" | "plain" | "ok" | "danger" = "plain", off = false): React.CSSProperties => ({
@@ -42,7 +57,12 @@ const chip = (on: boolean): React.CSSProperties => ({
 
 export default function ClipsManager({ initialFilm }: { initialFilm?: ClipSource | null }) {
   const [playlists, setPlaylists] = useState<FilmPlaylist[] | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // Coming back to the tab reopens the playlist you were cutting (unless the Calendar sent a different film).
+  const [resume] = useState<Resume | null>(() => {
+    const r = readResume();
+    return r && (!initialFilm || initialFilm.url === r.film.url) ? r : null;
+  });
+  const [openId, setOpenId] = useState<string | null>(resume?.playlistId ?? null);
   const [films, setFilms] = useState<ClipSource[]>([]);
   const [teams, setTeams] = useState<RosterWithCount[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -77,11 +97,17 @@ export default function ClipsManager({ initialFilm }: { initialFilm?: ClipSource
     setOpenId(playlist.id);
   }
 
+  // The remembered playlist was deleted: forget it.
+  useEffect(() => {
+    if (playlists && openId && !playlists.some(p => p.id === openId)) { setOpenId(null); writeResume(null); }
+  }, [playlists, openId]);
+
   if (playlists === null) return <div style={{ color: "var(--muted)", fontSize: 13 }}>Loading…</div>;
 
   if (open) return (
-    <PlaylistEditor key={open.id} playlist={open} films={films} initialFilm={initialFilm ?? null} teams={teams} teamName={teamName}
-      onBack={() => { setOpenId(null); reload(); }}
+    <PlaylistEditor key={open.id} playlist={open} films={films} initialFilm={initialFilm ?? null}
+      resume={resume?.playlistId === open.id ? resume : null} teams={teams} teamName={teamName}
+      onBack={() => { setOpenId(null); writeResume(null); reload(); }}
       onChanged={p => setPlaylists(ps => (ps ?? []).map(x => x.id === p.id ? p : x))}
       onDeleted={() => { setPlaylists(ps => (ps ?? []).filter(x => x.id !== open.id)); setOpenId(null); }} />
   );
@@ -129,8 +155,8 @@ export default function ClipsManager({ initialFilm }: { initialFilm?: ClipSource
 
 // ── One playlist: clip maker, clip list, sharing ────────────
 
-function PlaylistEditor({ playlist, films, initialFilm, teams, teamName, onBack, onChanged, onDeleted }: {
-  playlist: FilmPlaylist; films: ClipSource[]; initialFilm: ClipSource | null; teams: RosterWithCount[];
+function PlaylistEditor({ playlist, films, initialFilm, resume, teams, teamName, onBack, onChanged, onDeleted }: {
+  playlist: FilmPlaylist; films: ClipSource[]; initialFilm: ClipSource | null; resume: Resume | null; teams: RosterWithCount[];
   teamName: (id: string) => string;
   onBack: () => void; onChanged: (p: FilmPlaylist) => void; onDeleted: () => void;
 }) {
@@ -175,7 +201,7 @@ function PlaylistEditor({ playlist, films, initialFilm, teams, teamName, onBack,
       </div>
 
       {mode === "make"
-        ? <ClipMaker films={films} initialFilm={initialFilm} onAdd={async c => {
+        ? <ClipMaker playlistId={playlist.id} films={films} initialFilm={initialFilm} resume={resume} onAdd={async c => {
             const { error } = await addClip(playlist.id, c, clips.length);
             if (error) { setErr(error); return false; }
             await reloadClips();
@@ -240,28 +266,91 @@ function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError }: {
 
 // ── The clip maker ──────────────────────────────────────────
 
-function ClipMaker({ films, initialFilm, onAdd }: {
-  films: ClipSource[]; initialFilm: ClipSource | null;
+function ClipMaker({ playlistId, films, initialFilm, resume, onAdd }: {
+  playlistId: string; films: ClipSource[]; initialFilm: ClipSource | null; resume: Resume | null;
   onAdd: (c: { youtube_id: string; start_seconds: number; end_seconds: number; title: string; note: string | null; source_video_id: string | null }) => Promise<boolean>;
 }) {
-  const [film, setFilm] = useState<ClipSource | null>(initialFilm);
+  const [film, setFilm] = useState<ClipSource | null>(resume?.film ?? initialFilm);
   const [paste, setPaste] = useState("");
-  const [start, setStart] = useState<number | null>(null);
-  const [end, setEnd] = useState<number | null>(null);
-  const [name, setName] = useState("");
-  const [note, setNote] = useState("");
+  const [start, setStart] = useState<number | null>(resume?.start ?? null);
+  const [end, setEnd] = useState<number | null>(resume?.end ?? null);
+  const [name, setName] = useState(resume?.name ?? "");
+  const [note, setNote] = useState(resume?.note ?? "");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [playErr, setPlayErr] = useState<string | null>(null);
+  // Where the video opens: the spot you left it at, when picking up again.
+  const [openAt, setOpenAt] = useState<number | undefined>(resume && resume.t > 0 ? resume.t : undefined);
+  const [resumed, setResumed] = useState<number | null>(resume && resume.t > 0 ? resume.t : null);
+  const [nowT, setNowT] = useState(0);
+  const [full, setFull] = useState(false);
   const player = useRef<YouTubePlayerHandle>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const ytId = film ? getYouTubeId(film.url) : null;
   const allFilms = useMemo(() => {
     const list = [...films];
-    if (initialFilm && !list.some(f => f.url === initialFilm.url)) list.unshift(initialFilm);
+    for (const f of [initialFilm, resume?.film]) if (f && !list.some(x => x.url === f.url)) list.unshift(f);
     return list;
-  }, [films, initialFilm]);
+  }, [films, initialFilm, resume]);
 
   const now = () => Math.round((player.current?.currentTime() ?? 0) * 10) / 10;
+
+  // Live clock while the film plays.
+  useEffect(() => {
+    if (!ytId) return;
+    const id = window.setInterval(() => setNowT(now()), 400);
+    return () => window.clearInterval(id);
+  }, [ytId]);
+
+  // Remember your place on this device: every few seconds, on every change, and when leaving.
+  const latest = useRef({ film, start, end, name, note, t: 0 });
+  latest.current = { film, start, end, name, note, t: latest.current.t };
+  const save = () => {
+    const l = latest.current;
+    if (!l.film) return;
+    const t = player.current ? now() : 0;
+    if (t > 0) l.t = t;
+    writeResume({ playlistId, film: l.film, t: l.t || (openAt ?? 0), start: l.start, end: l.end, name: l.name, note: l.note });
+  };
+  useEffect(() => { save(); }, [film?.url, start, end, name, note]);
+  useEffect(() => {
+    const id = window.setInterval(save, 4000);
+    const hide = () => { if (document.visibilityState === "hidden") save(); };
+    document.addEventListener("visibilitychange", hide);
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", hide); save(); };
+  }, [playlistId]);
+
+  // Full screen: the video AND the clip bar. Real full screen where the
+  // browser allows it (computers, Android, iPad); otherwise (iPhone) the
+  // clip maker fills the window.
+  const fsEl = () => (document.fullscreenElement ?? (document as any).webkitFullscreenElement ?? null) as Element | null;
+  useEffect(() => {
+    const on = () => { if (!fsEl()) setFull(false); };
+    document.addEventListener("fullscreenchange", on);
+    document.addEventListener("webkitfullscreenchange", on);
+    return () => { document.removeEventListener("fullscreenchange", on); document.removeEventListener("webkitfullscreenchange", on); };
+  }, []);
+  useEffect(() => {
+    if (!full) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !fsEl()) setFull(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [full]);
+  async function toggleFull() {
+    const el = stage.current as any;
+    if (full) {
+      setFull(false);
+      try { if (fsEl()) await (document.exitFullscreen?.() ?? (document as any).webkitExitFullscreen?.()); } catch { /* already out */ }
+      return;
+    }
+    setFull(true);
+    try {
+      if (el?.requestFullscreen) await el.requestFullscreen();
+      else if (el?.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } catch { /* not allowed here: the window-filling view still works */ }
+  }
+
+  const pickFilm = (f: ClipSource | null) => { setFilm(f); setStart(null); setEnd(null); setPlayErr(null); setOpenAt(undefined); setResumed(null); latest.current.t = 0; };
   const nudge = (which: "s" | "e", d: number) => {
     const set = which === "s" ? setStart : setEnd;
     set(v => {
@@ -274,19 +363,54 @@ function ClipMaker({ films, initialFilm, onAdd }: {
   const problem = start != null && end != null && end <= start ? "End has to be after the start."
     : start != null && end != null && end - start > 900 ? "Keep a clip under 15 minutes." : null;
 
+  async function add() {
+    if (!ok || !ytId) return;
+    setBusy(true);
+    const added = await onAdd({ youtube_id: ytId, start_seconds: start!, end_seconds: end!, title: name, note: note.trim() || null, source_video_id: film?.videoId ?? null });
+    setBusy(false);
+    if (added) {
+      setMsg(`Added "${name.trim()}".`); setName(""); setNote(""); setStart(end); setEnd(null);
+      player.current?.load(ytId, end!);
+      setTimeout(() => setMsg(null), 2500);
+    }
+  }
+
+  const dark = full;
+  const darkBtn: React.CSSProperties = dark ? { background: "transparent", color: "#fff", borderColor: "#555" } : {};
+  const markers = (["s", "e"] as const).map(w => {
+    const v = w === "s" ? start : end;
+    return (
+      <div key={w} style={{ display: "flex", alignItems: "center", gap: 6, padding: dark ? 0 : 8, borderRadius: 10, background: dark ? "transparent" : "var(--surface2)" }}>
+        <button type="button" style={btn(v != null ? "ok" : "main")} onClick={() => (w === "s" ? setStart : setEnd)(now())}>
+          {w === "s" ? "Start here" : "End here"}
+        </button>
+        <TimeBox value={v} dark={dark} onSet={sec => { (w === "s" ? setStart : setEnd)(sec); player.current?.seekTo(sec); }} />
+        <button type="button" style={{ ...btn("plain", v == null), ...darkBtn }} disabled={v == null} onClick={() => nudge(w, -2)}>−2s</button>
+        <button type="button" style={{ ...btn("plain", v == null), ...darkBtn }} disabled={v == null} onClick={() => nudge(w, 2)}>+2s</button>
+      </div>
+    );
+  });
+
   return (
     <div style={box}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-        <select value={film?.url ?? ""} onChange={e => { const f = allFilms.find(x => x.url === e.target.value) ?? null; setFilm(f); setStart(null); setEnd(null); setPlayErr(null); }}
+        <select value={film?.url ?? ""} onChange={e => pickFilm(allFilms.find(x => x.url === e.target.value) ?? null)}
           style={{ ...field, flex: "2 1 240px" }}>
           <option value="">Pick a YouTube film from the Scouting calendar…</option>
           {allFilms.map(f => <option key={f.url} value={f.url}>{f.label}</option>)}
         </select>
         <input value={paste} onChange={e => setPaste(e.target.value)} placeholder="…or paste a YouTube link" style={{ ...field, flex: "1 1 180px" }} />
         <button type="button" disabled={!getYouTubeId(paste)} style={btn("plain", !getYouTubeId(paste))}
-          onClick={() => { setFilm({ url: paste.trim(), label: "Pasted link" }); setPaste(""); setStart(null); setEnd(null); setPlayErr(null); }}>Load</button>
+          onClick={() => { pickFilm({ url: paste.trim(), label: "Pasted link" }); setPaste(""); }}>Load</button>
       </div>
       {paste && !getYouTubeId(paste) && <div style={{ fontSize: 11.5, color: "var(--muted)", marginBottom: 6 }}>That isn't a YouTube link. Clips only work with YouTube (Unlisted is fine).</div>}
+      {resumed != null && ytId && (
+        <div style={{ fontSize: 12.5, marginBottom: 8, padding: "6px 10px", borderRadius: 8, background: "rgba(26,63,168,0.1)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span>↩ Picked up where you left off at <b>{clock(resumed)}</b>.</span>
+          <button type="button" style={{ ...btn(), padding: "2px 8px", fontSize: 12 }} onClick={() => { writeResume(null); pickFilm(null); setName(""); setNote(""); }}>Start fresh</button>
+          <button type="button" aria-label="Hide" style={{ ...btn(), padding: "2px 8px", fontSize: 12 }} onClick={() => setResumed(null)}>✕</button>
+        </div>
+      )}
 
       {!ytId ? (
         <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
@@ -294,50 +418,77 @@ function ClipMaker({ films, initialFilm, onAdd }: {
         </div>
       ) : (
         <>
-          <YouTubePlayer key={ytId} ref={player} videoId={ytId} onError={setPlayErr} />
+          {/* The stage: what goes full screen. The player stays mounted either way. */}
+          <div ref={stage} style={full ? {
+            position: "fixed", inset: 0, zIndex: 10000, background: "#000", display: "flex", flexDirection: "column",
+            paddingBottom: "env(safe-area-inset-bottom)",
+          } : {}}>
+            <div style={full ? { position: "relative", flex: 1, minHeight: 0 } : { position: "relative" }}>
+              <YouTubePlayer key={ytId} ref={player} videoId={ytId} start={openAt} fill={full} onError={setPlayErr} />
+              <span style={{ position: "absolute", top: 8, left: 8, fontSize: 13, fontWeight: 700, color: "#fff", background: "rgba(0,0,0,0.6)", padding: "3px 10px", borderRadius: 999, pointerEvents: "none" }}>
+                Now {clock(nowT)}
+              </span>
+              <button type="button" onClick={toggleFull}
+                style={{ position: "absolute", top: 8, right: 8, fontSize: 12, fontWeight: 600, padding: "5px 10px", borderRadius: 8, border: "1px solid #555", background: "rgba(0,0,0,0.6)", color: "#fff", cursor: "pointer", fontFamily: "inherit" }}>
+                {full ? "✕ Exit full screen" : "⛶ Full screen"}
+              </button>
+            </div>
+            {full && (
+              <div style={{ background: "rgba(20,20,20,0.97)", borderTop: "1px solid #333", padding: "8px 10px", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                {markers}
+                <input value={name} onChange={e => setName(e.target.value)} maxLength={80} placeholder="Clip name"
+                  onKeyDown={e => { if (e.key === "Enter") add(); }}
+                  style={{ ...field, flex: "1 1 140px", background: "#111", color: "#fff", borderColor: "#555" }} />
+                <button type="button" disabled={!ok || busy} style={btn("main", !ok || busy)} onClick={add}>{busy ? "Adding…" : "+ Add"}</button>
+                {(problem || msg) && <span style={{ fontSize: 12.5, fontWeight: 600, color: problem ? "#ff8a80" : "#6fdc8c", flexBasis: "100%" }}>{problem ?? `✓ ${msg}`}</span>}
+              </div>
+            )}
+          </div>
           {playErr && <div style={{ fontSize: 12, color: "#c0392b", marginTop: 4 }}>{playErr}</div>}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8, marginTop: 8 }}>
-            {(["s", "e"] as const).map(w => {
-              const v = w === "s" ? start : end;
-              return (
-                <div key={w} style={{ display: "flex", alignItems: "center", gap: 6, padding: 8, borderRadius: 10, background: "var(--surface2)" }}>
-                  <button type="button" style={btn(v != null ? "ok" : "main")} onClick={() => (w === "s" ? setStart : setEnd)(now())}>
-                    {w === "s" ? "Start here" : "End here"}
-                  </button>
-                  <span style={{ fontSize: 15, fontWeight: 700, minWidth: 48, textAlign: "center" }}>{v != null ? clock(v) : "–:––"}</span>
-                  <button type="button" style={btn("plain", v == null)} disabled={v == null} onClick={() => nudge(w, -2)}>−2s</button>
-                  <button type="button" style={btn("plain", v == null)} disabled={v == null} onClick={() => nudge(w, 2)}>+2s</button>
-                </div>
-              );
-            })}
-          </div>
-          {problem && <div style={{ fontSize: 12, color: "#c0392b", marginTop: 6 }}>{problem}</div>}
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-            <input value={name} onChange={e => setName(e.target.value)} maxLength={80} placeholder="Clip name: 1-3-1 press break" style={{ ...field, flex: "1 1 180px" }} />
-            <input value={note} onChange={e => setNote(e.target.value)} maxLength={200} placeholder="Note for players (optional): watch the weak-side wing" style={{ ...field, flex: "2 1 240px" }} />
-          </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
-            <button type="button" disabled={start == null || end == null || end <= start} style={btn("plain", start == null || end == null || end <= start)}
-              onClick={() => { if (start != null && end != null && ytId) player.current?.load(ytId, start, end); }}>▶ Check the clip</button>
-            <button type="button" disabled={!ok || busy} style={btn("main", !ok || busy)} onClick={async () => {
-              if (!ok || !ytId) return;
-              setBusy(true);
-              const added = await onAdd({ youtube_id: ytId, start_seconds: start!, end_seconds: end!, title: name, note: note.trim() || null, source_video_id: film?.videoId ?? null });
-              setBusy(false);
-              if (added) {
-                setMsg(`Added "${name.trim()}".`); setName(""); setNote(""); setStart(end); setEnd(null);
-                player.current?.load(ytId, end!);
-                setTimeout(() => setMsg(null), 2500);
-              }
-            }}>{busy ? "Adding…" : "+ Add to playlist"}</button>
-            {msg && <span style={{ fontSize: 12.5, color: "#2f9e5a", fontWeight: 600 }}>✓ {msg}</span>}
-          </div>
-          <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 6 }}>
-            Play the film, tap Start here when the clip begins and End here when it's over. After you add one, the next clip starts where that one ended.
-          </div>
+          {!full && (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8, marginTop: 8 }}>{markers}</div>
+              {problem && <div style={{ fontSize: 12, color: "#c0392b", marginTop: 6 }}>{problem}</div>}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                <input value={name} onChange={e => setName(e.target.value)} maxLength={80} placeholder="Clip name: 1-3-1 press break" style={{ ...field, flex: "1 1 180px" }} />
+                <input value={note} onChange={e => setNote(e.target.value)} maxLength={200} placeholder="Note for players (optional): watch the weak-side wing" style={{ ...field, flex: "2 1 240px" }} />
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
+                <button type="button" disabled={start == null || end == null || end <= start} style={btn("plain", start == null || end == null || end <= start)}
+                  onClick={() => { if (start != null && end != null && ytId) player.current?.load(ytId, start, end); }}>▶ Check the clip</button>
+                <button type="button" disabled={!ok || busy} style={btn("main", !ok || busy)} onClick={add}>{busy ? "Adding…" : "+ Add to playlist"}</button>
+                {msg && <span style={{ fontSize: 12.5, color: "#2f9e5a", fontWeight: 600 }}>✓ {msg}</span>}
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 6 }}>
+                Play the film, tap Start here when the clip begins and End here when it's over, or tap a time and type it (12:34). After you add one, the next clip starts where that one ended. Leave and come back, and it picks up where you were (on this device).
+              </div>
+            </>
+          )}
         </>
       )}
     </div>
+  );
+}
+
+/** The clip's start or end time: tap it and type ("12:34", "1:02:03" or "754" seconds). */
+function TimeBox({ value, onSet, dark = false }: { value: number | null; onSet: (seconds: number) => void; dark?: boolean }) {
+  const [text, setText] = useState(value != null ? clock(value) : "");
+  const [bad, setBad] = useState(false);
+  useEffect(() => { setText(value != null ? clock(value) : ""); setBad(false); }, [value]);
+  const commit = () => {
+    const sec = parseClock(text);
+    if (sec == null) { setText(value != null ? clock(value) : ""); setBad(false); return; }
+    if (Number.isNaN(sec)) { setBad(true); return; }
+    setBad(false);
+    if (sec !== value) onSet(sec);
+  };
+  return (
+    <input value={text} onChange={e => { setText(e.target.value); setBad(false); }} onBlur={commit}
+      onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+      onFocus={e => e.target.select()} placeholder="–:––" inputMode="numeric" aria-label="Type a time, like 12:34"
+      title="Tap and type a time, like 12:34"
+      style={{ width: 72, fontSize: 15, fontWeight: 700, textAlign: "center", padding: "5px 4px", borderRadius: 8, fontFamily: "inherit",
+        border: `1px solid ${bad ? "#c0392b" : dark ? "#555" : "var(--border)"}`, background: dark ? "#111" : "var(--surface)", color: dark ? "#fff" : "var(--text)" }} />
   );
 }
 
