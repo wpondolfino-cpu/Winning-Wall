@@ -226,8 +226,10 @@ function PlaylistEditor({ playlist, films, initialFilm, resume, teams, teamName,
   );
 }
 
-export function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError, handle }: {
+export function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError, handle, onPlay }: {
   clip: FilmClip; index: number; last: boolean;
+  /** Tap the clip (or ▶) to watch it in a popup. */
+  onPlay?: () => void;
   /** A drag handle shown before the number (computers: drag to reorder). */
   handle?: React.ReactNode;
   onMove: (d: -1 | 1) => void; onSaved: (patch: Partial<FilmClip>) => void; onDelete: () => void; onError: (e: string) => void;
@@ -241,7 +243,11 @@ export function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError,
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
         {handle}
         <span style={{ width: 20, color: "var(--muted)", fontSize: 12.5 }}>{index + 1}</span>
-        <span style={{ flex: 1, minWidth: 0 }}>
+        {onPlay && (
+          <button type="button" aria-label={`Play "${clip.title}"`} title="Play this clip" onClick={onPlay}
+            style={{ width: 28, height: 28, borderRadius: 999, border: "none", background: "var(--royal)", color: "#fff", fontSize: 11, cursor: "pointer", flexShrink: 0, fontFamily: "inherit" }}>▶</button>
+        )}
+        <span style={{ flex: 1, minWidth: 0, cursor: onPlay ? "pointer" : "default" }} onClick={onPlay}>
           <span style={{ display: "block", fontSize: 13.5, fontWeight: 600 }}>{clip.title}</span>
           <span style={{ display: "block", fontSize: 11.5, color: "var(--muted)" }}>
             {clock(clip.start_seconds)}–{clock(clip.end_seconds)} · {clock(clip.end_seconds - clip.start_seconds)}{clip.note ? ` · ${clip.note}` : ""}

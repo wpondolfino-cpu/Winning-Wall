@@ -14,6 +14,7 @@ import { filmTotalsByPlayer, type FilmWatchRow } from "../../lib/filmShare";
 import { formatDuration, formatWhen } from "../../lib/playViewTime";
 import { ClipRow } from "./ClipsManager";
 import PlaylistPlayer from "./PlaylistPlayer";
+import ClipPopup from "./ClipPopup";
 
 const btn = (main = false): React.CSSProperties => ({
   fontSize: 12.5, fontWeight: 600, padding: "5px 11px", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
@@ -91,6 +92,8 @@ function PlaylistDetail({ playlist, clips, onClips, onRenamed, onDeleted }: {
 }) {
   const [title, setTitle] = useState(playlist.title);
   const [watching, setWatching] = useState(false);
+  // The clip playing in the popup (index), if any.
+  const [popup, setPopup] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
   const [watch, setWatch] = useState<PlaylistWatchRow[]>([]);
@@ -166,7 +169,7 @@ function PlaylistDetail({ playlist, clips, onClips, onRenamed, onDeleted }: {
             onDragEnd={endDrag}
             style={{ opacity: dragId === c.id ? 0.4 : 1,
               boxShadow: overAt === i && dragId ? "inset 0 2px 0 var(--royal)" : overAt === i + 1 && i === clips.length - 1 && dragId ? "inset 0 -2px 0 var(--royal)" : "none" }}>
-          <ClipRow clip={c} index={i} last={i === clips.length - 1}
+          <ClipRow clip={c} index={i} last={i === clips.length - 1} onPlay={() => setPopup(i)}
             handle={canDrag ? (
               <span title="Drag to move" aria-hidden="true" onMouseDown={() => setArmed(c.id)} onMouseUp={() => setArmed(null)}
                 style={{ cursor: "grab", color: "var(--muted)", fontSize: 15, padding: "0 2px", userSelect: "none" }}>⠿</span>
@@ -180,6 +183,7 @@ function PlaylistDetail({ playlist, clips, onClips, onRenamed, onDeleted }: {
           </div>
         ))}
       </div>
+      {popup != null && <ClipPopup clips={clips} index={popup} onIndex={setPopup} onClose={() => setPopup(null)} />}
       <div style={{ fontSize: 12.5 }}>
         <b>Who's watched · {watched.length}</b>
         {watched.length === 0
