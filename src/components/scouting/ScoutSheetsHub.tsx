@@ -165,10 +165,11 @@ export default function ScoutSheetsHub(props: Props) {
   }
 
   /** Watch & scout for a team: finds (or makes, for our next game) its scout sheet. */
-  async function startWatch(team: string, opts: { filmUrl?: string | null; teams?: string[]; from?: string | null } = {}) {
+  async function startWatch(team: string, opts: { filmUrl?: string | null; teams?: string[]; from?: string | null; sheetId?: string | null } = {}) {
     setWatchBusy(true); setError(null);
     try {
-      const r = await resolveScoutSheet(team);
+      // A specific sheet (🎬 Film on a sheet, or in "in progress"), else the one for our next game.
+      const r = opts.sheetId && activeOpponent ? { sheetId: opts.sheetId, opponentId: activeOpponent.id } : await resolveScoutSheet(team);
       setWatchFrom(opts.from ?? null);
       setOpenSheetId(null);
       setWatch({ team, sheetId: r?.sheetId ?? null, filmUrl: opts.filmUrl ?? null, teams: opts.teams });
@@ -362,7 +363,7 @@ export default function ScoutSheetsHub(props: Props) {
 
   if (openSheetId) {
     return <ScoutSheetBuilder scoutSheetId={openSheetId} canManage={canManage}
-      onWatchAndScout={canManage ? (name => startWatch(activeOpponent?.name ?? name, { from: openSheetId })) : undefined}
+      onWatchAndScout={canManage ? (name => startWatch(activeOpponent?.name ?? name, { from: openSheetId, sheetId: openSheetId })) : undefined}
       onClose={() => { setOpenSheetId(null); if (activeOpponent) openOpponent(activeOpponent, { keepTeam: true }); }} />;
   }
 
@@ -372,7 +373,11 @@ export default function ScoutSheetsHub(props: Props) {
     // games had teams); set its team on the schedule to file it properly.
     const onTeam = (rid: string | null | undefined) => teamFilter === "all" || !rid || rid === teamFilter;
     const teamGames = oppGames.filter(g => onTeam(g.roster_id));
-    const lastGames = teamGames.slice(0, 5);
+    // Played = in the past or has a final score; the rest are coming up.
+    const todayIso = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
+    const played = (g: OpponentGame) => (g.final_score_us != null && g.final_score_them != null) || (!!g.game_date && g.game_date < todayIso);
+    const lastGames = teamGames.filter(played).slice(0, 5);
+    const upcomingGames = teamGames.filter(g => !played(g)).sort((a, b) => (a.game_date ?? "").localeCompare(b.game_date ?? ""));
     const teamSheets = allSheets.filter((s: any) => onTeam((Array.isArray(s.games) ? s.games[0] : s.games)?.roster_id));
     const mostRecentSheet = teamSheets[0];
     // Chips only for teams that have actually played this opponent.
@@ -423,6 +428,64 @@ export default function ScoutSheetsHub(props: Props) {
           </div>
         )}
 
+        {(() => {
+          // Scout sheets in progress: sheets for games coming up, and sheets not
+          // tied to a game -- right under the team, so a draft isn't missed.
+          // Players only see published ones (the database decides).
+          const loose = allSheets.filter((s: any) => !s.game_id);
+          const statusOf = (id: string) => allSheets.find((s: any) => s.id === id)?.status ?? "draft";
+          const rows = [
+            ...upcomingGames.filter(g => g.scout_sheet || (canManage && g.uses_scout_sheet)).map(g => ({
+              key: g.id, sheetId: g.scout_sheet?.id ?? null, gameId: g.id,
+              title: `${g.roster_id ? (teamById.get(g.roster_id)?.name ?? "Us") + " vs " : ""}${activeOpponent.name}${g.game_date ? ` · ${new Date(g.game_date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}` : ""}`,
+              status: g.scout_sheet ? statusOf(g.scout_sheet.id) : null,
+            })),
+            ...loose.map((s: any) => ({ key: s.id, sheetId: s.id as string, gameId: null as string | null, title: "Scouting sheet · not tied to a game yet", status: s.status ?? "draft" })),
+          ];
+          if (!rows.length && !canManage) return null;
+          const btnMain: React.CSSProperties = { background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "7px 14px", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" };
+          const btnPlain: React.CSSProperties = { background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 8, padding: "7px 12px", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" };
+          return (
+            <div style={{ border: "1.5px solid var(--royal)", background: "var(--surface2)", borderRadius: 12, padding: "12px 14px", marginBottom: 18 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--royal-light)", letterSpacing: 0.4, textTransform: "uppercase", marginBottom: 8 }}>
+                📝 {canManage ? "Scout sheets in progress" : "Scout for the next game"}
+              </div>
+              {rows.length === 0 && <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>Nothing in progress for {activeOpponent.name}.</div>}
+              {rows.map((r, k) => (
+                <div key={r.key} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 0", borderTop: k ? "1px solid var(--border)" : "none" }}>
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <div style={{ fontSize: 15, fontWeight: 700 }}>{r.title}</div>
+                    <div style={{ fontSize: 12.5, marginTop: 2 }}>
+                      {r.status === "published"
+                        ? <span style={{ background: "rgba(47,158,90,0.14)", color: "#2f9e5a", borderRadius: 6, padding: "1px 7px", fontWeight: 600 }}>✓ Published</span>
+                        : r.status
+                          ? <span style={{ background: "rgba(214,158,46,0.16)", color: "#a06b00", borderRadius: 6, padding: "1px 7px", fontWeight: 600 }}>Draft · players can't see it</span>
+                          : <span style={{ color: "var(--muted)" }}>No scout sheet yet</span>}
+                    </div>
+                  </div>
+                  {r.sheetId ? (
+                    <>
+                      <button type="button" onClick={() => setOpenSheetId(r.sheetId!)} style={btnMain}>{canManage ? "Open sheet" : "View scout"}</button>
+                      {canManage && <button type="button" onClick={() => startWatch(activeOpponent.name, { sheetId: r.sheetId })} style={btnPlain}>🎬 Film</button>}
+                      {canManage && (
+                        <button type="button" title="Delete this scout sheet" onClick={() => handleDeleteSheet(r.sheetId!, r.gameId ? r.title : "the not-on-our-schedule sheet")}
+                          style={{ background: "none", border: "1px solid var(--border)", color: "var(--muted)", borderRadius: 6, padding: "3px 7px", fontSize: 11, cursor: "pointer" }}>✕</button>
+                      )}
+                    </>
+                  ) : canManage && r.gameId ? (
+                    <button type="button" onClick={() => openForGame(r.gameId!)} style={btnMain}>Start scout sheet</button>
+                  ) : null}
+                </div>
+              ))}
+              {canManage && loose.length === 0 && (
+                <button type="button" onClick={startLooseSheet} style={{ background: "none", border: "none", color: "var(--royal-light)", cursor: "pointer", fontSize: 12, padding: 0, marginTop: 4 }}>
+                  Scouting them without a game on our schedule? Start a sheet →
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
         {canManage && (
           <div style={{ display: "flex", gap: 8, marginBottom: 20, alignItems: "center" }}>
             <input type="date" value={newGameDate} onChange={e => setNewGameDate(e.target.value)} style={{ ...inputStyle, flex: 1 }} />
@@ -432,36 +495,6 @@ export default function ScoutSheetsHub(props: Props) {
             )}
           </div>
         )}
-
-        {(() => {
-          // Sheets with no game: scouting them before (or without) playing them.
-          const loose = allSheets.filter((s: any) => !s.game_id);
-          if (!loose.length && !canManage) return null;
-          return (
-            <div style={{ marginBottom: 18 }}>
-              {loose.length > 0 && <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>Not on our schedule</div>}
-              {loose.map((s: any) => (
-                <div key={s.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderTop: "1px solid var(--border)" }}>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>Scouting sheet</div>
-                    <div style={{ fontSize: 11, color: "var(--muted)" }}>Not tied to a game yet · {s.status ?? "draft"}. If we play them, it moves to that game.</div>
-                  </div>
-                  <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <button type="button" onClick={() => setOpenSheetId(s.id)} style={{ background: "none", border: "none", color: "var(--royal-light)", cursor: "pointer", fontSize: 12 }}>View scout sheet →</button>
-                    {canManage && (
-                      <button type="button" title="Delete this scout sheet" onClick={() => handleDeleteSheet(s.id, "the not-on-our-schedule sheet")} style={{ background: "none", border: "1px solid var(--border)", color: "var(--muted)", borderRadius: 6, padding: "3px 7px", fontSize: 11, cursor: "pointer" }}>✕</button>
-                    )}
-                  </span>
-                </div>
-              ))}
-              {canManage && loose.length === 0 && (
-                <button type="button" onClick={startLooseSheet} style={{ background: "none", border: "none", color: "var(--royal-light)", cursor: "pointer", fontSize: 12, padding: 0 }}>
-                  Scouting them without a game on our schedule? Start a sheet →
-                </button>
-              )}
-            </div>
-          );
-        })()}
 
         <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>Last 5 games{filterName ? ` — ${filterName}` : ""}</div>
         {lastGames.length === 0 && <div style={{ fontSize: 12, color: "var(--muted)", padding: "8px 0" }}>No games against them yet.</div>}
