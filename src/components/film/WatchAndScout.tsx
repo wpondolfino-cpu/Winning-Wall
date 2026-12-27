@@ -74,6 +74,8 @@ export default function WatchAndScout({ target, onClose, onSwitchTeam, onStartSh
   const [isPlaying, setIsPlaying] = useState(false);
   const clipBar = useRef<ClipBarHandle>(null);
   const clipState = useRef<ClipBarState | null>(resume?.clip ?? null);
+  // The clip bar made a set / linked a clip: refresh the scout panel.
+  const [sheetVersion, setSheetVersion] = useState(0);
   const [full, setFull] = useState(false);
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 760);
   const [nowT, setNowT] = useState(0);
@@ -285,7 +287,8 @@ export default function WatchAndScout({ target, onClose, onSwitchTeam, onStartSh
               {showClips && (
                 <ClipBar key={`${teamKey(target.team)}|${ytId}`} ref={clipBar} team={target.team} ytId={ytId}
                   sourceVideoId={currentFilm?.id ?? null} player={player} dark
-                  initial={clipState.current} onState={st => { clipState.current = st; }} />
+                  initial={clipState.current} onState={st => { clipState.current = st; }}
+                  sheetId={target.sheetId} onSheetChanged={() => setSheetVersion(v => v + 1)} />
               )}
             </>
           ) : (
@@ -323,7 +326,7 @@ export default function WatchAndScout({ target, onClose, onSwitchTeam, onStartSh
             </div>
             <div ref={panel} style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
               {target.sheetId ? (
-                <ScoutSheetBuilder key={target.sheetId} scoutSheetId={target.sheetId} canManage embedded onClose={onClose} />
+                <ScoutSheetBuilder key={target.sheetId} scoutSheetId={target.sheetId} canManage embedded onClose={onClose} reloadSignal={sheetVersion} />
               ) : (
                 <div style={{ padding: 14, fontSize: 13 }}>
                   <div style={{ marginBottom: 10 }}>{target.team} doesn't have a scout sheet yet.</div>

@@ -573,6 +573,8 @@ export interface ScoutOffenseSet {
   plan_to_defend: string | null;
   video_url: string | null;
   play_id: string | null;
+  /** Clips linked to this set (SQL 249). */
+  linked_clip_ids?: string[];
   sort_order: number;
   created_at: string;
 }
@@ -607,6 +609,8 @@ export interface ScoutSpecial {
   id: string;
   scout_sheet_id: string;
   kind: "blob" | "slob";
+  /** Clips linked to this BLOB / SLOB (SQL 249). */
+  linked_clip_ids?: string[];
   call_name: string;
   description: string | null;
   plan_to_defend: string | null;

@@ -105,16 +105,32 @@ export async function getClips(playlistId: string): Promise<FilmClip[]> {
   return ((data ?? []) as any[]).map(c => ({ ...c, start_seconds: Number(c.start_seconds), end_seconds: Number(c.end_seconds) }));
 }
 
-export async function addClip(playlistId: string, clip: { youtube_id: string; start_seconds: number; end_seconds: number; title: string; note?: string | null; source_video_id?: string | null }, sortOrder: number): Promise<Result> {
+export async function addClip(playlistId: string, clip: { youtube_id: string; start_seconds: number; end_seconds: number; title: string; note?: string | null; source_video_id?: string | null }, sortOrder: number): Promise<Result & { id?: string }> {
   const { data: { session } } = await supabase.auth.getSession();
-  const { error } = await supabase.from("film_clips").insert({
+  const { data: made, error } = await supabase.from("film_clips").insert({
     playlist_id: playlistId, youtube_id: clip.youtube_id,
     start_seconds: Math.round(clip.start_seconds * 10) / 10, end_seconds: Math.round(clip.end_seconds * 10) / 10,
     title: clip.title.trim(), note: clip.note?.trim() || null, source_video_id: clip.source_video_id ?? null,
     sort_order: sortOrder, created_by: session?.user?.id ?? null,
-  });
+  }).select("id").single();
   if (!error) await supabase.from("film_playlists").update({ updated_at: new Date().toISOString() }).eq("id", playlistId);
-  return { error: msg(error) };
+  return { error: msg(error), id: (made as { id: string } | null)?.id };
+}
+
+/** Clips by id (in that order), for a scout set's linked clips. Clips you can't see, or deleted ones, are left out. */
+export async function getClipsByIds(ids: string[]): Promise<FilmClip[]> {
+  if (!ids.length) return [];
+  const { data, error } = await supabase.from("film_clips").select("*").in("id", ids);
+  if (error) return [];
+  const byId = new Map(((data ?? []) as any[]).map(c => [c.id, { ...c, start_seconds: Number(c.start_seconds), end_seconds: Number(c.end_seconds) } as FilmClip]));
+  return ids.map(id => byId.get(id)).filter(Boolean) as FilmClip[];
+}
+
+/** Every clip in a team's playlists, with its playlist's name (the Link clips picker). */
+export async function getTeamClips(team: string, opponentId?: string | null): Promise<(FilmClip & { playlist_title: string })[]> {
+  const lists = playlistsOfTeam(await getPlaylists(), team, opponentId);
+  const all = await Promise.all(lists.map(async p => (await getClips(p.id)).map(c => ({ ...c, playlist_title: p.title }))));
+  return all.flat();
 }
 
 export async function updateClip(id: string, patch: Partial<Pick<FilmClip, "title" | "note" | "start_seconds" | "end_seconds">>): Promise<Result> {

@@ -1,6 +1,6 @@
 // src/components/scouting/CallEntryCard.tsx
 import RichTextEditor from "../shared/RichTextEditor";
-import VideoUrlNote from "../shared/VideoUrlNote";
+import LinkedClips from "../film/LinkedClips";
 import { Play } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 
@@ -11,6 +11,8 @@ export interface CallEntryLike {
   plan_to_defend: string | null;
   video_url: string | null;
   play_id: string | null;
+  /** Clips linked to it (SQL 249); replaces the old YouTube link box. */
+  linked_clip_ids?: string[];
 }
 
 interface Props {
@@ -19,9 +21,12 @@ interface Props {
   canManage: boolean;
   onPatch: (id: string, patch: Partial<CallEntryLike>) => void;
   onRemove: (id: string) => void;
+  /** The team being scouted, for 🎬 Link clips. */
+  team?: string;
+  opponentId?: string | null;
 }
 
-export default function CallEntryCard({ entry, myPlays, canManage, onPatch, onRemove }: Props) {
+export default function CallEntryCard({ entry, myPlays, canManage, onPatch, onRemove, team = "", opponentId = null }: Props) {
   return (
     <div style={{ background: "var(--surface2)", borderRadius: 10, padding: 12, marginBottom: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -39,9 +44,8 @@ export default function CallEntryCard({ entry, myPlays, canManage, onPatch, onRe
       <RichTextEditor value={entry.plan_to_defend ?? ""} onChange={v => onPatch(entry.id, { plan_to_defend: v })} disabled={!canManage} placeholder="How we're guarding it…" />
 
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-        {canManage ? (
-          <input value={entry.video_url ?? ""} onChange={e => onPatch(entry.id, { video_url: e.target.value })} placeholder="YouTube link" style={{ ...inputStyle, flex: 1, fontSize: 12 }} />
-        ) : entry.video_url ? <a href={entry.video_url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--royal-light)" }}>▶ Video</a> : null}
+        <LinkedClips setName={entry.call_name} team={team} opponentId={opponentId} ids={entry.linked_clip_ids ?? []} canManage={canManage}
+          onChange={ids => onPatch(entry.id, { linked_clip_ids: ids })} />
         {canManage ? (
           <select value={entry.play_id ?? ""} onChange={e => onPatch(entry.id, { play_id: e.target.value || null })} style={{ ...inputStyle, flex: 1, fontSize: 12 }}>
             <option value="">— Link a play design —</option>
@@ -49,7 +53,14 @@ export default function CallEntryCard({ entry, myPlays, canManage, onPatch, onRe
           </select>
         ) : entry.play_id ? <span style={{ fontSize: 12, color: "var(--royal-light)" }}>🏀 {myPlays.find(pl => pl.id === entry.play_id)?.title ?? "Play linked"}</span> : null}
       </div>
-      {canManage && <VideoUrlNote url={entry.video_url} />}
+      {/* A YouTube link pasted before Link clips existed: still works until removed. */}
+      {entry.video_url && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12 }}>
+          <a href={entry.video_url} target="_blank" rel="noreferrer" style={{ color: "var(--royal-light)" }}>▶ Old video link</a>
+          {canManage && <button type="button" onClick={() => onPatch(entry.id, { video_url: null })} aria-label="Remove the old video link"
+            style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 12 }}>✕</button>}
+        </div>
+      )}
     </div>
   );
 }

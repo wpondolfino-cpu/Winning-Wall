@@ -38,11 +38,13 @@ interface Props {
    * time from a menu (with Prev / Next) instead of the row of tabs.
    */
   embedded?: boolean;
+  /** Bump it to reload the sheet (Watch & scout: a set was made from the clip bar). */
+  reloadSignal?: number;
 }
 
 const MARKER_ICON: Record<ScoutMarker, string> = { star: "⭐", dart: "🎯", turtle: "🐢" };
 
-export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, onWatchAndScout, embedded = false }: Props) {
+export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, onWatchAndScout, embedded = false, reloadSignal = 0 }: Props) {
   // While this screen is open, the header ? opens its help.
   useHelpTopic("scoutsheet");
   const [sheet, setSheet] = useState<ScoutSheet | null>(null);
@@ -110,6 +112,7 @@ export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, on
   }, [scoutSheetId, canManage]);
 
   useEffect(() => { load().catch(console.error); }, [load]);
+  useEffect(() => { if (reloadSignal) load().catch(console.error); }, [reloadSignal]);
 
   // Reloaded whenever the player leaves the Quiz tab, so the button shows
   // their score straight after they finish.
@@ -664,7 +667,7 @@ function joinHeight(ft: string, inch: string): string {
             </div>
 
             {offenseSets.map(set => (
-              <CallEntryCard key={set.id} entry={set} myPlays={myPlays} canManage={canManage}
+              <CallEntryCard key={set.id} entry={set} myPlays={myPlays} canManage={canManage} team={opponentName} opponentId={sheet.opponent_id}
                 onPatch={(id, patch) => patchSet(id, patch as any)} onRemove={removeSet} />
             ))}
             {offenseSets.length === 0 && <div style={{ color: "var(--muted)", fontSize: 13, padding: 12 }}>No sets added yet.</div>}
@@ -699,7 +702,7 @@ function joinHeight(ft: string, inch: string): string {
                   {canManage && <button type="button" onClick={() => addSpecialEntry(kind)} style={{ background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>+ Add {kind === "blob" ? "BLOB" : "SLOB"}</button>}
                 </div>
                 {specials.filter(s => s.kind === kind).map(entry => (
-                  <CallEntryCard key={entry.id} entry={entry} myPlays={myPlays} canManage={canManage}
+                  <CallEntryCard key={entry.id} entry={entry} myPlays={myPlays} canManage={canManage} team={opponentName} opponentId={sheet.opponent_id}
                     onPatch={(id, patch) => patchSpecialEntry(id, patch as any)} onRemove={removeSpecialEntry} />
                 ))}
                 {specials.filter(s => s.kind === kind).length === 0 && <div style={{ color: "var(--muted)", fontSize: 13, padding: 12 }}>No {kind === "blob" ? "BLOBs" : "SLOBs"} added yet.</div>}
