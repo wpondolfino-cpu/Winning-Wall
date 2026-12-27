@@ -58,6 +58,7 @@ export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, on
   // Offense set / Special changes waiting to save (saveSoon, below).
   const setTimers = useRef<Record<string, number>>({});
   const setPending = useRef<Record<string, Record<string, unknown>>>({});
+  const setInFlight = useRef<Record<string, Record<string, unknown>>>({});
   const [myPlays, setMyPlays] = useState<Play[]>([]);
   const [primaryData, setPrimaryData] = useState<DefenseSectionData>(emptyDefenseData);
   const [secondaryData, setSecondaryData] = useState<DefenseSectionData>(emptyDefenseData);
@@ -91,8 +92,8 @@ export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, on
     setPlayers(p);
     setRoster(r);
     // Keep anything typed but not saved yet (see saveSoon) when the sheet reloads.
-    setOffenseSets(sets.map(x => ({ ...x, ...(setPending.current[`set:${x.id}`] ?? {}) })));
-    setSpecials(specialsData.map(x => ({ ...x, ...(setPending.current[`special:${x.id}`] ?? {}) })));
+    setOffenseSets(sets.map(x => ({ ...x, ...(setInFlight.current[`set:${x.id}`] ?? {}), ...(setPending.current[`set:${x.id}`] ?? {}) })));
+    setSpecials(specialsData.map(x => ({ ...x, ...(setInFlight.current[`special:${x.id}`] ?? {}), ...(setPending.current[`special:${x.id}`] ?? {}) })));
     setMyPlays(plays);
     const bySlot: Record<string, any> = {};
     defense.forEach(d => { bySlot[d.slot] = d.data; });
@@ -200,12 +201,23 @@ function joinHeight(ft: string, inch: string): string {
     setPlayerDraft(d => ({ ...d, [id]: { ...(d[id] ?? {}), ...patch } }));
     if (typingTimers.current[id]) window.clearTimeout(typingTimers.current[id]);
     typingTimers.current[id] = window.setTimeout(async () => {
-      const pending = { ...(playerDraftRef.current[id] ?? {}) };
-      await track(updateScoutPlayer(id, pending as any));
-      // Drop the draft only after the write lands, so the field never
-      // flickers back to the old value in between.
-      setPlayerDraft(d => { const next = { ...d }; delete next[id]; return next; });
-      load();
+      const pending = { ...(playerDraftRef.current[id] ?? {}) } as Record<string, unknown>;
+      try { await track(updateScoutPlayer(id, pending as any)); } catch { return; /* "Couldn't save" shows; the draft stays */ }
+      // The saved values become the player's own...
+      setPlayers(ps => ps.map(p => p.id === id ? { ...p, ...pending } as ScoutPlayer : p));
+      // ...and only the parts of the draft that were saved are dropped. Anything
+      // typed while the save was on its way stays (it used to be thrown away,
+      // and the box jumped back -- words disappeared). No reload: that could
+      // bring back the older text too.
+      setPlayerDraft(d => {
+        const cur = d[id] as Record<string, unknown> | undefined;
+        if (!cur) return d;
+        const rest: Record<string, unknown> = { ...cur };
+        for (const k of Object.keys(pending)) if (rest[k] === pending[k]) delete rest[k];
+        const next = { ...d };
+        if (Object.keys(rest).length) next[id] = rest as Partial<ScoutPlayer>; else delete next[id];
+        return next;
+      });
     }, 600);
   }
 
@@ -257,7 +269,12 @@ function joinHeight(ft: string, inch: string): string {
     setTimers.current[key] = window.setTimeout(() => {
       const pending = setPending.current[key];
       delete setPending.current[key]; delete setTimers.current[key];
-      if (pending) track(write(id, pending)).catch(() => { /* shown as "Couldn't save" */ });
+      if (!pending) return;
+      // While it's on its way, a reload still shows it (see load()).
+      setInFlight.current[key] = { ...(setInFlight.current[key] ?? {}), ...pending };
+      track(write(id, pending))
+        .then(() => { if (setInFlight.current[key] && Object.keys(pending).every(k => setInFlight.current[key][k] === pending[k])) delete setInFlight.current[key]; })
+        .catch(() => { /* shown as "Couldn't save" */ });
     }, 600);
   }
   function patchSet(id: string, patch: Partial<ScoutOffenseSet>) {
