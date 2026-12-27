@@ -9,8 +9,9 @@ import {
 } from "../../lib/family";
 import { staffFamilyWaiting } from "../../lib/familyHub";
 import { FamilyChecklistAdmin, FamilyMessagesAdmin, FamilySignupsAdmin, FamilyTeamSettings } from "./FamilyAdminTabs";
+import CalendarLinks from "./CalendarLinks";
 
-type Sub = "families" | "signups" | "checklist" | "messages" | "settings";
+type Sub = "families" | "signups" | "checklist" | "messages" | "calendar" | "settings";
 
 interface Props {
   /** Called when the count of things waiting changes (for the tab badge). */
@@ -45,6 +46,7 @@ export default function FamiliesPanel({ onWaitingChange }: Props) {
     { key: "signups", label: "Sign-ups", n: counts.signups },
     { key: "checklist", label: "Checklist" },
     { key: "messages", label: "Messages", n: counts.messages },
+    { key: "calendar", label: "Calendar links" },
     { key: "settings", label: "Settings" },
   ];
   const nav = (
@@ -59,6 +61,7 @@ export default function FamiliesPanel({ onWaitingChange }: Props) {
   if (sub === "signups") return <>{nav}<FamilySignupsAdmin onPendingChange={n => report({ signups: n })} /></>;
   if (sub === "checklist") return <>{nav}<FamilyChecklistAdmin /></>;
   if (sub === "messages") return <>{nav}<FamilyMessagesAdmin onUnreadChange={n => report({ messages: n })} /></>;
+  if (sub === "calendar") return <>{nav}<CalendarLinks /></>;
   if (sub === "settings") return <>{nav}<FamilyTeamSettings /></>;
   return <>{nav}<FamiliesOverview onPendingChange={n => report({ parents: n })} /></>;
 }
