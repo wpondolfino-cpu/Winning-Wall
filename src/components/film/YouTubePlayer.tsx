@@ -42,6 +42,8 @@ interface Props {
   autoplay?: boolean;
   /** Fill the parent's height (full screen) instead of a 16:9 box. */
   fill?: boolean;
+  /** Hide YouTube's own full-screen button (when the page has its own that keeps its controls). */
+  noFullscreen?: boolean;
   /** Called whenever playing starts or stops. */
   onPlayingChange?: (playing: boolean) => void;
   /** Reached the end (or the clip's end second). */
@@ -59,7 +61,7 @@ const ERRORS: Record<number, string> = {
 };
 
 const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function YouTubePlayer(
-  { videoId, start, end, autoplay = false, fill = false, onPlayingChange, onEnded, onError }, ref,
+  { videoId, start, end, autoplay = false, fill = false, noFullscreen = false, onPlayingChange, onEnded, onError }, ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
   const player = useRef<any>(null);
@@ -77,7 +79,7 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function YouTubePla
         videoId,
         width: "100%", height: "100%",
         playerVars: {
-          playsinline: 1, rel: 0, modestbranding: 1, autoplay: autoplay ? 1 : 0,
+          playsinline: 1, rel: 0, modestbranding: 1, autoplay: autoplay ? 1 : 0, ...(noFullscreen ? { fs: 0 } : {}),
           ...(start != null ? { start: Math.floor(start) } : {}),
           ...(end != null ? { end: Math.ceil(end) } : {}),
         },
