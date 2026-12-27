@@ -53,6 +53,9 @@ export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, on
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
   const [offenseSets, setOffenseSets] = useState<ScoutOffenseSet[]>([]);
   const [specials, setSpecials] = useState<ScoutSpecial[]>([]);
+  // Offense set / Special changes waiting to save (saveSoon, below).
+  const setTimers = useRef<Record<string, number>>({});
+  const setPending = useRef<Record<string, Record<string, unknown>>>({});
   const [myPlays, setMyPlays] = useState<Play[]>([]);
   const [primaryData, setPrimaryData] = useState<DefenseSectionData>(emptyDefenseData);
   const [secondaryData, setSecondaryData] = useState<DefenseSectionData>(emptyDefenseData);
@@ -85,8 +88,9 @@ export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, on
     setSheet(s);
     setPlayers(p);
     setRoster(r);
-    setOffenseSets(sets);
-    setSpecials(specialsData);
+    // Keep anything typed but not saved yet (see saveSoon) when the sheet reloads.
+    setOffenseSets(sets.map(x => ({ ...x, ...(setPending.current[`set:${x.id}`] ?? {}) })));
+    setSpecials(specialsData.map(x => ({ ...x, ...(setPending.current[`special:${x.id}`] ?? {}) })));
     setMyPlays(plays);
     const bySlot: Record<string, any> = {};
     defense.forEach(d => { bySlot[d.slot] = d.data; });
@@ -240,9 +244,22 @@ function joinHeight(ft: string, inch: string): string {
     await createOffenseSet(scoutSheetId, "New set");
     load();
   }
-  async function patchSet(id: string, patch: Partial<ScoutOffenseSet>) {
-    await track(updateOffenseSet(id, patch as any));
-    load();
+  // Offense sets and Specials: show the change at once and save it a moment
+  // after you stop typing. (Saving + reloading the sheet on every key kept
+  // only the first letter of a set name or description.)
+  function saveSoon(key: string, id: string, patch: Record<string, unknown>, write: (id: string, p: any) => Promise<unknown>) {
+    setSaveState("saving");
+    setPending.current[key] = { ...(setPending.current[key] ?? {}), ...patch };
+    if (setTimers.current[key]) window.clearTimeout(setTimers.current[key]);
+    setTimers.current[key] = window.setTimeout(() => {
+      const pending = setPending.current[key];
+      delete setPending.current[key]; delete setTimers.current[key];
+      if (pending) track(write(id, pending)).catch(() => { /* shown as "Couldn't save" */ });
+    }, 600);
+  }
+  function patchSet(id: string, patch: Partial<ScoutOffenseSet>) {
+    setOffenseSets(list => list.map(x => x.id === id ? { ...x, ...patch } : x));
+    saveSoon(`set:${id}`, id, patch as Record<string, unknown>, updateOffenseSet);
   }
   async function removeSet(id: string) {
     await deleteOffenseSet(id);
@@ -253,9 +270,9 @@ function joinHeight(ft: string, inch: string): string {
     await createSpecial(scoutSheetId, kind, kind === "blob" ? "New BLOB" : "New SLOB");
     load();
   }
-  async function patchSpecialEntry(id: string, patch: Partial<ScoutSpecial>) {
-    await track(updateSpecial(id, patch as any));
-    load();
+  function patchSpecialEntry(id: string, patch: Partial<ScoutSpecial>) {
+    setSpecials(list => list.map(x => x.id === id ? { ...x, ...patch } : x));
+    saveSoon(`special:${id}`, id, patch as Record<string, unknown>, updateSpecial);
   }
   async function removeSpecialEntry(id: string) {
     await deleteSpecial(id);
