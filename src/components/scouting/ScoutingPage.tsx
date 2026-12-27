@@ -31,6 +31,8 @@ export default function ScoutingPage({ initialGameId }: Props) {
   const [looseSheet, setLooseSheet] = useState<{ sheetId: string; opponentId: string } | null>(null);
   // The film "✂ Make clips" was tapped on (Calendar), opened on the Clips tab.
   const [clipFilm, setClipFilm] = useState<ClipSource | null>(null);
+  // A Calendar film opened in Watch & scout (on the Scout Sheets tab).
+  const [watchFilm, setWatchFilm] = useState<{ url: string; teams: string[]; n: number } | null>(null);
 
   useEffect(() => { if (initialGameId) { setSheetGameId(initialGameId); setTab("sheets"); } }, [initialGameId]);
   useEffect(() => { try { localStorage.setItem(KEY, tab); } catch { /* fine */ } }, [tab]);
@@ -42,7 +44,7 @@ export default function ScoutingPage({ initialGameId }: Props) {
       <div role="tablist" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 16, paddingBottom: 12, borderBottom: "1px solid var(--border)" }}>
         {(["calendar", "sheets", "clips"] as Tab[]).map(t => (
           <button key={t} type="button" role="tab" aria-selected={tab === t}
-            onClick={() => { setTab(t); if (t === "sheets") { setSheetGameId(null); setLooseSheet(null); } if (t === "clips") setClipFilm(null); }}
+            onClick={() => { setTab(t); if (t === "sheets") { setSheetGameId(null); setLooseSheet(null); setWatchFilm(null); } if (t === "clips") setClipFilm(null); }}
             style={{
               fontSize: 13, fontWeight: 600, padding: "7px 16px", borderRadius: 999, cursor: "pointer", fontFamily: "inherit",
               background: tab === t ? "var(--royal)" : "var(--surface2)", color: tab === t ? "#fff" : "var(--text)",
@@ -56,11 +58,13 @@ export default function ScoutingPage({ initialGameId }: Props) {
         <ScoutingCalendar
           onOpenSheet={id => { setLooseSheet(null); setSheetGameId(id); setTab("sheets"); }}
           onOpenLooseSheet={t => { setSheetGameId(null); setLooseSheet(t); setTab("sheets"); }}
-          onMakeClips={f => { setClipFilm(f); setTab("clips"); }} />
+          onMakeClips={f => { setClipFilm(f); setTab("clips"); }}
+          onWatchAndScout={f => { setSheetGameId(null); setLooseSheet(null); setWatchFilm({ ...f, n: Date.now() }); setTab("sheets"); }} />
       )}
       {tab === "sheets" && (
         <ScoutSheetsHub canManage={true} initialGameId={sheetGameId} initialSheet={looseSheet}
-          key={sheetGameId ?? looseSheet?.sheetId ?? "list"} />
+          initialWatch={watchFilm} onMakeClips={f => { setClipFilm(f); setTab("clips"); }}
+          key={watchFilm ? `watch-${watchFilm.n}` : sheetGameId ?? looseSheet?.sheetId ?? "list"} />
       )}
       {tab === "clips" && <ClipsManager initialFilm={clipFilm} />}
     </div>

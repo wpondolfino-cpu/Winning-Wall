@@ -43,6 +43,8 @@ interface Props {
   onOpenLooseSheet: (target: { sheetId: string; opponentId: string }) => void;
   /** Opens the Clips tab on a YouTube film, to cut clips into a playlist. */
   onMakeClips?: (film: ClipSource) => void;
+  /** Opens Watch & scout: this film with the team's scout sheet beside it. */
+  onWatchAndScout?: (film: { url: string; teams: string[] }) => void;
 }
 
 type View = "night" | "week";
@@ -73,7 +75,7 @@ function monthDay(iso: string) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet, onMakeClips }: Props) {
+export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet, onMakeClips, onWatchAndScout }: Props) {
   const today = isoDate(new Date());
   const [week, setWeek] = useState<Date>(() => weekStart(new Date()));
   const [view, setView] = useState<View>(() => { try { return (localStorage.getItem(VIEW_KEY) as View) || "night"; } catch { return "night"; } });
@@ -306,7 +308,7 @@ export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet, onMake
               <div key={g.id}>
                 {divider && <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--gold-text)", margin: "6px 0 8px", letterSpacing: 0.5 }}>UPCOMING</div>}
                 <div style={{ opacity: past ? 0.6 : 1 }}>
-                  <GameCard g={g} showDay={true} ours={ours} onTeam={openTeamSheet} onMakeClips={onMakeClips}
+                  <GameCard g={g} showDay={true} ours={ours} onTeam={openTeamSheet} onMakeClips={onMakeClips} onWatchAndScout={onWatchAndScout}
                     staff={staff} me={me} coachLabel={coachLabel} act={act} />
                 </div>
               </div>
@@ -400,7 +402,7 @@ export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet, onMake
           </div>
           <div style={{ display: "grid", gap: 10 }}>
             {nightGames.map(g => (
-              <GameCard key={g.id} g={g} showDay={mine} ours={ours} onTeam={openTeamSheet} onMakeClips={onMakeClips}
+              <GameCard key={g.id} g={g} showDay={mine} ours={ours} onTeam={openTeamSheet} onMakeClips={onMakeClips} onWatchAndScout={onWatchAndScout}
                 staff={staff} me={me} coachLabel={coachLabel} act={act} />
             ))}
             {!loading && nightGames.length === 0 && (
@@ -479,9 +481,10 @@ export default function ScoutingCalendar({ onOpenSheet, onOpenLooseSheet, onMake
 }
 
 // ── One game ─────────────────────────────────────────────────
-function GameCard({ g, showDay, ours, staff, me, coachLabel, act, onTeam, onMakeClips }: {
+function GameCard({ g, showDay, ours, staff, me, coachLabel, act, onTeam, onMakeClips, onWatchAndScout }: {
   g: ScoutingGame; showDay: boolean;
   onMakeClips?: (film: ClipSource) => void;
+  onWatchAndScout?: (film: { url: string; teams: string[] }) => void;
   /** Tapping a team's name opens its scout sheet (or offers to start one). */
   onTeam: (name: string) => void;
   ours: Map<string, OurGame>;
@@ -586,6 +589,12 @@ function GameCard({ g, showDay, ours, staff, me, coachLabel, act, onTeam, onMake
                     </button>
                   )}
                   <a href={v.url} target="_blank" rel="noopener noreferrer" style={{ ...linkBtn, textDecoration: "none" }}>Open in {info.label} ↗</a>
+                  {info.kind === "youtube" && onWatchAndScout && (
+                    <button type="button" style={linkBtn} title="Watch this film with the team's scout sheet beside it"
+                      onClick={() => onWatchAndScout({ url: v.url, teams: [g.away_team, g.home_team] })}>
+                      📝 Watch &amp; scout
+                    </button>
+                  )}
                   {info.kind === "youtube" && onMakeClips && (
                     <button type="button" style={linkBtn} title="Cut clips from this film into a playlist for players"
                       onClick={() => onMakeClips({ url: v.url, videoId: v.id, label: `${shortTeamName(g.away_team)} @ ${shortTeamName(g.home_team)} · ${shortDate(g.game_date)}${v.note ? ` · ${v.note}` : ""}`, teams: [g.away_team, g.home_team] })}>

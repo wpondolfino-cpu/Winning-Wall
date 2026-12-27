@@ -15,6 +15,10 @@ import { inputStyle } from "../../lib/inputStyle";
 import FilmToWatch from "../film/FilmToWatch";
 import { useFilmByTeam, FilmAlert, FilmBadge } from "../film/FilmAlert";
 import { teamKey } from "../../lib/scoutingCalendar";
+import CoachTeamFilm from "../film/CoachTeamFilm";
+import WatchAndScout, { type WatchTarget } from "../film/WatchAndScout";
+import type { ClipSource } from "../film/ClipsManager";
+import { resolveScoutSheet, pickTeamToScout } from "../../lib/watchScout";
 
 interface Props {
   /** Opens straight to this game's scout sheet — what tapping a Schedule row means. */
@@ -22,6 +26,10 @@ interface Props {
   /** Opens straight to a sheet that has no game (a team we don't play, from the Scouting calendar). */
   initialSheet?: { sheetId: string; opponentId: string } | null;
   canManage: boolean; // coach/admin = true, player = false (read-only, published only)
+  /** Coaches: open Watch & scout on this film (📝 Watch & scout on the Calendar). */
+  initialWatch?: { url: string; teams: string[] } | null;
+  /** Coaches: ✂ Make clips on a team's film opens the Clips tab. */
+  onMakeClips?: (film: ClipSource) => void;
 }
 
 /** A team's name in its colour, so varsity and JV rows can't be confused. */
@@ -48,6 +56,10 @@ export default function ScoutSheetsHub(props: Props) {
   const [allSheets, setAllSheets] = useState<any[]>([]);
   const [showAllSheets, setShowAllSheets] = useState(false);
   const [openSheetId, setOpenSheetId] = useState<string | null>(null);
+  // Coaches: film beside a scout sheet. watchFrom = the sheet it was opened from (Back returns there).
+  const [watch, setWatch] = useState<WatchTarget | null>(null);
+  const [watchFrom, setWatchFrom] = useState<string | null>(null);
+  const [watchBusy, setWatchBusy] = useState(false);
   const [newGameDate, setNewGameDate] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
@@ -154,6 +166,30 @@ export default function ScoutSheetsHub(props: Props) {
     if (sheet?.id) setOpenSheetId(sheet.id);
     else setNewGameDate(game.game_date);            // pre-fills the date so New sheet is one tap
   }
+
+  /** Watch & scout for a team: finds (or makes, for our next game) its scout sheet. */
+  async function startWatch(team: string, opts: { filmUrl?: string | null; teams?: string[]; from?: string | null } = {}) {
+    setWatchBusy(true); setError(null);
+    try {
+      const r = await resolveScoutSheet(team);
+      setWatchFrom(opts.from ?? null);
+      setOpenSheetId(null);
+      setWatch({ team, sheetId: r?.sheetId ?? null, filmUrl: opts.filmUrl ?? null, teams: opts.teams });
+      // So Back lands on that team's page.
+      if (r && (!activeOpponent || activeOpponent.id !== r.opponentId)) {
+        const { data: opp } = await supabase.from("opponents").select("*").eq("id", r.opponentId).maybeSingle();
+        if (opp) await openOpponent(opp as Opponent);
+      }
+    } catch (e: any) {
+      setError(e?.message ?? "Couldn't open Watch & scout.");
+    } finally { setWatchBusy(false); }
+  }
+
+  useEffect(() => {
+    const w = props.initialWatch;
+    if (!w || !canManage) return;
+    (async () => { const team = await pickTeamToScout(w.teams); if (team) await startWatch(team, { filmUrl: w.url, teams: w.teams }); })();
+  }, [props.initialWatch?.url]);
 
   useEffect(() => {
     if (props.initialGameId) openForGame(props.initialGameId);
@@ -308,8 +344,29 @@ export default function ScoutSheetsHub(props: Props) {
     }
   }
 
+  if (watch && canManage) {
+    return (
+      <WatchAndScout key={`${watch.team}|${watch.sheetId ?? ""}`} target={watch}
+        onClose={() => {
+          const back = watchFrom;
+          setWatch(null); setWatchFrom(null);
+          if (back) setOpenSheetId(back);
+          else if (activeOpponent) openOpponent(activeOpponent, { keepTeam: true });
+        }}
+        onSwitchTeam={(team, url) => startWatch(team, { filmUrl: url, teams: watch.teams })}
+        onStartSheet={async () => {
+          const { sheetId, opponent } = await ensureLooseScoutSheet(watch.team);
+          setWatch(w => w ? { ...w, sheetId } : w);
+          if (!activeOpponent || activeOpponent.id !== opponent.id) await openOpponent(opponent);
+        }} />
+    );
+  }
+  if (watchBusy) return <div style={{ padding: 24, color: "var(--muted)" }}>Opening Watch &amp; scout…</div>;
+
   if (openSheetId) {
-    return <ScoutSheetBuilder scoutSheetId={openSheetId} canManage={canManage} onClose={() => { setOpenSheetId(null); if (activeOpponent) openOpponent(activeOpponent, { keepTeam: true }); }} />;
+    return <ScoutSheetBuilder scoutSheetId={openSheetId} canManage={canManage}
+      onWatchAndScout={canManage ? (name => startWatch(activeOpponent?.name ?? name, { from: openSheetId })) : undefined}
+      onClose={() => { setOpenSheetId(null); if (activeOpponent) openOpponent(activeOpponent, { keepTeam: true }); }} />;
   }
 
   if (activeOpponent) {
@@ -329,6 +386,8 @@ export default function ScoutSheetsHub(props: Props) {
         <button type="button" onClick={() => setActiveOpponent(null)} style={{ marginBottom: 16, background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 13 }}>← All opponents</button>
         {error && <div className="error-msg">{error}</div>}
         {!canManage && <FilmToWatch team={activeOpponent.name} />}
+        {canManage && <CoachTeamFilm team={activeOpponent.name} onMakeClips={props.onMakeClips}
+          onWatchAndScout={url => startWatch(activeOpponent.name, { filmUrl: url })} />}
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
           <div onClick={() => canManage && fileRef.current?.click()} style={{ width: 56, height: 56, borderRadius: 12, background: "var(--surface2)", display: "flex", alignItems: "center", justifyContent: "center", cursor: canManage ? "pointer" : "default", overflow: "hidden" }}>

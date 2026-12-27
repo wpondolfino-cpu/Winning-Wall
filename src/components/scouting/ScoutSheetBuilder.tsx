@@ -29,11 +29,18 @@ interface Props {
   scoutSheetId: string;
   canManage: boolean; // false = read-only player view
   onClose: () => void;
+  /** Coaches: opens Watch & scout (film beside this sheet). */
+  onWatchAndScout?: (opponentName: string) => void;
+  /**
+   * Inside Watch & scout's side panel: no popup frame, and one section at a
+   * time from a menu (with Prev / Next) instead of the row of tabs.
+   */
+  embedded?: boolean;
 }
 
 const MARKER_ICON: Record<ScoutMarker, string> = { star: "⭐", dart: "🎯", turtle: "🐢" };
 
-export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose }: Props) {
+export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, onWatchAndScout, embedded = false }: Props) {
   // While this screen is open, the header ? opens its help.
   useHelpTopic("scoutsheet");
   const [sheet, setSheet] = useState<ScoutSheet | null>(null);
@@ -361,21 +368,47 @@ function joinHeight(ft: string, inch: string): string {
 
   if (!sheet) return <div style={{ padding: 24 }}>Loading…</div>;
 
-  return (
-    <div className="modal-overlay open" onClick={onClose}>
-      <div className="log-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 720, width: "95%" }}>
-        <button className="modal-close" onClick={onClose}>✕</button>
+  // Sections, in order. The side panel leaves out Print and Quiz (they need the whole screen).
+  const SECTIONS = (embedded
+    ? ["roster", "offense", "defense", "specials", "keys"]
+    : ["roster", "offense", "defense", "specials", "keys", "print", "quiz"]) as (typeof tab)[];
+  const sectionName = (t: typeof tab) => t === "keys" ? "Keys to the Game" : t === "roster" ? "Roster" : t.charAt(0).toUpperCase() + t.slice(1);
+  const at = Math.max(0, SECTIONS.indexOf(tab));
+
+  // Watch & scout: the page frame comes from the panel, not a popup.
+  // (A plain function, not a component: a component made here would be a
+  // new type every render and remount the sheet -- losing your cursor.)
+  const wrap = (children: React.ReactNode) => embedded
+    ? <div style={{ padding: "10px 12px 14px" }}>{children}</div>
+    : (
+      <div className="modal-overlay open" onClick={onClose}>
+        <div className="log-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 720, width: "95%" }}>
+          <button className="modal-close" onClick={onClose}>✕</button>
+          {children}
+        </div>
+      </div>
+    );
+
+  return wrap(
+    <>
 
         {/* Which game this is: varsity and JV often play the same team on
             the same night, so the team is shown in its colour. */}
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "0 28px 12px 0" }}>
+        {!embedded && <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "0 28px 12px 0" }}>
           <span style={{ fontWeight: 700, fontSize: 16 }}>{opponentName}</span>
           {gameDate && <span style={{ fontSize: 12, color: "var(--muted)" }}>{formatDateOnly(gameDate)}</span>}
           {team && (
             <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999,
               background: team.color, color: "#fff" }}>{team.name}</span>
           )}
-        </div>
+          {canManage && onWatchAndScout && (
+            <button type="button" onClick={() => onWatchAndScout(opponentName)} title="Watch this team's film with this sheet beside it"
+              style={{ marginLeft: "auto", background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "5px 12px",
+                fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
+              ▶ Watch &amp; scout
+            </button>
+          )}
+        </div>}
 
         {/* Players: a clear way into this scout's quiz, so it isn't hidden
             behind the last tab. Only shown when they have one. */}
@@ -411,7 +444,7 @@ function joinHeight(ft: string, inch: string): string {
             sheets) never saw any scout sheet, and the Schedule's Scout sheet
             button stayed faded. */}
         {canManage && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, paddingRight: 28 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, paddingRight: embedded ? 0 : 28, flexWrap: "wrap" }}>
             <span style={{
               fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 6,
               background: sheet.status === "published" ? "rgba(40,180,80,0.15)" : "rgba(240,192,64,0.12)",
@@ -447,8 +480,14 @@ function joinHeight(ft: string, inch: string): string {
           </div>
         )}
 
+        {embedded ? (
+          <select value={tab} onChange={e => setTab(e.target.value as typeof tab)} aria-label="Scout sheet section"
+            style={{ ...inputStyle, width: "100%", fontSize: 14, fontWeight: 700, marginBottom: 12 }}>
+            {SECTIONS.map(t => <option key={t} value={t}>{sectionName(t)}</option>)}
+          </select>
+        ) : (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 16, borderBottom: "1px solid var(--border)", paddingBottom: 10 }}>
-          {(["roster", "offense", "defense", "specials", "keys", "print", "quiz"] as const).map(t => (
+          {SECTIONS.map(t => (
             <button key={t} type="button" onClick={() => setTab(t)}
               style={{ fontSize: 13, fontWeight: 600, padding: "6px 12px", borderRadius: 8, textTransform: "capitalize",
                 background: tab === t ? "var(--royal)" : "var(--surface2)", color: tab === t ? "#fff" : "var(--muted)", border: "none", cursor: "pointer" }}>
@@ -456,6 +495,7 @@ function joinHeight(ft: string, inch: string): string {
             </button>
           ))}
         </div>
+        )}
 
         {tab === "roster" && (
           <div>
@@ -651,6 +691,20 @@ function joinHeight(ft: string, inch: string): string {
           />
         )}
 
+        {embedded && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 16, paddingTop: 10, borderTop: "1px solid var(--border)", fontSize: 12.5 }}>
+            <button type="button" disabled={at === 0} onClick={() => setTab(SECTIONS[at - 1])}
+              style={{ background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "5px 10px", color: at === 0 ? "var(--muted)" : "var(--text)", cursor: at === 0 ? "default" : "pointer", fontFamily: "inherit", opacity: at === 0 ? 0.5 : 1 }}>
+              ‹ {at > 0 ? sectionName(SECTIONS[at - 1]) : "Prev"}
+            </button>
+            <span style={{ color: "var(--muted)" }}>{at + 1} of {SECTIONS.length}</span>
+            <button type="button" disabled={at >= SECTIONS.length - 1} onClick={() => setTab(SECTIONS[at + 1])}
+              style={{ background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "5px 10px", color: at >= SECTIONS.length - 1 ? "var(--muted)" : "var(--text)", cursor: at >= SECTIONS.length - 1 ? "default" : "pointer", fontFamily: "inherit", opacity: at >= SECTIONS.length - 1 ? 0.5 : 1 }}>
+              {at < SECTIONS.length - 1 ? sectionName(SECTIONS[at + 1]) : "Next"} ›
+            </button>
+          </div>
+        )}
+
         {detailPlayer && (
           <div className="modal-overlay open" onClick={() => setDetailPlayerId(null)}>
             <div className="log-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480, width: "92%" }}>
@@ -683,7 +737,6 @@ function joinHeight(ft: string, inch: string): string {
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </>
   );
 }

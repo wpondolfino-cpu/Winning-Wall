@@ -7,20 +7,21 @@ import { useEffect, useState } from "react";
 import { clock, getPlaylists, getClips, playlistsOfTeam, type FilmPlaylist, type FilmClip } from "../../lib/filmClips";
 import PlaylistPlayer from "./PlaylistPlayer";
 
-export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly = false }: { team?: string; counted?: boolean; untaggedOnly?: boolean }) {
+/** includeUnshared: coaches, on a team's page -- their playlists about that team whether shared yet or not. */
+export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly = false, includeUnshared = false }: { team?: string; counted?: boolean; untaggedOnly?: boolean; includeUnshared?: boolean }) {
   const [lists, setLists] = useState<FilmPlaylist[] | null>(null);
   const [clips, setClips] = useState<Record<string, FilmClip[]>>({});
   const [open, setOpen] = useState<string | null>(null);
 
   useEffect(() => {
     getPlaylists().then(async all => {
-      const mine = all.filter(p => p.shared_roster_ids.length > 0);
+      const mine = includeUnshared ? all : all.filter(p => p.shared_roster_ids.length > 0);
       const shown = team ? playlistsOfTeam(mine, team) : untaggedOnly ? mine.filter(p => !p.opponent) : mine;
       setLists(shown);
       const entries = await Promise.all(shown.map(async p => [p.id, await getClips(p.id)] as const));
       setClips(Object.fromEntries(entries));
     });
-  }, [team, untaggedOnly]);
+  }, [team, untaggedOnly, includeUnshared]);
 
   if (!lists || !lists.length) return null;
   return (
@@ -38,6 +39,7 @@ export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly
                   <div style={{ fontSize: 14, fontWeight: 700 }}>{p.title}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>
                     {cs.length} clip{cs.length === 1 ? "" : "s"}{cs.length ? ` · ${clock(total)}` : ""}{!team && p.opponent ? ` · ${p.opponent}` : ""}
+                    {includeUnshared && (p.shared_roster_ids.length ? " · shared" : " · not shared yet (Clips tab)")}
                   </div>
                 </div>
                 <button type="button" disabled={!cs.length} onClick={() => setOpen(isOpen ? null : p.id)}
