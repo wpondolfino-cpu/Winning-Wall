@@ -28,8 +28,10 @@ const chip = (on: boolean, color?: string): CSSProperties => ({
 
 /** The link calendar apps read. */
 export function feedUrl(token: string): string { return `${window.location.origin}/api/schedule?t=${token}`; }
-const webcal = (token: string) => feedUrl(token).replace(/^https?:/, "webcal:");
-const googleAdd = (token: string) => `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcal(token))}`;
+// "webcals:" is the secure way to subscribe (plain "webcal:" made iPhones warn
+// "Insecure connection"); Google gets the https link itself.
+const webcal = (token: string) => feedUrl(token).replace(/^https?:/, "webcals:");
+const googleAdd = (token: string) => `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(feedUrl(token))}`;
 
 function ago(iso: string | null): string {
   if (!iso) return "not added to a calendar yet";
