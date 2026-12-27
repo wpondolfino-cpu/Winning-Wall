@@ -363,7 +363,7 @@ export default function ScoutSheetsHub(props: Props) {
 
   if (openSheetId) {
     return <ScoutSheetBuilder scoutSheetId={openSheetId} canManage={canManage}
-      onWatchAndScout={canManage ? (name => startWatch(activeOpponent?.name ?? name, { from: openSheetId, sheetId: openSheetId })) : undefined}
+      onWatchAndScout={canManage ? ((name, url) => startWatch(activeOpponent?.name ?? name, { from: openSheetId, sheetId: openSheetId, filmUrl: url ?? null })) : undefined}
       onClose={() => { setOpenSheetId(null); if (activeOpponent) openOpponent(activeOpponent, { keepTeam: true }); }} />;
   }
 

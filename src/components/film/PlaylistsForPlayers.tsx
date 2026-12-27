@@ -8,7 +8,7 @@ import { clock, getPlaylists, getClips, playlistsOfTeam, type FilmPlaylist, type
 import PlaylistPlayer from "./PlaylistPlayer";
 
 /** includeUnshared: coaches, on a team's page -- their playlists about that team whether shared yet or not. */
-export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly = false, includeUnshared = false }: { team?: string; counted?: boolean; untaggedOnly?: boolean; includeUnshared?: boolean }) {
+export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly = false, includeUnshared = false, onLoaded }: { team?: string; counted?: boolean; untaggedOnly?: boolean; includeUnshared?: boolean; onLoaded?: (count: number) => void }) {
   const [lists, setLists] = useState<FilmPlaylist[] | null>(null);
   const [clips, setClips] = useState<Record<string, FilmClip[]>>({});
   const [open, setOpen] = useState<string | null>(null);
@@ -20,6 +20,7 @@ export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly
       const mine = all;
       const shown = team ? playlistsOfTeam(mine, team) : untaggedOnly ? mine.filter(p => !p.opponent) : mine;
       setLists(shown);
+      onLoaded?.(shown.length);
       const entries = await Promise.all(shown.map(async p => [p.id, await getClips(p.id)] as const));
       setClips(Object.fromEntries(entries));
     });

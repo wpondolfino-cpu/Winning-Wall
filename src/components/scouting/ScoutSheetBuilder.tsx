@@ -23,6 +23,7 @@ import { getMyQuizzes, MyQuiz } from "../../lib/quizzes";
 import { isScoutSheetEmpty, getPreviousSheetForOpponent, copyScoutSheetInto, getTeamTags, TeamTag } from "../../lib/scoutSheets";
 import { formatDateOnly } from "../../lib/schedule";
 import { cleanNote } from "../../lib/plays";
+import { SheetFilmButtons, SheetFilmPanelView, type SheetFilmPanel } from "../film/SheetFilm";
 import { OFF_STRENGTH_STARTERS, PLAN_TO_GUARD_STARTERS, DEF_STRENGTH_STARTERS, PLAN_TO_ATTACK_STARTERS, TEAM_OFF_STRENGTH_STARTERS, PRESS_OPTS, PRESS_PLAN_OPTS, BLOB_SLOB_D_OPTS, BLOB_SLOB_D_PLAN_OPTS } from "../../lib/scoutOptions";
 
 interface Props {
@@ -30,7 +31,7 @@ interface Props {
   canManage: boolean; // false = read-only player view
   onClose: () => void;
   /** Coaches: opens Watch & scout (film beside this sheet). */
-  onWatchAndScout?: (opponentName: string) => void;
+  onWatchAndScout?: (opponentName: string, filmUrl?: string | null) => void;
   /**
    * Inside Watch & scout's side panel: no popup frame, and one section at a
    * time from a menu (with Prev / Next) instead of the row of tabs.
@@ -45,6 +46,8 @@ export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, on
   useHelpTopic("scoutsheet");
   const [sheet, setSheet] = useState<ScoutSheet | null>(null);
   const [tab, setTab] = useState<"roster" | "offense" | "defense" | "specials" | "keys" | "print" | "quiz">("roster");
+  // 🎬 Games / ▶ Clips under the header.
+  const [filmPanel, setFilmPanel] = useState<SheetFilmPanel>(null);
   const [players, setPlayers] = useState<ScoutPlayer[]>([]);
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
   const [offenseSets, setOffenseSets] = useState<ScoutOffenseSet[]>([]);
@@ -133,7 +136,9 @@ const GRADES = ["9", "10", "11", "12"];
 
 /** Height is stored as one string — "6'2" — but typed as two numbers. */
 function splitHeight(h: string | null | undefined): { ft: string; inch: string } {
-  const m = (h ?? "").match(/(\d+)\D+(\d+)/);
+  // "6'1", and also "'1" -- inches typed before the feet (the feet box
+  // still empty) used to be dropped the moment you typed them.
+  const m = (h ?? "").match(/^\s*(\d*)\D+(\d+)\D*$/);
   if (m) return { ft: m[1], inch: m[2] };
   // Also matches "6'" and "6 ft" — the half-typed state you pass through
   // after filling the feet box but before the inches box. Without it,
@@ -147,8 +152,27 @@ function joinHeight(ft: string, inch: string): string {
   return `${ft}'${inch}`;
 }
 
+  // "Saving… / ✓ Saved": everything on the sheet saves by itself as you go;
+  // this shows it did (and says so if a save fails).
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const pendingSaves = useRef(0);
+  function track<T>(p: Promise<T>): Promise<T> {
+    pendingSaves.current++;
+    setSaveState("saving");
+    return p.then(
+      v => { pendingSaves.current = Math.max(0, pendingSaves.current - 1); if (!pendingSaves.current) setSaveState("saved"); return v; },
+      e => { pendingSaves.current = Math.max(0, pendingSaves.current - 1); setSaveState("error"); throw e; },
+    );
+  }
+  const saveNote = (
+    <span aria-live="polite" style={{ fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
+      color: saveState === "error" ? "var(--danger-text, #c0392b)" : saveState === "saved" ? "var(--success-text, #2f9e5a)" : "var(--muted)" }}>
+      {saveState === "saving" ? "Saving…" : saveState === "saved" ? "✓ Saved" : saveState === "error" ? "⚠ Couldn't save. Check your connection" : "Changes save automatically"}
+    </span>
+  );
+
   async function patchPlayer(id: string, patch: Partial<ScoutPlayer>) {
-    await updateScoutPlayer(id, patch as any);
+    await track(updateScoutPlayer(id, patch as any));
     load();
   }
 
@@ -163,11 +187,12 @@ function joinHeight(ft: string, inch: string): string {
   const typingTimers = useRef<Record<string, number>>({});
 
   function patchPlayerTyped(id: string, patch: Partial<ScoutPlayer>) {
+    setSaveState("saving");
     setPlayerDraft(d => ({ ...d, [id]: { ...(d[id] ?? {}), ...patch } }));
     if (typingTimers.current[id]) window.clearTimeout(typingTimers.current[id]);
     typingTimers.current[id] = window.setTimeout(async () => {
       const pending = { ...(playerDraftRef.current[id] ?? {}) };
-      await updateScoutPlayer(id, pending as any);
+      await track(updateScoutPlayer(id, pending as any));
       // Drop the draft only after the write lands, so the field never
       // flickers back to the old value in between.
       setPlayerDraft(d => { const next = { ...d }; delete next[id]; return next; });
@@ -205,7 +230,7 @@ function joinHeight(ft: string, inch: string): string {
     if (!sheet) return;
     const current = sheet.team_offensive_strengths ?? [];
     const next = current.includes(value) ? current.filter(v => v !== value) : [...current, value];
-    await updateScoutSheet(sheet.id, { team_offensive_strengths: next });
+    await track(updateScoutSheet(sheet.id, { team_offensive_strengths: next }));
     load();
   }
 
@@ -214,7 +239,7 @@ function joinHeight(ft: string, inch: string): string {
     load();
   }
   async function patchSet(id: string, patch: Partial<ScoutOffenseSet>) {
-    await updateOffenseSet(id, patch as any);
+    await track(updateOffenseSet(id, patch as any));
     load();
   }
   async function removeSet(id: string) {
@@ -227,7 +252,7 @@ function joinHeight(ft: string, inch: string): string {
     load();
   }
   async function patchSpecialEntry(id: string, patch: Partial<ScoutSpecial>) {
-    await updateSpecial(id, patch as any);
+    await track(updateSpecial(id, patch as any));
     load();
   }
   async function removeSpecialEntry(id: string) {
@@ -239,7 +264,7 @@ function joinHeight(ft: string, inch: string): string {
   async function saveKeys(next: string[]) {
     if (!sheet) return;
     setSheet({ ...sheet, keys_to_game: next });
-    await updateScoutSheet(sheet.id, { keys_to_game: next });
+    await track(updateScoutSheet(sheet.id, { keys_to_game: next }));
   }
   function addKey() {
     if (!sheet || sheet.keys_to_game.length >= 5) return;
@@ -318,7 +343,7 @@ function joinHeight(ft: string, inch: string): string {
   }
 
   async function saveDefenseSlot(slot: DefenseSlot, data: any) {
-    await upsertDefenseSection(scoutSheetId, slot, data);
+    await track(upsertDefenseSection(scoutSheetId, slot, data));
   }
   function savePrimary(next: DefenseSectionData) { setPrimaryData(next); saveDefenseSlot("primary", next); }
   function saveSecondary(next: DefenseSectionData) { setSecondaryData(next); saveDefenseSlot("secondary", next); }
@@ -332,7 +357,7 @@ function joinHeight(ft: string, inch: string): string {
     if (!sheet) return;
     const next = sheet.status === "published" ? "draft" : "published";
     if (next === "draft" && !window.confirm("Unpublish this scout sheet? Players won't be able to open it until you publish it again. Its quiz is separate and stays as it is.")) return;
-    await updateScoutSheet(sheet.id, { status: next });
+    await track(updateScoutSheet(sheet.id, { status: next }));
     setSheet({ ...sheet, status: next });
   }
 
@@ -401,14 +426,12 @@ function joinHeight(ft: string, inch: string): string {
             <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999,
               background: team.color, color: "#fff" }}>{team.name}</span>
           )}
-          {canManage && onWatchAndScout && (
-            <button type="button" onClick={() => onWatchAndScout(opponentName)} title="Watch this team's film with this sheet beside it, and make clips"
-              style={{ marginLeft: "auto", background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "5px 12px",
-                fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
-              🎬 Film
-            </button>
-          )}
+          <SheetFilmButtons canManage={canManage && !!onWatchAndScout} open={filmPanel} onOpen={setFilmPanel} />
         </div>}
+        {!embedded && (
+          <SheetFilmPanelView team={opponentName} panel={filmPanel} canManage={canManage} onClose={() => setFilmPanel(null)}
+            onOpenGame={url => { setFilmPanel(null); onWatchAndScout?.(opponentName, url); }} />
+        )}
 
         {/* Players: a clear way into this scout's quiz, so it isn't hidden
             behind the last tab. Only shown when they have one. */}
@@ -457,6 +480,7 @@ function joinHeight(ft: string, inch: string): string {
                 border: sheet.status === "published" ? "1px solid var(--border)" : "none", borderRadius: 8, padding: "5px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
               {sheet.status === "published" ? "Unpublish" : "Publish"}
             </button>
+            <span style={{ marginLeft: "auto" }}>{saveNote}</span>
           </div>
         )}
 
@@ -725,14 +749,25 @@ function joinHeight(ft: string, inch: string): string {
                 onAddCustom={v => canManage && toggleChip(detailPlayer, "plan_to_attack", v)} />
 
               <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Notes</div>
-              <textarea value={detailPlayer.notes ?? ""} disabled={!canManage} onChange={e => patchPlayer(detailPlayer.id, { notes: e.target.value })}
+              {/* Saved shortly after you stop typing (like the other boxes), not on every key --
+                  saving on every key reloaded the sheet and kept only the first letter. */}
+              <textarea value={(shownValue(detailPlayer, "notes") as string | null) ?? ""} disabled={!canManage} onChange={e => patchPlayerTyped(detailPlayer.id, { notes: e.target.value })}
                 placeholder="Anything else worth flagging…" style={{ ...inputStyle, width: "100%", minHeight: 60, resize: "vertical" }} />
 
               {canManage && (
-                <button type="button" onClick={async () => { await deleteScoutPlayer(detailPlayer.id); setDetailPlayerId(null); load(); }}
-                  style={{ marginTop: 14, background: "none", border: "1px solid var(--border)", color: "var(--danger-text)", borderRadius: 8, padding: "8px 14px", fontSize: 12, cursor: "pointer" }}>
-                  Remove player
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
+                  <button type="button" onClick={async () => { if (!confirm(`Remove ${detailPlayer.name} from this scout sheet?`)) return; await deleteScoutPlayer(detailPlayer.id); setDetailPlayerId(null); load(); }}
+                    style={{ background: "none", border: "1px solid var(--border)", color: "var(--danger-text)", borderRadius: 8, padding: "8px 14px", fontSize: 12, cursor: "pointer" }}>
+                    Remove player
+                  </button>
+                  <span style={{ flex: 1 }} />
+                  {saveNote}
+                  {/* Everything here has already saved; Done just closes. */}
+                  <button type="button" onClick={() => setDetailPlayerId(null)}
+                    style={{ background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
+                    Done
+                  </button>
+                </div>
               )}
             </div>
           </div>
