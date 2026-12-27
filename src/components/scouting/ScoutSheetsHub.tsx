@@ -346,7 +346,7 @@ export default function ScoutSheetsHub(props: Props) {
 
   if (watch && canManage) {
     return (
-      <WatchAndScout key={`${watch.team}|${watch.sheetId ?? ""}`} target={watch}
+      <WatchAndScout target={watch}
         onClose={() => {
           const back = watchFrom;
           setWatch(null); setWatchFrom(null);
@@ -361,7 +361,7 @@ export default function ScoutSheetsHub(props: Props) {
         }} />
     );
   }
-  if (watchBusy) return <div style={{ padding: 24, color: "var(--muted)" }}>Opening Watch &amp; scout…</div>;
+  if (watchBusy && !watch) return <div style={{ padding: 24, color: "var(--muted)" }}>Opening Watch &amp; scout…</div>;
 
   if (openSheetId) {
     return <ScoutSheetBuilder scoutSheetId={openSheetId} canManage={canManage}

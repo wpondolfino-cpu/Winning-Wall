@@ -18,6 +18,7 @@ import YouTubePlayer, { type YouTubePlayerHandle } from "./YouTubePlayer";
 import { getYouTubeId, parseClock } from "../../lib/youtube";
 import { clock } from "../../lib/filmClips";
 import { getTeamFilms, type TeamFilmRow } from "../../lib/watchScout";
+import { teamKey } from "../../lib/scoutingCalendar";
 
 export interface WatchTarget {
   /** The team being scouted ("Cambridge Rindge-Latin"). */
@@ -162,7 +163,11 @@ export default function WatchAndScout({ target, onClose, onSwitchTeam, onStartSh
 
   const dark = full;
   const side = showScout && !narrow;
-  const otherTeams = (target.teams ?? []).filter(t => t && t !== target.team);
+  // Both teams in the film that's playing can be scouted from here, however
+  // Watch & scout was opened (and after picking another film).
+  const playing = (films ?? []).find(f => f.url === url);
+  const filmTeams = playing ? [playing.away_team, playing.home_team] : (target.teams ?? []);
+  const otherTeams = [...new Set(filmTeams.filter(t => t && teamKey(t) !== teamKey(target.team)))];
 
   return (
     <div ref={stage} style={full
