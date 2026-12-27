@@ -1,6 +1,6 @@
 // src/components/scouting/ScoutSheetPrintView.tsx
-import { useState, useMemo } from "react";
-import { ScoutSheet, ScoutPlayer, ScoutOffenseSet, ScoutSpecial, updateScoutSheet } from "../../lib/scoutSheets";
+import { useState, useMemo, Fragment } from "react";
+import { ScoutSheet, ScoutPlayer, ScoutOffenseSet, ScoutSpecial, updateScoutSheet, rosterGroup, ROSTER_GROUP_LABEL } from "../../lib/scoutSheets";
 import { DefenseSectionData } from "./DefenseSection";
 import { cleanNote } from "../../lib/plays";
 
@@ -67,7 +67,7 @@ function playerNotes(p: ScoutPlayer): { label: string; text: string }[] {
 }
 
 function hasScoutingData(p: ScoutPlayer): boolean {
-  return p.is_starter || p.markers.length > 0 || p.offensive_strengths.length > 0 ||
+  return p.is_starter || !!p.is_key_bench || p.markers.length > 0 || p.offensive_strengths.length > 0 ||
     p.defensive_strengths.length > 0 || p.plan_to_guard.length > 0 || p.plan_to_attack.length > 0 ||
     !!(p.notes && p.notes.trim());
 }
@@ -77,7 +77,7 @@ export default function ScoutSheetPrintView({
   primaryData, secondaryData, pressChips, pressPlan, blobSlobDChips, blobSlobDPlan, onSheetUpdated,
 }: Props) {
   const scouted = useMemo(() => players.filter(hasScoutingData), [players]);
-  const guaranteedIds = useMemo(() => new Set(scouted.filter(p => p.is_starter || p.markers.length > 0).map(p => p.id)), [scouted]);
+  const guaranteedIds = useMemo(() => new Set(scouted.filter(p => p.is_starter || !!p.is_key_bench || p.markers.length > 0).map(p => p.id)), [scouted]);
 
   const needsPick = scouted.length > PRINT_CAP;
 
@@ -172,8 +172,18 @@ export default function ScoutSheetPrintView({
             </tr>
           </thead>
           <tbody>
-            {printPlayers.map(p => (
-              <tr key={p.id}>
+            {/* Starters by position, key bench, then the rest -- a heading and a line between. */}
+            {printPlayers.map((p, i) => {
+              const g = rosterGroup(p);
+              const heads = printPlayers.some(x => x.is_starter || x.is_key_bench);
+              const newGroup = heads && (i === 0 || rosterGroup(printPlayers[i - 1]) !== g);
+              return (<Fragment key={p.id}>
+              {newGroup && (
+                <tr><td colSpan={8} style={{ paddingTop: i === 0 ? 2 : 6, borderTop: i === 0 ? "none" : "1.5px solid #555", fontSize: 9.5, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", color: "#444" }}>
+                  {ROSTER_GROUP_LABEL[g]}
+                </td></tr>
+              )}
+              <tr>
                 <td>{p.number ?? "—"}</td>
                 <td>{p.markers.length > 0 ? (p.markers.includes("star") ? "★ " : p.markers.includes("dart") ? "◎ " : "") : ""}{p.name}</td>
                 <td>{p.position ?? "—"}</td>
@@ -187,7 +197,8 @@ export default function ScoutSheetPrintView({
                   ))}
                 </td>
               </tr>
-            ))}
+              </Fragment>);
+            })}
           </tbody>
         </table>
       </div>

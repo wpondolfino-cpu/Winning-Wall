@@ -488,6 +488,8 @@ export interface ScoutPlayer {
   grade: string | null;
   dominant_hand: "R" | "L" | null;
   is_starter: boolean;
+  /** An important bench player (SQL 248): italics on the sheet and printout. */
+  is_key_bench?: boolean;
   markers: ScoutMarker[];
   assigned_to_profile_id: string | null;
   offensive_strengths: string[];
@@ -503,11 +505,44 @@ export async function getScoutPlayers(scoutSheetId: string): Promise<ScoutPlayer
   const { data, error } = await supabase
     .from("scout_players")
     .select("*")
-    .eq("scout_sheet_id", scoutSheetId)
-    .order("is_starter", { ascending: false })
-    .order("number", { ascending: true });
+    .eq("scout_sheet_id", scoutSheetId);
   if (error) throw error;
-  return data ?? [];
+  return sortRoster((data ?? []) as ScoutPlayer[]);
+}
+
+/**
+ * Roster order, in three groups:
+ *   1. Starters, by position: PG, SG, G, G/F, SF, F, PF, F/C, C (ties by number;
+ *      a starter with no position goes last among them)
+ *   2. Key bench players, by number
+ *   3. Everyone else, by number
+ * Numbers sort as numbers (#4 before #33); no number goes last, by name.
+ */
+export type RosterGroup = "starters" | "bench" | "rest";
+export const ROSTER_GROUP_LABEL: Record<RosterGroup, string> = {
+  starters: "Starters · by position", bench: "Key bench · by number", rest: "Rest of roster · by number",
+};
+const POSITION_ORDER = ["PG", "SG", "G", "G/F", "SF", "F", "PF", "F/C", "C"];
+
+export function rosterGroup(p: ScoutPlayer): RosterGroup {
+  return p.is_starter ? "starters" : p.is_key_bench ? "bench" : "rest";
+}
+function jerseyNum(p: ScoutPlayer): number {
+  const n = parseInt(String(p.number ?? "").replace(/\D/g, ""), 10);
+  return Number.isFinite(n) ? n : Infinity;
+}
+function byNumber(a: ScoutPlayer, b: ScoutPlayer): number {
+  return jerseyNum(a) - jerseyNum(b) || String(a.number ?? "").localeCompare(String(b.number ?? "")) || a.name.localeCompare(b.name);
+}
+export function sortRoster(players: ScoutPlayer[]): ScoutPlayer[] {
+  const rank: Record<RosterGroup, number> = { starters: 0, bench: 1, rest: 2 };
+  const pos = (p: ScoutPlayer) => { const i = POSITION_ORDER.indexOf((p.position ?? "").toUpperCase()); return i < 0 ? POSITION_ORDER.length : i; };
+  return [...players].sort((a, b) => {
+    const ga = rosterGroup(a), gb = rosterGroup(b);
+    if (ga !== gb) return rank[ga] - rank[gb];
+    if (ga === "starters") return pos(a) - pos(b) || byNumber(a, b);
+    return byNumber(a, b);
+  });
 }
 
 export async function createScoutPlayer(scoutSheetId: string, name: string): Promise<ScoutPlayer> {

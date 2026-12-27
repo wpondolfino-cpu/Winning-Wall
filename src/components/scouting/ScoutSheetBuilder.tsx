@@ -5,7 +5,7 @@ import {
   ScoutSheet, ScoutPlayer, ScoutMarker, SCOUT_MARKERS,
   ScoutOffenseSet, ScoutSpecial, DefenseSlot,
   getScoutSheet, updateScoutSheet,
-  getScoutPlayers, createScoutPlayer, updateScoutPlayer, deleteScoutPlayer,
+  getScoutPlayers, createScoutPlayer, updateScoutPlayer, deleteScoutPlayer, rosterGroup, ROSTER_GROUP_LABEL,
   getOffenseSets, createOffenseSet, updateOffenseSet, deleteOffenseSet,
   getSpecials, createSpecial, updateSpecial, deleteSpecial,
   getDefenseSections, upsertDefenseSection,
@@ -537,8 +537,21 @@ function joinHeight(ft: string, inch: string): string {
             {pasting && <RosterPasteModal scoutSheetId={scoutSheetId} existing={players} onClose={() => setPasting(false)} onAdded={() => load()} />}
 
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {players.map(p => (
-                <div key={p.id} style={{ display: "grid", gridTemplateColumns: "1.4fr 0.5fr 0.7fr 0.8fr 0.55fr 0.5fr 1.1fr 0.6fr 0.6fr", alignItems: "center", gap: 8,
+              {/* Three sections (lib/scoutSheets sortRoster): starters by position,
+                  key bench by number, then everyone else -- a heading and a line between. */}
+              {players.map((p, i) => {
+                const g = rosterGroup(p);
+                const newGroup = i === 0 || rosterGroup(players[i - 1]) !== g;
+                const showHeads = players.some(x => x.is_starter || x.is_key_bench);
+                return (
+                <div key={p.id} style={{ display: "contents" }}>
+                {newGroup && showHeads && (
+                  <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", color: g === "starters" ? "var(--royal-light)" : "var(--muted)",
+                    padding: i === 0 ? "0 4px 2px" : "10px 4px 2px", borderTop: i === 0 ? "none" : "1.5px solid var(--border)", marginTop: i === 0 ? 0 : 6 }}>
+                    {ROSTER_GROUP_LABEL[g]}
+                  </div>
+                )}
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.5fr 0.7fr 0.8fr 0.55fr 0.5fr 1.1fr 0.6fr 0.6fr", alignItems: "center", gap: 8,
                   padding: "8px 10px", background: "var(--surface2)", borderRadius: 8, fontSize: 12 }}>
                   <span onClick={() => setDetailPlayerId(p.id)} style={{ cursor: "pointer", fontWeight: 600, color: "var(--text)" }}>{p.name}</span>
                   {canManage ? (
@@ -593,10 +606,18 @@ function joinHeight(ft: string, inch: string): string {
                       {roster.map(r => <option key={r.id} value={r.id}>{r.jersey ? `#${r.jersey} ` : ""}{r.name}</option>)}
                     </select>
                   ) : <span>{roster.find(r => r.id === p.assigned_to_profile_id)?.name ?? "—"}</span>}
-                  <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: canManage ? "pointer" : "default" }}>
-                    <input type="checkbox" checked={p.is_starter} disabled={!canManage} onChange={e => patchPlayer(p.id, { is_starter: e.target.checked })} />
-                    Start
-                  </label>
+                  <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: canManage ? "pointer" : "default" }}>
+                      <input type="checkbox" checked={p.is_starter} disabled={!canManage}
+                        onChange={e => patchPlayer(p.id, e.target.checked ? { is_starter: true, is_key_bench: false } : { is_starter: false })} />
+                      Start
+                    </label>
+                    <label title="An important bench player (listed right after the starters)" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: canManage ? "pointer" : "default", whiteSpace: "nowrap" }}>
+                      <input type="checkbox" checked={!!p.is_key_bench} disabled={!canManage}
+                        onChange={e => patchPlayer(p.id, e.target.checked ? { is_key_bench: true, is_starter: false } : { is_key_bench: false })} />
+                      Key bench
+                    </label>
+                  </span>
                   <div style={{ display: "flex", gap: 2 }}>
                     {SCOUT_MARKERS.map(m => {
                       const on = p.markers.includes(m);
@@ -607,7 +628,9 @@ function joinHeight(ft: string, inch: string): string {
                     })}
                   </div>
                 </div>
-              ))}
+                </div>
+                );
+              })}
               {players.length === 0 && <div style={{ color: "var(--muted)", fontSize: 13, padding: 12 }}>No players added yet.</div>}
             </div>
           </div>
