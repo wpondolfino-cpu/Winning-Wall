@@ -23,6 +23,7 @@ import { getMyQuizzes, MyQuiz } from "../../lib/quizzes";
 import { isScoutSheetEmpty, getPreviousSheetForOpponent, copyScoutSheetInto, getTeamTags, TeamTag } from "../../lib/scoutSheets";
 import { formatDateOnly } from "../../lib/schedule";
 import { cleanNote } from "../../lib/plays";
+import RosterPasteModal from "./RosterPasteModal";
 import { SheetFilmButtons, SheetFilmPanelView, type SheetFilmPanel } from "../film/SheetFilm";
 import { OFF_STRENGTH_STARTERS, PLAN_TO_GUARD_STARTERS, DEF_STRENGTH_STARTERS, PLAN_TO_ATTACK_STARTERS, TEAM_OFF_STRENGTH_STARTERS, PRESS_OPTS, PRESS_PLAN_OPTS, BLOB_SLOB_D_OPTS, BLOB_SLOB_D_PLAN_OPTS } from "../../lib/scoutOptions";
 
@@ -65,6 +66,7 @@ export default function ScoutSheetBuilder({ scoutSheetId, canManage, onClose, on
   const [sheetRosterId, setSheetRosterId] = useState<string | null | undefined>(undefined);
   const [team, setTeam] = useState<TeamTag | null>(null);
   const [newName, setNewName] = useState("");
+  const [pasting, setPasting] = useState(false);   // 📋 Paste roster
   const [detailPlayerId, setDetailPlayerId] = useState<string | null>(null);
   // Players: this sheet's quiz, for the button at the top of the sheet.
   const [myQuiz, setMyQuiz] = useState<MyQuiz | null>(null);
@@ -528,8 +530,11 @@ function joinHeight(ft: string, inch: string): string {
                 <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Player name"
                   onKeyDown={e => { if (e.key === "Enter") addPlayer(); }} style={{ ...inputStyle, flex: 1 }} />
                 <button type="button" onClick={addPlayer} style={{ background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "0 16px", fontWeight: 600, cursor: "pointer" }}>Add</button>
+                <button type="button" onClick={() => setPasting(true)} title="Paste a whole roster from a doc, website, spreadsheet or photo"
+                  style={{ background: "var(--surface2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 8, padding: "0 14px", fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>📋 Paste roster</button>
               </div>
             )}
+            {pasting && <RosterPasteModal scoutSheetId={scoutSheetId} existing={players} onClose={() => setPasting(false)} onAdded={() => load()} />}
 
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {players.map(p => (
