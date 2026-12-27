@@ -100,20 +100,32 @@ async function handler(req, res) {
   const url = process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL;
   const key = process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY;
   let rows = [];
-  if (url && key && /^[a-f0-9]{32,}$/i.test(token)) {
+  if (!url || !key) {
+    // Shows which setting is missing by name only (never a value).
+    console.error("schedule feed: missing", !url ? "VITE_SUPABASE_URL" : "", !key ? "VITE_SUPABASE_ANON_KEY" : "");
+    res.status(500).send(`Calendar link isn't set up: the server can't see ${!url ? "VITE_SUPABASE_URL " : ""}${!key ? "VITE_SUPABASE_ANON_KEY" : ""}.`);
+    return;
+  }
+  if (/^[a-f0-9]{32,}$/i.test(token)) {
+    let r;
     try {
       const headers = { apikey: key, "Content-Type": "application/json" };
       if (key.startsWith("eyJ")) headers.Authorization = `Bearer ${key}`;
-      const r = await fetch(`${url}/rest/v1/rpc/schedule_feed`, { method: "POST", headers, body: JSON.stringify({ p_token: token }) });
-      if (r.ok) rows = await r.json();
-      else {
-        res.status(502).send("Couldn't load the schedule right now.");
-        return;
-      }
-    } catch {
-      res.status(502).send("Couldn't load the schedule right now.");
+      r = await fetch(`${url.replace(/\/+$/, "")}/rest/v1/rpc/schedule_feed`, { method: "POST", headers, body: JSON.stringify({ p_token: token }) });
+    } catch (e) {
+      console.error("schedule feed: couldn't reach the database:", e && e.message);
+      res.status(502).send(`Couldn't load the schedule right now (couldn't reach the database: ${e && e.message}).`);
       return;
     }
+    if (!r.ok) {
+      // The database's own error (what failed and why) -- no keys in it.
+      let detail = "";
+      try { const b = await r.json(); detail = [b.code, b.message, b.hint, b.details].filter(Boolean).join(" | "); } catch { /* not JSON */ }
+      console.error("schedule feed: database said", r.status, detail);
+      res.status(502).send(`Couldn't load the schedule right now (database ${r.status}: ${detail || "no details"}).`);
+      return;
+    }
+    rows = await r.json();
   }
   const program = rows[0]?.program_name ?? "Winning Wall";
   const teams = [...new Set(rows.map((r) => r.team_name).filter(Boolean))];
