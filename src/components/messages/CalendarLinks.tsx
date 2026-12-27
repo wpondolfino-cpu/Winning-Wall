@@ -28,9 +28,12 @@ const chip = (on: boolean, color?: string): CSSProperties => ({
 
 /** The link calendar apps read. */
 export function feedUrl(token: string): string { return `${window.location.origin}/api/schedule?t=${token}`; }
-// "webcals:" is the secure way to subscribe (plain "webcal:" made iPhones warn
-// "Insecure connection"); Google gets the https link itself.
-const webcal = (token: string) => feedUrl(token).replace(/^https?:/, "webcals:");
+// iPhones only open "webcal:" links into Calendar ("webcals:" did nothing).
+// iPhone may warn "Insecure connection" -- Continue is fine; the site moves
+// it to a secure connection, and the link only shows the schedule. For no
+// warning at all: Settings → Calendar → Accounts → Add Subscribed Calendar
+// with the Copy link address (https). Google gets the https link itself.
+const webcal = (token: string) => feedUrl(token).replace(/^https?:/, "webcal:");
 const googleAdd = (token: string) => `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(feedUrl(token))}`;
 
 function ago(iso: string | null): string {
@@ -76,7 +79,7 @@ export default function CalendarLinks() {
   }
 
   async function send(f: Feed) {
-    const text = `Here's the ${who(f)} schedule for your phone's calendar. Tap to add it (iPhone):`;
+    const text = `Here's the ${who(f)} schedule for your phone's calendar. iPhone: tap the link, then Subscribe (if it says "Insecure connection", tap Continue):`;
     const url = webcal(f.token);
     if (navigator.share) {
       try { await navigator.share({ title: "Team schedule", text: `${text}\n${url}\n\nGoogle Calendar: ${googleAdd(f.token)}` }); return; } catch { /* cancelled: copy instead */ }
@@ -143,6 +146,9 @@ export default function CalendarLinks() {
             <button type="button" onClick={() => copy(f)} style={btn("plain")}>Copy link</button>
             <span style={{ flex: 1 }} />
             <button type="button" onClick={() => turnOff(f)} style={btn("danger")}>Turn off</button>
+          </div>
+          <div style={{ ...sub, marginTop: 6 }}>
+            iPhone may say "Insecure connection": tap Continue, then Subscribe. (No warning: Settings → Calendar → Accounts → Add Account → Other → Add Subscribed Calendar, and paste the Copy link address.)
           </div>
         </div>
       ))}
