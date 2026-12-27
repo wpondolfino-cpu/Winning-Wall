@@ -30,7 +30,7 @@ import { inputStyle } from "../../lib/inputStyle";
 import {
   ScoutingGame, Ranking, OurGame, ScoutMode, getScoutingGames, getRankings, getOurUpcomingGames,
   addScout, setScoutMode, setScoutTeam, removeScout, addVideo, removeVideo, deleteScoutingGame, updateScoutingGame, videoInfo,
-  teamKey, isTBA, pickOurGame, isVarsityName, isoDate, parseIso, weekStart, addDays, seasonStartYear, shortTeamName,
+  teamKey, isTBA, pickOurGame, isVarsityName, isoDate, parseIso, weekStart, addDays, seasonStartYear,
 } from "../../lib/scoutingCalendar";
 import { PasteGamesModal, AddGameModal, RankingsModal } from "./ScoutingImport";
 import ShareFilm from "./ShareFilm";
@@ -590,15 +590,9 @@ function GameCard({ g, showDay, ours, staff, me, coachLabel, act, onTeam, onMake
                   )}
                   <a href={v.url} target="_blank" rel="noopener noreferrer" style={{ ...linkBtn, textDecoration: "none" }}>Open in {info.label} ↗</a>
                   {info.kind === "youtube" && onWatchAndScout && (
-                    <button type="button" style={linkBtn} title="Watch this film with the team's scout sheet beside it"
+                    <button type="button" style={linkBtn} title="Watch, scout and make clips: this film with the team's scout sheet beside it"
                       onClick={() => onWatchAndScout({ url: v.url, teams: [g.away_team, g.home_team] })}>
-                      📝 Watch &amp; scout
-                    </button>
-                  )}
-                  {info.kind === "youtube" && onMakeClips && (
-                    <button type="button" style={linkBtn} title="Cut clips from this film into a playlist for players"
-                      onClick={() => onMakeClips({ url: v.url, videoId: v.id, label: `${shortTeamName(g.away_team)} @ ${shortTeamName(g.home_team)} · ${shortDate(g.game_date)}${v.note ? ` · ${v.note}` : ""}`, teams: [g.away_team, g.home_team] })}>
-                      ✂ Make clips
+                      🎬 Watch
                     </button>
                   )}
                   <ShareFilm videoId={v.id} sharedRosterIds={v.shared_roster_ids ?? []} playerNote={v.player_note ?? null} isYouTube={info.kind === "youtube"}

@@ -22,8 +22,8 @@ import {
 import YouTubePlayer, { type YouTubePlayerHandle } from "./YouTubePlayer";
 import PlaylistPlayer from "./PlaylistPlayer";
 
-/** A film to cut clips from. */
-export interface ClipSource { url: string; videoId?: string | null; label: string; teams?: string[] }
+import type { ClipSource } from "../../lib/filmClips";
+export type { ClipSource };
 
 interface Player { id: string; name: string; home_roster_id: string | null; extra_roster_ids: string[] | null }
 
@@ -226,7 +226,7 @@ function PlaylistEditor({ playlist, films, initialFilm, resume, teams, teamName,
   );
 }
 
-function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError }: {
+export function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError }: {
   clip: FilmClip; index: number; last: boolean;
   onMove: (d: -1 | 1) => void; onSaved: (patch: Partial<FilmClip>) => void; onDelete: () => void; onError: (e: string) => void;
 }) {
@@ -471,7 +471,7 @@ function ClipMaker({ playlistId, films, initialFilm, resume, onAdd }: {
 }
 
 /** The clip's start or end time: tap it and type ("12:34", "1:02:03" or "754" seconds). */
-function TimeBox({ value, onSet, dark = false }: { value: number | null; onSet: (seconds: number) => void; dark?: boolean }) {
+export function TimeBox({ value, onSet, dark = false }: { value: number | null; onSet: (seconds: number) => void; dark?: boolean }) {
   const [text, setText] = useState(value != null ? clock(value) : "");
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(value != null ? clock(value) : ""); setBad(false); }, [value]);

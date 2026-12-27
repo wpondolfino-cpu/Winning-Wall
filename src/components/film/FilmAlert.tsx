@@ -28,7 +28,7 @@ export function useFilmByTeam(enabled: boolean, opponentNames: string[]) {
     if (!enabled) return;
     const [films, lists, watch] = await Promise.all([
       getMySharedFilms(),
-      getPlaylists().then(ls => ls.filter(p => p.shared_roster_ids.length > 0)),
+      getPlaylists(),   // only the ones they can see (SQL 246)
       (async () => { const r = await supabase.from("film_watch_time").select("video_id, playlist_id, seconds, opens"); return (r.data ?? []) as any[]; })(),
     ]);
     const seen = new Set(watch.filter(w => (w.seconds ?? 0) > 0 || (w.opens ?? 0) > 0).flatMap(w => [w.video_id, w.playlist_id]).filter(Boolean));

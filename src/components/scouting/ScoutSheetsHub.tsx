@@ -17,7 +17,6 @@ import { useFilmByTeam, FilmAlert, FilmBadge } from "../film/FilmAlert";
 import { teamKey } from "../../lib/scoutingCalendar";
 import CoachTeamFilm from "../film/CoachTeamFilm";
 import WatchAndScout, { type WatchTarget } from "../film/WatchAndScout";
-import type { ClipSource } from "../film/ClipsManager";
 import { resolveScoutSheet, pickTeamToScout } from "../../lib/watchScout";
 
 interface Props {
@@ -28,8 +27,6 @@ interface Props {
   canManage: boolean; // coach/admin = true, player = false (read-only, published only)
   /** Coaches: open Watch & scout on this film (📝 Watch & scout on the Calendar). */
   initialWatch?: { url: string; teams: string[] } | null;
-  /** Coaches: ✂ Make clips on a team's film opens the Clips tab. */
-  onMakeClips?: (film: ClipSource) => void;
 }
 
 /** A team's name in its colour, so varsity and JV rows can't be confused. */
@@ -386,8 +383,9 @@ export default function ScoutSheetsHub(props: Props) {
         <button type="button" onClick={() => setActiveOpponent(null)} style={{ marginBottom: 16, background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 13 }}>← All opponents</button>
         {error && <div className="error-msg">{error}</div>}
         {!canManage && <FilmToWatch team={activeOpponent.name} />}
-        {canManage && <CoachTeamFilm team={activeOpponent.name} onMakeClips={props.onMakeClips}
-          onWatchAndScout={url => startWatch(activeOpponent.name, { filmUrl: url })} />}
+        {canManage && <CoachTeamFilm team={activeOpponent.name} opponentId={activeOpponent.id}
+          published={allSheets.some((s: any) => s.status === "published")}
+          onWatch={url => startWatch(activeOpponent.name, { filmUrl: url })} />}
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
           <div onClick={() => canManage && fileRef.current?.click()} style={{ width: 56, height: 56, borderRadius: 12, background: "var(--surface2)", display: "flex", alignItems: "center", justifyContent: "center", cursor: canManage ? "pointer" : "default", overflow: "hidden" }}>

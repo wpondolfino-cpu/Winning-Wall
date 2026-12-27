@@ -15,7 +15,9 @@ export default function PlaylistsForPlayers({ team, counted = true, untaggedOnly
 
   useEffect(() => {
     getPlaylists().then(async all => {
-      const mine = includeUnshared ? all : all.filter(p => p.shared_roster_ids.length > 0);
+      // The database only hands players the playlists they can see: shared with
+      // their team, or the team's scout sheet is published (SQL 246).
+      const mine = all;
       const shown = team ? playlistsOfTeam(mine, team) : untaggedOnly ? mine.filter(p => !p.opponent) : mine;
       setLists(shown);
       const entries = await Promise.all(shown.map(async p => [p.id, await getClips(p.id)] as const));

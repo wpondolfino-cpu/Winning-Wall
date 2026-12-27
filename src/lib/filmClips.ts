@@ -16,6 +16,8 @@ export interface FilmPlaylist {
   id: string;
   title: string;
   opponent: string | null;
+  /** The team page it lives on (SQL 246). Players see it once that team's scout sheet is published. */
+  opponent_id?: string | null;
   player_note: string | null;
   shared_roster_ids: string[];
   shared_at: string | null;
@@ -58,10 +60,12 @@ export async function getPlaylists(): Promise<FilmPlaylist[]> {
   return ((data ?? []) as FilmPlaylist[]).map(p => ({ ...p, shared_roster_ids: p.shared_roster_ids ?? [] }));
 }
 
-export async function createPlaylist(title: string, opponent: string | null): Promise<{ playlist: FilmPlaylist | null; error: string | null }> {
+export async function createPlaylist(title: string, opponent: string | null, opponentId: string | null = null): Promise<{ playlist: FilmPlaylist | null; error: string | null }> {
   const { data: { session } } = await supabase.auth.getSession();
+  const row: Record<string, unknown> = { title: title.trim(), opponent: opponent?.trim() || null, created_by: session?.user?.id ?? null };
+  if (opponentId) row.opponent_id = opponentId;
   const { data, error } = await supabase.from("film_playlists")
-    .insert({ title: title.trim(), opponent: opponent?.trim() || null, created_by: session?.user?.id ?? null })
+    .insert(row)
     .select().single();
   return { playlist: data ? { ...(data as FilmPlaylist), shared_roster_ids: (data as FilmPlaylist).shared_roster_ids ?? [] } : null, error: msg(error) };
 }
@@ -84,11 +88,14 @@ export async function deletePlaylist(id: string): Promise<Result> {
   return { error: msg(error) };
 }
 
-/** Playlists about a team, for its scout sheet. */
-export function playlistsOfTeam(list: FilmPlaylist[], team: string): FilmPlaylist[] {
+/** Playlists on a team's page: by the team page itself, or the team name they were given. */
+export function playlistsOfTeam(list: FilmPlaylist[], team: string, opponentId?: string | null): FilmPlaylist[] {
   const k = teamKey(team);
-  return list.filter(p => p.opponent && teamKey(p.opponent) === k);
+  return list.filter(p => (opponentId && p.opponent_id === opponentId) || (p.opponent && teamKey(p.opponent) === k));
 }
+
+/** A film to clip from (a Calendar film, or a pasted YouTube link). */
+export interface ClipSource { url: string; videoId?: string | null; label: string; teams?: string[] }
 
 // ── Clips ───────────────────────────────────────────────────
 

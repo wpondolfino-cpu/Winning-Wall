@@ -402,10 +402,10 @@ function joinHeight(ft: string, inch: string): string {
               background: team.color, color: "#fff" }}>{team.name}</span>
           )}
           {canManage && onWatchAndScout && (
-            <button type="button" onClick={() => onWatchAndScout(opponentName)} title="Watch this team's film with this sheet beside it"
+            <button type="button" onClick={() => onWatchAndScout(opponentName)} title="Watch this team's film with this sheet beside it, and make clips"
               style={{ marginLeft: "auto", background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "5px 12px",
                 fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
-              ▶ Watch &amp; scout
+              🎬 Film
             </button>
           )}
         </div>}
