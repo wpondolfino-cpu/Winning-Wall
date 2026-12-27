@@ -102,15 +102,35 @@ function PlaylistDetail({ playlist, clips, onClips, onRenamed, onDeleted }: {
   const watched = players.filter(p => (totals.get(p.id)?.seconds ?? 0) > 0)
     .sort((a, b) => (totals.get(b.id)!.seconds - totals.get(a.id)!.seconds) || a.name.localeCompare(b.name));
 
-  async function move(i: number, d: -1 | 1) {
-    const j = i + d;
-    if (j < 0 || j >= clips.length) return;
-    const next = [...clips];
-    [next[i], next[j]] = [next[j], next[i]];
+  async function saveOrder(next: FilmClip[]) {
     onClips(next);
     const { error } = await reorderClips(next.map(c => c.id));
     if (error) setErr(error);
   }
+  function move(i: number, d: -1 | 1) {
+    const j = i + d;
+    if (j < 0 || j >= clips.length) return;
+    const next = [...clips];
+    [next[i], next[j]] = [next[j], next[i]];
+    saveOrder(next);
+  }
+
+  // Computers: drag a clip by its ⠿ handle to a new spot (the arrows stay for phones).
+  const canDrag = typeof window !== "undefined" && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
+  const [armed, setArmed] = useState<string | null>(null);     // mouse is down on this clip's handle
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overAt, setOverAt] = useState<number | null>(null);  // drop line goes above this row (clips.length = after the last)
+  function drop() {
+    if (dragId == null || overAt == null) return;
+    const from = clips.findIndex(c => c.id === dragId);
+    let to = overAt > from ? overAt - 1 : overAt;
+    if (from < 0 || to === from) return;
+    const next = [...clips];
+    const [m] = next.splice(from, 1);
+    next.splice(to, 0, m);
+    saveOrder(next);
+  }
+  const endDrag = () => { setDragId(null); setOverAt(null); setArmed(null); };
 
   return (
     <div style={{ marginTop: 8, display: "grid", gap: 10 }}>
@@ -134,13 +154,30 @@ function PlaylistDetail({ playlist, clips, onClips, onRenamed, onDeleted }: {
       <div>
         {clips.length === 0 && <div style={{ fontSize: 12.5, color: "var(--muted)" }}>No clips in this playlist.</div>}
         {clips.map((c, i) => (
-          <ClipRow key={c.id} clip={c} index={i} last={i === clips.length - 1}
+          <div key={c.id} draggable={canDrag && armed === c.id}
+            onDragStart={e => { setDragId(c.id); e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", c.id); } catch { /* fine */ } }}
+            onDragOver={e => {
+              if (!dragId) return;
+              e.preventDefault();
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              setOverAt(e.clientY < r.top + r.height / 2 ? i : i + 1);
+            }}
+            onDrop={e => { e.preventDefault(); drop(); endDrag(); }}
+            onDragEnd={endDrag}
+            style={{ opacity: dragId === c.id ? 0.4 : 1,
+              boxShadow: overAt === i && dragId ? "inset 0 2px 0 var(--royal)" : overAt === i + 1 && i === clips.length - 1 && dragId ? "inset 0 -2px 0 var(--royal)" : "none" }}>
+          <ClipRow clip={c} index={i} last={i === clips.length - 1}
+            handle={canDrag ? (
+              <span title="Drag to move" aria-hidden="true" onMouseDown={() => setArmed(c.id)} onMouseUp={() => setArmed(null)}
+                style={{ cursor: "grab", color: "var(--muted)", fontSize: 15, padding: "0 2px", userSelect: "none" }}>⠿</span>
+            ) : undefined}
             onMove={d => move(i, d)} onSaved={patch => onClips(clips.map(x => x.id === c.id ? { ...x, ...patch } : x))}
             onDelete={async () => {
               if (!confirm(`Remove clip "${c.title}"?`)) return;
               const { error } = await deleteClip(c.id);
               if (error) setErr(error); else onClips(clips.filter(x => x.id !== c.id));
             }} onError={setErr} />
+          </div>
         ))}
       </div>
       <div style={{ fontSize: 12.5 }}>

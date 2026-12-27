@@ -226,8 +226,10 @@ function PlaylistEditor({ playlist, films, initialFilm, resume, teams, teamName,
   );
 }
 
-export function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError }: {
+export function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError, handle }: {
   clip: FilmClip; index: number; last: boolean;
+  /** A drag handle shown before the number (computers: drag to reorder). */
+  handle?: React.ReactNode;
   onMove: (d: -1 | 1) => void; onSaved: (patch: Partial<FilmClip>) => void; onDelete: () => void; onError: (e: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -237,6 +239,7 @@ export function ClipRow({ clip, index, last, onMove, onSaved, onDelete, onError 
   return (
     <div style={{ borderTop: index ? "1px solid var(--border)" : "none", padding: "6px 0" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        {handle}
         <span style={{ width: 20, color: "var(--muted)", fontSize: 12.5 }}>{index + 1}</span>
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: "block", fontSize: 13.5, fontWeight: 600 }}>{clip.title}</span>

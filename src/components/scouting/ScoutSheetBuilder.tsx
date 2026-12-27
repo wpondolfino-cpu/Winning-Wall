@@ -586,7 +586,7 @@ function joinHeight(ft: string, inch: string): string {
 
         {tab === "offense" && (
           <div>
-            <ChipSection label="Team Offensive Strengths" options={TEAM_OFF_STRENGTH_STARTERS} selected={sheet.team_offensive_strengths ?? []}
+            <ChipSection label="Team Offensive Strengths" options={TEAM_OFF_STRENGTH_STARTERS} listKey="TEAM_OFF_STRENGTH_STARTERS" canEdit={canManage} selected={sheet.team_offensive_strengths ?? []}
               onToggle={v => canManage && toggleTeamStrength(v)} onAddCustom={v => canManage && toggleTeamStrength(v)} />
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "18px 0 10px" }}>
@@ -609,14 +609,14 @@ function joinHeight(ft: string, inch: string): string {
 
             <div style={{ background: "var(--surface2)", borderRadius: 10, padding: 12, marginBottom: 20 }}>
               <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>Press</div>
-              <ChipSection label="Press" options={PRESS_OPTS} selected={pressChips} onToggle={v => canManage && togglePressChip(v)} onAddCustom={v => canManage && togglePressChip(v)} />
-              <ChipSection label="Plan to attack" options={PRESS_PLAN_OPTS} selected={pressPlan} onToggle={v => canManage && togglePressPlan(v)} onAddCustom={v => canManage && togglePressPlan(v)} />
+              <ChipSection label="Press" options={PRESS_OPTS} listKey="PRESS_OPTS" canEdit={canManage} selected={pressChips} onToggle={v => canManage && togglePressChip(v)} onAddCustom={v => canManage && togglePressChip(v)} />
+              <ChipSection label="Plan to attack" options={PRESS_PLAN_OPTS} listKey="PRESS_PLAN_OPTS" canEdit={canManage} selected={pressPlan} onToggle={v => canManage && togglePressPlan(v)} onAddCustom={v => canManage && togglePressPlan(v)} />
             </div>
 
             <div style={{ background: "var(--surface2)", borderRadius: 10, padding: 12 }}>
               <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>BLOB/SLOB D</div>
-              <ChipSection label="Their look" options={BLOB_SLOB_D_OPTS} selected={blobSlobDChips} onToggle={v => canManage && toggleBlobSlobDChip(v)} onAddCustom={v => canManage && toggleBlobSlobDChip(v)} />
-              <ChipSection label="Plan to attack" options={BLOB_SLOB_D_PLAN_OPTS} selected={blobSlobDPlan} onToggle={v => canManage && toggleBlobSlobDPlan(v)} onAddCustom={v => canManage && toggleBlobSlobDPlan(v)} />
+              <ChipSection label="Their look" options={BLOB_SLOB_D_OPTS} listKey="BLOB_SLOB_D_OPTS" canEdit={canManage} selected={blobSlobDChips} onToggle={v => canManage && toggleBlobSlobDChip(v)} onAddCustom={v => canManage && toggleBlobSlobDChip(v)} />
+              <ChipSection label="Plan to attack" options={BLOB_SLOB_D_PLAN_OPTS} listKey="BLOB_SLOB_D_PLAN_OPTS" canEdit={canManage} selected={blobSlobDPlan} onToggle={v => canManage && toggleBlobSlobDPlan(v)} onAddCustom={v => canManage && toggleBlobSlobDPlan(v)} />
             </div>
           </div>
         )}
@@ -711,16 +711,16 @@ function joinHeight(ft: string, inch: string): string {
               <button className="modal-close" onClick={() => setDetailPlayerId(null)}>✕</button>
               <h3 style={{ marginTop: 0 }}>{detailPlayer.name}</h3>
 
-              <ChipSection label="Offensive Strengths" options={OFF_STRENGTH_STARTERS} selected={detailPlayer.offensive_strengths}
+              <ChipSection label="Offensive Strengths" options={OFF_STRENGTH_STARTERS} listKey="OFF_STRENGTH_STARTERS" canEdit={canManage} selected={detailPlayer.offensive_strengths}
                 onToggle={v => canManage && toggleChip(detailPlayer, "offensive_strengths", v)}
                 onAddCustom={v => canManage && toggleChip(detailPlayer, "offensive_strengths", v)} />
-              <ChipSection label="Plan to Guard" options={PLAN_TO_GUARD_STARTERS} selected={detailPlayer.plan_to_guard}
+              <ChipSection label="Plan to Guard" options={PLAN_TO_GUARD_STARTERS} listKey="PLAN_TO_GUARD_STARTERS" canEdit={canManage} selected={detailPlayer.plan_to_guard}
                 onToggle={v => canManage && toggleChip(detailPlayer, "plan_to_guard", v)}
                 onAddCustom={v => canManage && toggleChip(detailPlayer, "plan_to_guard", v)} />
-              <ChipSection label="Defensive Strengths" options={DEF_STRENGTH_STARTERS} selected={detailPlayer.defensive_strengths}
+              <ChipSection label="Defensive Strengths" options={DEF_STRENGTH_STARTERS} listKey="DEF_STRENGTH_STARTERS" canEdit={canManage} selected={detailPlayer.defensive_strengths}
                 onToggle={v => canManage && toggleChip(detailPlayer, "defensive_strengths", v)}
                 onAddCustom={v => canManage && toggleChip(detailPlayer, "defensive_strengths", v)} />
-              <ChipSection label="Plan to Attack" options={PLAN_TO_ATTACK_STARTERS} selected={detailPlayer.plan_to_attack}
+              <ChipSection label="Plan to Attack" options={PLAN_TO_ATTACK_STARTERS} listKey="PLAN_TO_ATTACK_STARTERS" canEdit={canManage} selected={detailPlayer.plan_to_attack}
                 onToggle={v => canManage && toggleChip(detailPlayer, "plan_to_attack", v)}
                 onAddCustom={v => canManage && toggleChip(detailPlayer, "plan_to_attack", v)} />
 

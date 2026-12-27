@@ -74,24 +74,24 @@ export default function DefenseSection({ label, data, onChange, canManage }: Pro
             ))}
           </div>
 
-          <ChipSection label="Structure" options={STRUCTURE_OPTS} selected={d.man.structure}
+          <ChipSection label="Structure" options={STRUCTURE_OPTS} listKey="STRUCTURE_OPTS" canEdit={canManage} selected={d.man.structure}
             onToggle={v => canManage && patchMan({ structure: toggle(d.man.structure, v) })}
             onAddCustom={v => canManage && patchMan({ structure: toggle(d.man.structure, v) })} />
-          <ChipSection label="Plan to attack" options={STRUCTURE_PLAN_OPTS} selected={d.man.structurePlan}
+          <ChipSection label="Plan to attack" options={STRUCTURE_PLAN_OPTS} listKey="STRUCTURE_PLAN_OPTS" canEdit={canManage} selected={d.man.structurePlan}
             onToggle={v => canManage && patchMan({ structurePlan: toggle(d.man.structurePlan, v) })}
             onAddCustom={v => canManage && patchMan({ structurePlan: toggle(d.man.structurePlan, v) })} />
 
-          <ChipSection label="Off ball" options={OFF_BALL_OPTS} selected={d.man.offBall}
+          <ChipSection label="Off ball" options={OFF_BALL_OPTS} listKey="OFF_BALL_OPTS" canEdit={canManage} selected={d.man.offBall}
             onToggle={v => canManage && patchMan({ offBall: toggle(d.man.offBall, v) })}
             onAddCustom={v => canManage && patchMan({ offBall: toggle(d.man.offBall, v) })} />
-          <ChipSection label="Plan to attack" options={OFF_BALL_PLAN_OPTS} selected={d.man.offBallPlan}
+          <ChipSection label="Plan to attack" options={OFF_BALL_PLAN_OPTS} listKey="OFF_BALL_PLAN_OPTS" canEdit={canManage} selected={d.man.offBallPlan}
             onToggle={v => canManage && patchMan({ offBallPlan: toggle(d.man.offBallPlan, v) })}
             onAddCustom={v => canManage && patchMan({ offBallPlan: toggle(d.man.offBallPlan, v) })} />
 
-          <ChipSection label="Ball screen" options={BALL_SCREEN_OPTS} selected={d.man.ballScreen}
+          <ChipSection label="Ball screen" options={BALL_SCREEN_OPTS} listKey="BALL_SCREEN_OPTS" canEdit={canManage} selected={d.man.ballScreen}
             onToggle={v => canManage && patchMan({ ballScreen: toggle(d.man.ballScreen, v) })}
             onAddCustom={v => canManage && patchMan({ ballScreen: toggle(d.man.ballScreen, v) })} />
-          <ChipSection label="Plan to attack" options={BALL_SCREEN_PLAN_OPTS} selected={d.man.ballScreenPlan}
+          <ChipSection label="Plan to attack" options={BALL_SCREEN_PLAN_OPTS} listKey="BALL_SCREEN_PLAN_OPTS" canEdit={canManage} selected={d.man.ballScreenPlan}
             onToggle={v => canManage && patchMan({ ballScreenPlan: toggle(d.man.ballScreenPlan, v) })}
             onAddCustom={v => canManage && patchMan({ ballScreenPlan: toggle(d.man.ballScreenPlan, v) })} />
         </div>
@@ -99,13 +99,13 @@ export default function DefenseSection({ label, data, onChange, canManage }: Pro
 
       {d.base === "zone" && (
         <div>
-          <ChipSection label="Zone type" options={ZONE_TYPE_OPTS} selected={d.zone.type}
+          <ChipSection label="Zone type" options={ZONE_TYPE_OPTS} listKey="ZONE_TYPE_OPTS" canEdit={canManage} selected={d.zone.type}
             onToggle={v => canManage && patchZone({ type: toggle(d.zone.type, v) })}
             onAddCustom={v => canManage && patchZone({ type: toggle(d.zone.type, v) })} />
-          <ChipSection label="Structure" options={ZONE_STRUCTURE_OPTS} selected={d.zone.structure}
+          <ChipSection label="Structure" options={ZONE_STRUCTURE_OPTS} listKey="ZONE_STRUCTURE_OPTS" canEdit={canManage} selected={d.zone.structure}
             onToggle={v => canManage && patchZone({ structure: toggle(d.zone.structure, v) })}
             onAddCustom={v => canManage && patchZone({ structure: toggle(d.zone.structure, v) })} />
-          <ChipSection label="Plan to attack" options={ZONE_PLAN_OPTS} selected={d.zone.plan}
+          <ChipSection label="Plan to attack" options={ZONE_PLAN_OPTS} listKey="ZONE_PLAN_OPTS" canEdit={canManage} selected={d.zone.plan}
             onToggle={v => canManage && patchZone({ plan: toggle(d.zone.plan, v) })}
             onAddCustom={v => canManage && patchZone({ plan: toggle(d.zone.plan, v) })} />
         </div>
