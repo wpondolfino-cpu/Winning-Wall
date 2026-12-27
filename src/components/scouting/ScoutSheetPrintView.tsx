@@ -48,6 +48,24 @@ function summarizeDefense(d: DefenseSectionData | undefined): { look: string; at
   return { look, attack };
 }
 
+/**
+ * The printed Notes column: everything picked for the player plus the typed
+ * note, short labels so it stays compact -- e.g.
+ * "Off: Rebounder · Guard: Must box · Def: Shot blocker · Attack: Up fake · Hard right".
+ * (It used to print only the first 2 chips, and the note only when there were none.)
+ */
+function playerNotes(p: ScoutPlayer): { label: string; text: string }[] {
+  const out: { label: string; text: string }[] = [];
+  const add = (label: string, list: string[] | null | undefined) => { if (list && list.length) out.push({ label, text: list.join(", ") }); };
+  add("Off", p.offensive_strengths);
+  add("Guard", p.plan_to_guard);
+  add("Def", p.defensive_strengths);
+  add("Attack", p.plan_to_attack);
+  const note = (p.notes ?? "").trim();
+  if (note) out.push({ label: "", text: note });
+  return out;
+}
+
 function hasScoutingData(p: ScoutPlayer): boolean {
   return p.is_starter || p.markers.length > 0 || p.offensive_strengths.length > 0 ||
     p.defensive_strengths.length > 0 || p.plan_to_guard.length > 0 || p.plan_to_attack.length > 0 ||
@@ -163,7 +181,11 @@ export default function ScoutSheetPrintView({
                 <td>{p.grade ?? "—"}</td>
                 <td>{p.dominant_hand ?? "—"}</td>
                 <td>{p.assigned_to_profile_id ? "Assigned" : "—"}</td>
-                <td>{[...p.offensive_strengths, ...p.plan_to_attack].slice(0, 2).join(", ") || (p.notes ?? "").slice(0, 40)}</td>
+                <td style={{ verticalAlign: "top" }}>
+                  {playerNotes(p).map((n, i) => (
+                    <span key={i}>{i > 0 && " · "}{n.label && <b>{n.label}: </b>}{n.text}</span>
+                  ))}
+                </td>
               </tr>
             ))}
           </tbody>
