@@ -238,7 +238,8 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
         <QuizPlayVisual visual={question.visual} onReady={() => {
           setReady(true);
           // Played first: the clock for points starts now, not when it was served.
-          if (attemptId && (question.visual?.hide_after || question.visual?.lead_frames?.length)) {
+          // (Clips: the server starts their clock when the clip would end.)
+          if (attemptId && !question.visual?.clip && (question.visual?.hide_after || question.visual?.lead_frames?.length)) {
             markQuizReady(attemptId, question.question_id).catch(() => { /* points fall back to served time */ });
           }
         }}

@@ -1945,7 +1945,7 @@ export async function dropQuestion(questions: QuizQuestion[], dragId: string, ov
 }
 
 /**
- * Fix the right answer on a published quiz (SQL 254): the key changes and
+ * Fix the right answer on a published quiz (SQL 253): the key changes and
  * everyone who already answered is regraded -- right/wrong, points, scores
  * and review decks. Places already given out stay as they were.
  */
@@ -2555,7 +2555,7 @@ export const answerReviewDeck = (questionId: string, optionId: string) =>
 // ── Points (SQL 251) ───────────────────────────────────────────
 // Right in 5 seconds or less 1,000; in 10, 500; slower, 250; wrong, 0.
 // Questions that take longer to read (check all that apply, or any answer
-// longer than 40 characters) get 10 and 20 seconds (SQL 253). Each part
+// longer than 40 characters) get 10 and 20 seconds (SQL 251). Each part
 // of a two-part question is timed on its own. Check all that apply: times
 // the share right. The server does the real grading; this copy is for
 // Quiz myself and the coach's preview.

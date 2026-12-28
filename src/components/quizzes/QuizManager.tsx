@@ -860,7 +860,7 @@ function QuestionRow(props: {
 }
 
 /**
- * ✓ Fix answer (published quizzes, SQL 254): pick the right answer(s), and
+ * ✓ Fix answer (published quizzes, SQL 253): pick the right answer(s), and
  * everyone who already answered is regraded.
  */
 function FixAnswerPanel({ q, onSave, onCancel }: { q: QuizQuestion; onSave: (ids: string[]) => void; onCancel: () => void }) {

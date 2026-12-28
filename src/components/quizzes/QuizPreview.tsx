@@ -114,7 +114,9 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   function beginQuestion(q: QuizQuestion) {
     setPicked(null); setTicks([]); setTapPoint(null); setFeedback(null); setInputError(null);
     setReady(!q.visual?.hide_after && !(q.visual?.lead_frames?.length));
-    readyAt.current = Date.now();
+    // A film clip: the clock starts when the clip would end (as on the server).
+    const clip = q.visual?.clip;
+    readyAt.current = Date.now() + (clip ? Math.max(0, clip.end - clip.start) * 1000 : 0);
     setRemaining(quiz.time_limit_seconds ?? null);
   }
 
@@ -138,7 +140,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
       : g ? !timedOut && g.exact
       : !timedOut && !!choice && choice === q.correct_option_id;
     const share = timedOut ? 0 : correct ? 1 : g ? g.credit : 0;
-    const points = Math.round(speedPoints((Date.now() - readyAt.current) / 1000, isLongQuestion(q)) * share);
+    const points = Math.round(speedPoints(Math.max(0, Date.now() - readyAt.current) / 1000, isLongQuestion(q)) * share);
     const a: Answer = { questionId: q.id, chosen: isTap || g ? null : choice, tap: isTap ? tapPoint : null, correct, timedOut, points,
       ...(g ? { ticks, credit: timedOut ? 0 : g.credit } : {}) };
     const next = [...answers, a];
@@ -329,7 +331,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
       </div>
 
       {q.visual && !(feedback && q.reveal) && (
-        <QuizPlayVisual key={`${q.id}-${run}`} visual={q.visual} onReady={() => { setReady(true); readyAt.current = Date.now(); }}
+        <QuizPlayVisual key={`${q.id}-${run}`} visual={q.visual} onReady={() => { setReady(true); if (!q.visual?.clip) readyAt.current = Date.now(); }}
           {...(q.qtype === "tap_place" ? {
             tap: tapPoint,
             onTap: (p: TapPoint) => { setTapPoint(p); setInputError(null); },

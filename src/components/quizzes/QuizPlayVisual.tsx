@@ -192,16 +192,19 @@ function PartLabel({ part, onReady }: { part?: { n: number; of: number } | null;
 }
 
 /**
- * A clip question: the clip plays once (start to end), then the answers
- * appear. ↺ Watch again replays it; "Show answers" is there in case the
- * video won't start (a phone blocking autoplay, a video that won't embed).
+ * A clip question: the answers are there right away while the clip plays
+ * (start to end). ↺ Watch again replays it; ⏭ Skip clip puts it away if it
+ * won't play or they've seen enough. The clock for points starts when the
+ * clip would end (SQL 251), so watching it costs nothing.
  */
 function QuizClipVisual({ clip, part, onReady, compact }: { clip: QuizClip; part?: { n: number; of: number } | null; onReady?: () => void; compact?: boolean }) {
   const ref = useRef<YouTubePlayerHandle>(null);
-  const [shown, setShown] = useState(false);
+  const [skipped, setSkipped] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ready = () => { if (!shown) { setShown(true); onReady?.(); } };
+  // Answers show right away -- never wait on the video.
+  useEffect(() => { if (!compact) onReady?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const btn = { background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "4px 10px", fontSize: 12, color: "var(--text)", cursor: "pointer", fontFamily: "inherit" } as const;
   if (compact) {
     return (
       <div style={{ fontSize: 12, color: "var(--muted)", background: "var(--surface2)", borderRadius: 8, padding: "6px 10px", display: "inline-block" }}>
@@ -212,22 +215,23 @@ function QuizClipVisual({ clip, part, onReady, compact }: { clip: QuizClip; part
   return (
     <div style={{ marginBottom: 12 }}>
       {part && <div style={{ fontSize: 12, fontWeight: 700, color: "var(--gold-text)", marginBottom: 6 }}>Part {part.n} of {part.of}</div>}
-      <YouTubePlayer ref={ref} videoId={clip.youtube_id} start={clip.start} end={clip.end} autoplay noFullscreen
-        onEnded={ready} onError={m => { setError(m); ready(); }} />
-      <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, fontSize: 12, color: "var(--muted)" }}>
-        {error ? <span style={{ color: "var(--danger-text)", flex: 1 }}>{error}</span>
-          : <span style={{ flex: 1 }}>{shown ? "Watch it again if you need to." : "Watch the clip — the answers show when it ends."}</span>}
-        <button type="button" onClick={() => { ref.current?.load(clip.youtube_id, clip.start, clip.end); }}
-          style={{ background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "4px 10px", fontSize: 12, color: "var(--text)", cursor: "pointer", fontFamily: "inherit" }}>
-          ↺ Watch again
-        </button>
-        {!shown && (
-          <button type="button" onClick={ready}
-            style={{ background: "none", border: "none", padding: 0, fontSize: 12, color: "var(--muted)", textDecoration: "underline", cursor: "pointer", fontFamily: "inherit" }}>
-            Show answers
-          </button>
-        )}
-      </div>
+      {skipped ? (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "var(--muted)" }}>
+          <span style={{ flex: 1 }}>🎬 Clip skipped.</span>
+          <button type="button" onClick={() => setSkipped(false)} style={btn}>↺ Watch it</button>
+        </div>
+      ) : (
+        <>
+          <YouTubePlayer ref={ref} videoId={clip.youtube_id} start={clip.start} end={clip.end} autoplay noFullscreen
+            onError={m => setError(m)} />
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, fontSize: 12, color: "var(--muted)" }}>
+            {error ? <span style={{ color: "var(--danger-text)", flex: 1 }}>{error}</span>
+              : <span style={{ flex: 1 }}>Watch the clip, then answer. Won't play? Skip it.</span>}
+            <button type="button" onClick={() => { ref.current?.load(clip.youtube_id, clip.start, clip.end); }} style={btn}>↺ Watch again</button>
+            <button type="button" onClick={() => setSkipped(true)} title="Put the clip away and just answer" style={{ ...btn, fontWeight: 700 }}>⏭ Skip clip</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
