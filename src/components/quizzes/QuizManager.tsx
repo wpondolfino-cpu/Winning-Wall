@@ -15,10 +15,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   Quiz, QuizBundle, QuizQuestion, QuestionDraft,
-  getQuizzesForSheet, getQuiz, getQuizBundle, regeneratePlayQuiz, quizKind, PLAY_QTYPE_LABEL,
+  getQuizzesForSheet, getQuiz, getQuizBundle, regeneratePlayQuiz, quizKind,
   rebuildScoutDraft, DEFAULT_SCOUT_PLAY_SETTINGS, PlayQuizSettings, PlayQType, createDraftForSheet, addQuestions, saveDraftQuestion,
   saveWording, deleteQuestion, moveQuestion, updateQuizSettings, publishQuiz, deleteQuiz,
-  draftQuestionsWithAi, duplicateQuestion, effectiveSections, SCOUT_SECTION_LABEL, sortQuestionsBySection,
+  draftQuestionsWithAi, duplicateQuestion, effectiveSections, qtypeLabel, SCOUT_SECTION_LABEL, sortQuestionsBySection,
 } from "../../lib/quizzes";
 import CopyFromQuiz from "./CopyFromQuiz";
 import ImportFromDocument from "./ImportFromDocument";
@@ -737,6 +737,7 @@ function QuestionRow(props: {
 }) {
   const { q, index, nameOf, canEdit, canRearrange } = props;
   const correct = q.options.find(o => o.id === q.correct_option_id);
+  const isRight = (id: string) => q.qtype === "multi" ? q.correct_option_ids.includes(id) : id === correct?.id;
   const sourceKind = q.source === "ai" ? "info" : q.source === "coach" ? "good" : "plain";
   return (
     <div style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderTop: "1px solid var(--border)" }}>
@@ -748,7 +749,7 @@ function QuestionRow(props: {
           </div>
         )}
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 3 }}>
-          <span style={pill(q.qtype ? "warn" : sourceKind)}>{q.qtype ? ((q.family === "scout_play" || q.family === "scout_special") && q.qtype === "name_play" ? "Name that set" : PLAY_QTYPE_LABEL[q.qtype]) : SOURCE_LABEL[q.source]}</span>
+          <span style={pill(q.qtype ? "warn" : sourceKind)}>{q.qtype ? ((q.family === "scout_play" || q.family === "scout_special") && q.qtype === "name_play" ? "Name that set" : qtypeLabel(q.qtype)) : SOURCE_LABEL[q.source]}</span>
           {q.group_part && <span style={pill("info")}>Part {q.group_part} of 2</span>}
           {q.visual?.caption && <span style={{ fontSize: 11, color: "var(--muted)" }}>{q.visual.caption}</span>}
           <span style={{ fontSize: 11, color: "var(--muted)" }}>
@@ -758,8 +759,8 @@ function QuestionRow(props: {
         <div style={{ fontSize: 13, fontWeight: 600 }}>{q.prompt}</div>
         <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
           {q.options.map(o => (
-            <span key={o.id} style={{ marginRight: 10, color: o.id === correct?.id ? "var(--success-text)" : undefined }}>
-              {o.id === correct?.id ? "✓ " : ""}{o.label}
+            <span key={o.id} style={{ marginRight: 10, color: isRight(o.id) ? "var(--success-text)" : undefined }}>
+              {isRight(o.id) ? "✓ " : ""}{o.label}
             </span>
           ))}
           {q.qtype === "tap_place"

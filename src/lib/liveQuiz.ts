@@ -9,14 +9,14 @@
 
 import { useEffect, useRef } from "react";
 import { supabase } from "./supabase";
-import type { QuizVisual, QuizReveal, TapPoint, PlayQType } from "./quizzes";
+import type { QuizVisual, QuizReveal, TapPoint, QType } from "./quizzes";
 
 export type LiveStatus = "lobby" | "question" | "reveal" | "scoreboard" | "ended";
 
 export interface LiveQuestion {
   question_id: string;
   prompt: string;
-  qtype: PlayQType | null;
+  qtype: QType | null;
   visual: QuizVisual | null;
   options: { id: string; label: string }[];
 }
@@ -40,6 +40,8 @@ export interface LiveHostState {
   correct_count: number | null;
   key: {
     correct_option_id: string | null;
+    /** Check all that apply (SQL 250). */
+    correct_option_ids?: string[] | null;
     correct_point: TapPoint | null;
     explanation: string | null;
     radius: number;
@@ -92,6 +94,9 @@ export const getMyLiveSessions = () =>
   rpc<{ id: string; quiz_title: string; status: LiveStatus }[]>("live_my_sessions").then(r => r ?? []);
 export const joinLive = (sessionId: string) => rpc<void>("live_join", { p_session: sessionId });
 export const getLiveState = (sessionId: string) => rpc<LivePlayerState>("live_state", { p_session: sessionId });
+/** Check all that apply: every tick, graded on the server (SQL 250). */
+export const answerLiveMulti = (sessionId: string, questionId: string, optionIds: string[]) =>
+  rpc<{ recorded: boolean }>("live_answer_multi", { p_session: sessionId, p_question: questionId, p_options: optionIds });
 export const answerLive = (sessionId: string, questionId: string, optionId: string | null, point: TapPoint | null) =>
   rpc<{ recorded: boolean }>("live_answer", {
     p_session: sessionId, p_question: questionId, p_option: optionId, p_x: point?.x ?? null, p_y: point?.y ?? null,

@@ -5,7 +5,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import {
-  QuizBundle, QuizResults as Results, getQuizResults, addToNextPractice, formatSeconds, PLAY_QTYPE_LABEL, PlayQType,
+  QuizBundle, QuizResults as Results, getQuizResults, addToNextPractice, formatSeconds, qtypeLabel, QType,
 } from "../../lib/quizzes";
 import { formatDateOnly } from "../../lib/schedule";
 import QuizAttemptReview from "./QuizAttemptReview";
@@ -104,7 +104,7 @@ export default function QuizResults({ bundle }: Props) {
       {/* ── By question type (play quizzes) ── */}
       {(() => {
         const typeOf = new Map(bundle.questions.map(q => [q.id, q.qtype]));
-        const totals = new Map<PlayQType, { answered: number; correct: number }>();
+        const totals = new Map<QType, { answered: number; correct: number }>();
         for (const r of results.questions) {
           const t = typeOf.get(r.questionId);
           if (!t) continue;
@@ -121,7 +121,7 @@ export default function QuizResults({ bundle }: Props) {
                 const color = pct == null ? "var(--muted)" : pct >= 80 ? "var(--success-text)" : pct >= 60 ? "var(--gold-text)" : "var(--danger-text)";
                 return (
                   <div key={t} style={{ background: "var(--surface2)", borderRadius: 10, padding: "10px 12px" }}>
-                    <div style={{ fontSize: 11, color: "var(--muted)" }}>{bundle.quiz.scout_sheet_id && t === "name_play" ? "Name that set" : PLAY_QTYPE_LABEL[t]}</div>
+                    <div style={{ fontSize: 11, color: "var(--muted)" }}>{bundle.quiz.scout_sheet_id && t === "name_play" ? "Name that set" : qtypeLabel(t)}</div>
                     <div style={{ fontSize: 22, fontWeight: 700, color }}>{pct == null ? "—" : `${pct}%`}</div>
                     <div style={{ fontSize: 11, color: "var(--muted)" }}>{v.answered} answer{v.answered === 1 ? "" : "s"}</div>
                   </div>

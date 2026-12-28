@@ -13,11 +13,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS, scoutSectionOf, SCOUT_SECTION_LABEL } from "../../lib/quizzes";
+import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS, scoutSectionOf, SCOUT_SECTION_LABEL, gradeMulti } from "../../lib/quizzes";
 import { RosterPlayer } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 import { QuizPlayVisual, QuizPlayReveal, actionFromLabel } from "./QuizPlayVisual";
-import { optionStyle, primaryBtn, secondaryBtn, card, label } from "./quizStyles";
+import { optionStyle, primaryBtn, secondaryBtn, card, label, multiState, multiBox, multiSummary } from "./quizStyles";
 
 interface Props {
   bundle: QuizBundle;
@@ -30,7 +30,9 @@ interface Props {
   selfStudy?: { onNew: () => void };
 }
 
-interface Answer { questionId: string; chosen: string | null; tap: TapPoint | null; correct: boolean; timedOut: boolean; }
+interface Answer { questionId: string; chosen: string | null; tap: TapPoint | null; correct: boolean; timedOut: boolean;
+  /** Check all that apply: what was ticked, and the share right (0..1). */
+  ticks?: string[]; credit?: number; }
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
@@ -49,6 +51,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   const [order, setOrder] = useState<QuizQuestion[]>([]);
   const [idx, setIdx] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
+  const [ticks, setTicks] = useState<string[]>([]);   // check all that apply
   const [tapPoint, setTapPoint] = useState<TapPoint | null>(null);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [feedback, setFeedback] = useState<Answer | null>(null);
@@ -105,7 +108,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   }
 
   function beginQuestion(q: QuizQuestion) {
-    setPicked(null); setTapPoint(null); setFeedback(null); setInputError(null);
+    setPicked(null); setTicks([]); setTapPoint(null); setFeedback(null); setInputError(null);
     setReady(!q.visual?.hide_after && !(q.visual?.lead_frames?.length));
     setRemaining(quiz.time_limit_seconds ?? null);
   }
@@ -124,10 +127,13 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   function lock(choice: string | null, timedOut: boolean) {
     if (!q || feedback) return;
     const isTap = q.qtype === "tap_place";
+    const g = q.qtype === "multi" ? gradeMulti(timedOut ? [] : ticks, q.correct_option_ids) : null;
     const correct = isTap
       ? !timedOut && !!tapPoint && !!q.correct_point && Math.hypot(tapPoint.x - q.correct_point.x, tapPoint.y - q.correct_point.y) <= radius
+      : g ? !timedOut && g.exact
       : !timedOut && !!choice && choice === q.correct_option_id;
-    const a: Answer = { questionId: q.id, chosen: isTap ? null : choice, tap: isTap ? tapPoint : null, correct, timedOut };
+    const a: Answer = { questionId: q.id, chosen: isTap || g ? null : choice, tap: isTap ? tapPoint : null, correct, timedOut,
+      ...(g ? { ticks, credit: timedOut ? 0 : g.credit } : {}) };
     const next = [...answers, a];
     setAnswers(next);
     if (quiz.feedback_mode === "immediate") { setFeedback(a); return; }
@@ -144,7 +150,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   // Time limit, started once the answers are showing.
   useEffect(() => {
     if (!started || finished || remaining == null || feedback || !ready || !q) return;
-    if (remaining <= 0) { const has = q.qtype === "tap_place" ? !!tapPoint : !!picked; lock(picked, !has); return; }
+    if (remaining <= 0) { const has = q.qtype === "tap_place" ? !!tapPoint : q.qtype === "multi" ? ticks.length > 0 : !!picked; lock(picked, !has); return; }
     const t = window.setTimeout(() => setRemaining(r => (r == null ? r : r - 1)), 1000);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -213,13 +219,18 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
             <div key={qq.id} style={{ padding: "12px 0", borderTop: "1px solid var(--border)" }}>
               <div style={{ fontSize: 12, color: a?.correct ? "var(--success-text)" : "var(--danger-text)", marginBottom: 4 }}>
                 {i + 1}. {a?.correct ? "Correct" : a?.timedOut ? "Time ran out" : "Missed"}
+                {qq.qtype === "multi" && a && !a.correct && !a.timedOut && ` — ${multiSummary(a.ticks ?? [], qq.correct_option_ids)}`}
               </div>
               {qq.reveal && (
                 <QuizPlayReveal reveal={qq.reveal} tap={a?.tap ?? null} tapNum={focusNum(qq)}
                   target={qq.correct_point ? { point: qq.correct_point, radius } : null} />
               )}
               <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>{qq.prompt}</div>
-              {opts.map(o => (
+              {qq.qtype === "multi" && opts.map(o => {
+                const st = multiState(o.id, a?.ticks ?? [], qq.correct_option_ids);
+                return <div key={o.id} style={{ ...optionStyle(st), cursor: "default" }}>{multiBox(st, (a?.ticks ?? []).includes(o.id))}{o.label}</div>;
+              })}
+              {qq.qtype !== "multi" && opts.map(o => (
                 <div key={o.id} style={{ ...optionStyle(o.id === qq.correct_option_id ? "right" : o.id === a?.chosen ? "wrong" : "idle"), cursor: "default" }}>
                   {o.label}{o.id === a?.chosen && <span style={{ fontSize: 11, marginLeft: 8, opacity: 0.8 }}>(your answer)</span>}
                 </div>
@@ -279,7 +290,9 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   // ── A question ──
   if (!q) return null;
   const opts = (optionOrder[q.id] ?? []).map(id => q.options.find(o => o.id === id)!).filter(Boolean);
-  const stateOf = (id: string): "idle" | "picked" | "right" | "wrong" => {
+  const multi = q.qtype === "multi";
+  const stateOf = (id: string) => {
+    if (multi) return multiState(id, ticks, feedback ? q.correct_option_ids : null);
     if (feedback) {
       if (id === q.correct_option_id) return "right";
       if (id === feedback.chosen) return "wrong";
@@ -324,12 +337,17 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
           {SCOUT_SECTION_LABEL[scoutSectionOf(q.family)!]}
         </div>
       )}
-      <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4, marginBottom: 14 }}>{q.prompt}</div>
+      <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4, marginBottom: multi ? 4 : 14 }}>{q.prompt}</div>
+      {multi && <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 12 }}>☑ Check all that apply — each right one counts, a wrong tick cancels one out.</div>}
 
       {ready && opts.map(o => (
-        <button key={o.id} type="button" disabled={!!feedback}
-          onClick={() => { setPicked(o.id); setInputError(null); }} style={optionStyle(stateOf(o.id))}>
-          {o.label}
+        <button key={o.id} type="button" disabled={!!feedback} aria-pressed={multi ? ticks.includes(o.id) : undefined}
+          onClick={() => {
+            setInputError(null);
+            if (multi) setTicks(t => (t.includes(o.id) ? t.filter(x => x !== o.id) : [...t, o.id]));
+            else setPicked(o.id);
+          }} style={optionStyle(stateOf(o.id))}>
+          {multi && multiBox(stateOf(o.id), ticks.includes(o.id))}{o.label}
         </button>
       ))}
       {inputError && <div style={{ fontSize: 13, color: "var(--danger-text)", margin: "2px 0 8px" }}>{inputError}</div>}
@@ -342,6 +360,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
             color: feedback.correct ? "var(--success-text)" : "var(--danger-text)",
           }}>
             <strong>{feedback.correct ? "Correct." : feedback.timedOut ? "Time's up." : "Not quite."}</strong>
+            {multi && !feedback.correct && !feedback.timedOut && ` ${multiSummary(ticks, q.correct_option_ids)}${q.correct_option_ids.some(id => !ticks.includes(id)) ? " The dashed ones were right too." : ""}`}
             {q.explanation ? ` ${q.explanation}` : ""}
           </div>
           <button type="button" onClick={() => advance()} style={{ ...primaryBtn, width: "100%", padding: "11px 16px" }}>
@@ -352,6 +371,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
         <button type="button"
           onClick={() => {
             if (q.qtype === "tap_place") { if (!tapPoint) { setInputError("Tap the court first."); return; } lock(null, false); return; }
+            if (multi) { if (!ticks.length) { setInputError("Tick at least one answer."); return; } lock(null, false); return; }
             if (!picked) { setInputError("Pick an answer first."); return; } lock(picked, false);
           }}
           style={{ ...primaryBtn, width: "100%", padding: "11px 16px", marginTop: 4 }}>

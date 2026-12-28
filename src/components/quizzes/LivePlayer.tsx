@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  LivePlayerState, getLiveState, joinLive, answerLive, getMyLiveSessions, useLiveChannel, LIVE_COLORS,
+  LivePlayerState, getLiveState, joinLive, answerLive, answerLiveMulti, getMyLiveSessions, useLiveChannel, LIVE_COLORS,
 } from "../../lib/liveQuiz";
 import type { TapPoint } from "../../lib/quizzes";
 import { QuizPlayVisual, actionFromLabel, TapAction } from "./QuizPlayVisual";
@@ -60,6 +60,21 @@ export function LivePlayer({ sessionId, onClose }: { sessionId: string; onClose:
     return () => window.clearTimeout(t);
   }, [clock, st?.status, st?.answered]);
 
+  // Check all that apply: ticks, then one Lock in.
+  const [ticks, setTicks] = useState<string[]>([]);
+  useEffect(() => { setTicks([]); }, [st?.question?.question_id]);
+  async function answerMulti() {
+    if (!st?.question || st.answered || busy) return;
+    if (!ticks.length) { setError("Tick at least one answer."); return; }
+    setBusy(true); setError(null);
+    try {
+      await answerLiveMulti(sessionId, st.question.question_id, ticks);
+      send("answered");
+      await load();
+    } catch (e: any) { setError(e?.message ?? "Couldn't send that answer."); await load(); }
+    finally { setBusy(false); }
+  }
+
   async function answer(optionId: string | null) {
     if (!st?.question || st.answered || busy) return;
     if (st.question.qtype === "tap_place" && !tap) { setError("Tap the court first."); return; }
@@ -108,6 +123,28 @@ export function LivePlayer({ sessionId, onClose }: { sessionId: string; onClose:
           <button onClick={() => answer(null)} disabled={busy || !tap}
             style={{ width: "100%", padding: "14px", fontSize: 16, fontWeight: 700, border: "none", borderRadius: 12, background: tap ? "#2550D4" : "var(--surface2)", color: "#fff", cursor: "pointer", fontFamily: "inherit" }}>
             {busy ? "Sending…" : tap ? "Lock in" : "Tap the court"}
+          </button>
+        </div>
+      ) : q.qtype === "multi" ? (
+        <div>
+          <div style={{ fontSize: 14, color: "var(--muted)", marginBottom: 10 }}>Look up at the screen. ☑ Check all that apply, then lock in:</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
+            {q.options.map((o, i) => {
+              const on = ticks.includes(o.id);
+              return (
+                <button key={o.id} aria-pressed={on} disabled={busy}
+                  onClick={() => { setError(null); setTicks(t => (on ? t.filter(x => x !== o.id) : [...t, o.id])); }}
+                  style={{ minHeight: 80, background: LIVE_COLORS[i % LIVE_COLORS.length], color: "#fff", borderRadius: 14,
+                    border: on ? "4px solid #fff" : "4px solid transparent", outline: on ? "2px solid #2550D4" : "none", opacity: on ? 1 : 0.75,
+                    fontSize: 16, fontWeight: 700, padding: "10px", textAlign: "left", cursor: "pointer", fontFamily: "inherit" }}>
+                  {on ? "☑ " : "☐ "}{o.label}
+                </button>
+              );
+            })}
+          </div>
+          <button onClick={answerMulti} disabled={busy || !ticks.length}
+            style={{ width: "100%", padding: "14px", fontSize: 16, fontWeight: 700, border: "none", borderRadius: 12, background: ticks.length ? "#2550D4" : "var(--surface2)", color: "#fff", cursor: "pointer", fontFamily: "inherit" }}>
+            {busy ? "Sending…" : ticks.length ? `Lock in ${ticks.length}` : "Tick your answers"}
           </button>
         </div>
       ) : (

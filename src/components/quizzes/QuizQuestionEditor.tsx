@@ -8,7 +8,7 @@
 //                     database enforces it too); Regenerate changes them.
 
 import { useState } from "react";
-import { QuizQuestion, QuestionDraft, QuestionSource } from "../../lib/quizzes";
+import { QuizQuestion, QuestionDraft, QuestionSource, MULTI_LABEL } from "../../lib/quizzes";
 import { RosterPlayer } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 import { primaryBtn, secondaryBtn, smallBtn, label, card } from "./quizStyles";
@@ -28,6 +28,12 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
     question ? question.options.map(o => o.label) : ["", "", ""]);
   const [correctIndex, setCorrectIndex] = useState<number>(
     question ? Math.max(0, question.options.findIndex(o => o.id === question.correct_option_id)) : 0);
+  // Check all that apply (SQL 250): every right answer, by position.
+  // Only plain questions can switch; play questions keep their type.
+  const canMulti = !question || !question.qtype || question.qtype === "multi";
+  const [multi, setMulti] = useState(question?.qtype === "multi");
+  const [rights, setRights] = useState<number[]>(
+    question?.qtype === "multi" ? question.options.map((o, j) => (question.correct_option_ids.includes(o.id) ? j : -1)).filter(j => j >= 0) : []);
   const [labels, setLabels] = useState<Record<string, string>>(
     Object.fromEntries((question?.options ?? []).map(o => [o.id, o.label])));
   const [explanation, setExplanation] = useState(question?.explanation ?? "");
@@ -44,11 +50,14 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
       if (mode === "draft") {
         const filled = options.map(o => o.trim());
         if (filled.filter(Boolean).length < 2) { setError("Give it at least two answers."); setSaving(false); return; }
-        if (!filled[correctIndex]) { setError("Mark which answer is correct."); setSaving(false); return; }
+        const ticked = rights.filter(j => filled[j]);
+        if (multi && ticked.length < 1) { setError("Tick every right answer — at least one."); setSaving(false); return; }
+        if (!multi && !filled[correctIndex]) { setError("Mark which answer is correct."); setSaving(false); return; }
         const source: QuestionSource = question?.source ?? "coach";
         await onSaveDraft?.({
-          prompt, options: filled, correctIndex, explanation: explanation || null,
+          prompt, options: filled, correctIndex: multi ? ticked[0] : correctIndex, explanation: explanation || null,
           source, family: question?.family ?? null, assigneeIds: assignees,
+          ...(canMulti ? { qtype: multi ? "multi" as const : null, correctIndexes: multi ? ticked : null } : {}),
         });
       } else {
         if (Object.values(labels).some(l => !l.trim())) { setError("Answers can't be blank."); setSaving(false); return; }
@@ -63,7 +72,9 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
   function removeOption(i: number) {
     setOptions(opts => opts.filter((_, j) => j !== i));
     setCorrectIndex(c => (c === i ? 0 : c > i ? c - 1 : c));
+    setRights(r => r.filter(j => j !== i).map(j => (j > i ? j - 1 : j)));
   }
+  const maxOptions = multi ? 6 : 5;
 
   const nameOf = (id: string) => roster.find(r => r.id === id)?.name ?? "Player";
   const matches = roster.filter(r =>
@@ -77,8 +88,27 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
       <textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={2}
         style={{ ...inputStyle, width: "100%", resize: "vertical", marginBottom: 10 }} />
 
+      {mode === "draft" && canMulti && (
+        <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
+          {[false, true].map(m => (
+            <button key={String(m)} type="button" aria-pressed={multi === m}
+              onClick={() => {
+                setMulti(m);
+                // Carry the marked answer over when switching.
+                if (m && !rights.length) setRights([correctIndex]);
+                if (!m && rights.length) setCorrectIndex(rights[0]);
+              }}
+              style={{ ...smallBtn, fontWeight: multi === m ? 700 : 400, color: multi === m ? "var(--text)" : "var(--muted)",
+                borderColor: multi === m ? "var(--royal-light)" : "var(--border)", background: multi === m ? "rgba(37,80,212,0.15)" : "transparent" }}>
+              {m ? `☑ ${MULTI_LABEL}` : "◉ One right answer"}
+            </button>
+          ))}
+        </div>
+      )}
       {(mode === "draft" || (question?.options.length ?? 0) > 0) && (
-        <div style={label}>{mode === "draft" ? "Answers — tap the circle on the correct one" : "Answers (the correct one is locked)"}</div>
+        <div style={label}>{mode === "draft"
+          ? (multi ? "Answers — tick every right one. Players get credit for each right one they tick; a wrong tick cancels one out." : "Answers — tap the circle on the correct one")
+          : "Answers (the correct one is locked)"}</div>
       )}
       {mode === "wording" && question?.qtype === "tap_place" && (
         <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
@@ -89,8 +119,14 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
         <>
           {options.map((o, i) => (
             <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
-              <input type="radio" name={`correct-${question?.id ?? "new"}`} checked={correctIndex === i} onChange={() => setCorrectIndex(i)}
-                aria-label={`Answer ${i + 1} is correct`} style={{ width: 18, height: 18, accentColor: "#28b450" }} />
+              {multi ? (
+                <input type="checkbox" checked={rights.includes(i)}
+                  onChange={() => setRights(r => (r.includes(i) ? r.filter(j => j !== i) : [...r, i].sort((a, b) => a - b)))}
+                  aria-label={`Answer ${i + 1} is right`} style={{ width: 18, height: 18, accentColor: "#28b450" }} />
+              ) : (
+                <input type="radio" name={`correct-${question?.id ?? "new"}`} checked={correctIndex === i} onChange={() => setCorrectIndex(i)}
+                  aria-label={`Answer ${i + 1} is correct`} style={{ width: 18, height: 18, accentColor: "#28b450" }} />
+              )}
               <input value={o} onChange={e => setOptions(opts => opts.map((x, j) => (j === i ? e.target.value : x)))}
                 placeholder={`Answer ${i + 1}`} style={{ ...inputStyle, flex: 1 }} />
               {options.length > 2 && (
@@ -98,16 +134,21 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
               )}
             </div>
           ))}
-          {options.length < 5 && (
+          {options.length < maxOptions && (
             <button type="button" onClick={() => setOptions(o => [...o, ""])} style={{ ...smallBtn, marginBottom: 10 }}>+ Answer</button>
           )}
         </>
       ) : (
         (question?.options ?? []).map(o => (
           <div key={o.id} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
-            <span style={{ width: 18, textAlign: "center", color: o.id === question?.correct_option_id ? "var(--success-text)" : "var(--muted)" }}>
-              {o.id === question?.correct_option_id ? "✓" : "•"}
-            </span>
+            {(() => {
+              const right = question?.qtype === "multi" ? question.correct_option_ids.includes(o.id) : o.id === question?.correct_option_id;
+              return (
+                <span style={{ width: 18, textAlign: "center", color: right ? "var(--success-text)" : "var(--muted)" }}>
+                  {right ? "✓" : "•"}
+                </span>
+              );
+            })()}
             <input value={labels[o.id] ?? ""} onChange={e => setLabels(l => ({ ...l, [o.id]: e.target.value }))}
               style={{ ...inputStyle, flex: 1 }} />
           </div>

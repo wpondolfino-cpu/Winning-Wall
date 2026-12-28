@@ -70,6 +70,14 @@ export const quizKind = (q: Pick<Quiz, "scout_sheet_id"> & Partial<Pick<Quiz, "p
  * linked pair -- a what_next, then a tap_place (or who_ball for a pass).
  */
 export type PlayQType = "what_next" | "who_ball" | "name_play" | "tap_place" | "fill_read" | "two_part";
+/**
+ * Every question type: the play types, plus "multi" -- check all that
+ * apply (SQL 250), a plain question with more than one right answer.
+ */
+export type QType = PlayQType | "multi";
+export const MULTI_LABEL = "Check all that apply";
+/** A question type's name, for badges. */
+export const qtypeLabel = (t: QType): string => t === "multi" ? MULTI_LABEL : PLAY_QTYPE_LABEL[t];
 export const PLAY_QTYPE_LABEL: Record<PlayQType, string> = {
   what_next: "What happens next",
   who_ball: "Who gets the ball",
@@ -150,9 +158,11 @@ export interface QuizQuestion {
   family: string | null;
   options: QuizOption[];
   correct_option_id: string | null;
+  /** Check all that apply: every right answer (SQL 250). Empty otherwise. */
+  correct_option_ids: string[];
   explanation: string | null;
   assignee_ids: string[];          // empty = everyone on the game's roster
-  qtype: PlayQType | null;
+  qtype: QType | null;
   visual: QuizVisual | null;
   reveal: QuizReveal | null;
   correct_point: TapPoint | null;   // tap_place only
@@ -179,7 +189,9 @@ export interface QuestionDraft {
   source: QuestionSource;
   family: string | null;
   assigneeIds: string[];
-  qtype?: PlayQType | null;
+  qtype?: QType | null;
+  /** Check all that apply: the positions of every right answer. correctIndex is the first. */
+  correctIndexes?: number[] | null;
   visual?: QuizVisual | null;
   reveal?: QuizReveal | null;
   /** tap_place: the spot the play sends the player. No options. */
@@ -355,7 +367,26 @@ export async function buildQuestionsFromSheet(scoutSheetId: string): Promise<Que
     if (personnelCount >= 3) break;
     const has = labelled.filter(p => p.offensive_strengths.some(s => s.toLowerCase() === chip.toLowerCase()));
     const lacks = labelled.filter(p => !has.includes(p));
-    if (has.length < 1 || has.length > 2 || lacks.length < 2) continue;
+    if (has.length < 1 || lacks.length < 2) continue;
+    // Two or more have it: check all that apply (SQL 250), up to 3 right
+    // answers and enough wrong ones to make 5.
+    if (has.length >= 2) {
+      const rights = shuffle(has).slice(0, 3);
+      const wrongs = shuffle(lacks).slice(0, Math.max(2, 5 - rights.length));
+      out.push({
+        prompt: `Which of their players are ${chip.toLowerCase() === "post up" ? "post-up threats" : `${chip.toLowerCase()}s`}? Check all that apply.`,
+        options: [...rights, ...wrongs].map(scoutPlayerLabel),
+        correctIndex: 0,
+        correctIndexes: rights.map((_, j) => j),
+        explanation: `${has.map(scoutPlayerLabel).join(", ")} — ${chip.toLowerCase()}.`,
+        source: "sheet",
+        family: `personnel_${chip.toLowerCase().replace(/\s+/g, "_")}`,
+        assigneeIds: [],
+        qtype: "multi",
+      });
+      personnelCount++;
+      continue;
+    }
     const right = shuffle(has)[0];
     const wrong = shuffle(lacks).slice(0, 3);
     out.push({
@@ -631,6 +662,7 @@ export async function getQuizBundle(quizId: string): Promise<QuizBundle> {
       source: q.source, family: q.family,
       options: optsBy.get(q.id) ?? [],
       correct_option_id: keyBy.get(q.id)?.correct_option_id ?? null,
+      correct_option_ids: (keyBy.get(q.id)?.correct_option_ids ?? []) as string[],
       explanation: keyBy.get(q.id)?.explanation ?? null,
       assignee_ids: assignBy.get(q.id) ?? [],
       qtype: q.qtype ?? null,
@@ -687,6 +719,10 @@ export async function addQuestions(quizId: string, drafts: QuestionDraft[], star
     const diagram = d.diagram ? { diagram: d.diagram } : {};
     if (d.qtype === "tap_place") {
       return { question_id: qid, correct_option_id: null as string | null | undefined, correct_point: d.correctPoint ?? null, explanation: d.explanation?.trim() || null, ...diagram };
+    }
+    if (d.qtype === "multi") {
+      const ids = (d.correctIndexes ?? [d.correctIndex]).map(j => optId(qid, j)).filter(Boolean) as string[];
+      return { question_id: qid, correct_option_id: ids[0], correct_option_ids: ids, correct_point: null, explanation: d.explanation?.trim() || null, ...diagram };
     }
     return { question_id: qid, correct_option_id: optId(qid, d.correctIndex), correct_point: null, explanation: d.explanation?.trim() || null, ...diagram };
   }).filter(k => k.correct_option_id || k.correct_point);
@@ -774,6 +810,7 @@ export function questionToDraft(q: QuizQuestion): QuestionDraft {
     prompt: q.prompt,
     options: q.options.map(o => o.label),
     correctIndex: Math.max(0, q.options.findIndex(o => o.id === q.correct_option_id)),
+    correctIndexes: q.qtype === "multi" ? q.options.map((o, j) => (q.correct_option_ids.includes(o.id) ? j : -1)).filter(j => j >= 0) : null,
     explanation: q.explanation, source: q.source, family: q.family, assigneeIds: q.assignee_ids,
     qtype: q.qtype, visual: q.visual, reveal: q.reveal, correctPoint: q.correct_point,
     groupId: q.group_id, groupPart: q.group_part, diagram: q.diagram,
@@ -1652,9 +1689,14 @@ export async function saveDraftQuestion(question: QuizQuestion, d: QuestionDraft
   const options = d.options.map(o => o.trim());
   if (!d.prompt.trim()) throw new Error("The question can't be blank.");
   if (options.filter(Boolean).length < 2) throw new Error("Give it at least two answers.");
-  if (!options[d.correctIndex]) throw new Error("Mark which answer is correct.");
+  const multi = d.qtype === "multi";
+  const rightIdx = multi ? (d.correctIndexes ?? []).filter(j => options[j]) : [d.correctIndex];
+  if (multi && rightIdx.length < 1) throw new Error("Tick every right answer — at least one.");
+  if (!multi && !options[d.correctIndex]) throw new Error("Mark which answer is correct.");
 
-  const { error: qErr } = await supabase.from("quiz_questions").update({ prompt: d.prompt.trim() }).eq("id", question.id);
+  // A plain question can switch between one answer and check all that apply.
+  const typeChange = !question.qtype || question.qtype === "multi" ? { qtype: multi ? "multi" : null } : {};
+  const { error: qErr } = await supabase.from("quiz_questions").update({ prompt: d.prompt.trim(), ...typeChange }).eq("id", question.id);
   if (qErr) throw qErr;
   // Options are replaced outright; the key goes with them (cascade).
   const { error: dErr } = await supabase.from("quiz_question_options").delete().eq("question_id", question.id);
@@ -1662,9 +1704,11 @@ export async function saveDraftQuestion(question: QuizQuestion, d: QuestionDraft
   const rows = options.map((label, j) => ({ question_id: question.id, label, sort_order: j })).filter(r => r.label);
   const { data: oRows, error: oErr } = await supabase.from("quiz_question_options").insert(rows).select("id, sort_order");
   if (oErr) throw oErr;
-  const correctId = ((oRows ?? []) as any[]).find(o => o.sort_order === d.correctIndex)?.id;
+  const idAt = (j: number) => ((oRows ?? []) as any[]).find(o => o.sort_order === j)?.id as string | undefined;
+  const rightIds = rightIdx.map(idAt).filter(Boolean) as string[];
   const { error: kErr } = await supabase.from("quiz_answer_keys")
-    .upsert({ question_id: question.id, correct_option_id: correctId, explanation: d.explanation?.trim() || null,
+    .upsert({ question_id: question.id, correct_option_id: rightIds[0], ...(multi ? { correct_option_ids: rightIds } : {}),
+      explanation: d.explanation?.trim() || null,
       // The options were replaced, and the old key with them: keep the drawing.
       ...(question.diagram ? { diagram: question.diagram } : {}) });
   if (kErr) throw kErr;
@@ -2158,7 +2202,7 @@ export interface ServedQuestion {
   done: boolean;
   question_id: string;
   prompt: string;
-  qtype: PlayQType | null;
+  qtype: QType | null;
   visual: QuizVisual | null;
   options: ServedOption[];
   index: number;
@@ -2174,6 +2218,9 @@ export interface AnswerResult {
   timed_out: boolean;
   correct?: boolean;
   correct_option_id?: string;
+  /** Check all that apply: every right answer, and the share they got (0..1). */
+  correct_option_ids?: string[];
+  credit?: number;
   explanation?: string | null;
   reveal?: QuizReveal | null;
   correct_point?: TapPoint | null;   // tap questions
@@ -2183,7 +2230,7 @@ export interface AnswerResult {
 export interface ReviewQuestion {
   question_id: string;
   prompt: string;
-  qtype: PlayQType | null;
+  qtype: QType | null;
   visual: QuizVisual | null;
   reveal: QuizReveal | null;
   chosen_point: TapPoint | null;
@@ -2192,6 +2239,10 @@ export interface ReviewQuestion {
   options: ServedOption[];
   chosen_option_id: string | null;
   correct_option_id: string | null;
+  /** Check all that apply (SQL 250). */
+  chosen_option_ids?: string[];
+  correct_option_ids?: string[];
+  credit?: number;
   explanation: string | null;
   is_correct: boolean;
   timed_out: boolean;
@@ -2222,20 +2273,46 @@ export const submitQuizTap = (attemptId: string, questionId: string, point: TapP
   rpc<AnswerResult>("quiz_submit_tap", { p_attempt: attemptId, p_question: questionId, p_x: point?.x ?? null, p_y: point?.y ?? null });
 export const answerReviewDeckTap = (questionId: string, point: TapPoint) =>
   rpc<DeckAnswer>("review_deck_tap", { p_question: questionId, p_x: point.x, p_y: point.y });
-export const getAttemptReview = (attemptId: string) => rpc<AttemptReview>("quiz_attempt_review", { p_attempt: attemptId });
+/** Check all that apply: ticks graded and locked on the server (SQL 250). */
+export const submitQuizMulti = (attemptId: string, questionId: string, optionIds: string[]) =>
+  rpc<AnswerResult>("quiz_submit_multi", { p_attempt: attemptId, p_question: questionId, p_options: optionIds });
+export const answerReviewDeckMulti = (questionId: string, optionIds: string[]) =>
+  rpc<DeckAnswer>("review_deck_multi", { p_question: questionId, p_options: optionIds });
+/** The answers screen, with check-all questions' ticks merged in. */
+export async function getAttemptReview(attemptId: string): Promise<AttemptReview> {
+  const review = await rpc<AttemptReview>("quiz_attempt_review", { p_attempt: attemptId });
+  if (!review?.questions?.some(q => q.qtype === "multi")) return review;
+  const multi = await rpc<Record<string, { chosen_option_ids: string[]; correct_option_ids: string[]; credit: number }>>(
+    "quiz_attempt_multi", { p_attempt: attemptId }).catch(() => ({} as Record<string, any>));
+  return { ...review, questions: review.questions.map(q => multi[q.question_id] ? { ...q, ...multi[q.question_id] } : q) };
+}
+
+/**
+ * Check all that apply, graded like the server (SQL 250): right ticks
+ * minus wrong ticks over how many are right, never below 0. Only exactly
+ * the right set counts as right.
+ */
+export function gradeMulti(picked: string[], correct: string[]): { credit: number; exact: boolean; rightTicks: number } {
+  const set = new Set(picked);
+  const right = correct.filter(id => set.has(id)).length;
+  const wrong = [...set].filter(id => !correct.includes(id)).length;
+  const credit = correct.length ? Math.max(0, right - wrong) / correct.length : 0;
+  return { credit, exact: correct.length > 0 && right === correct.length && wrong === 0, rightTicks: right };
+}
 
 export interface DeckQuestion {
   done: boolean;
   question_id: string;
   prompt: string;
-  qtype: PlayQType | null;
+  qtype: QType | null;
   visual: QuizVisual | null;
   options: ServedOption[];
   quiz_title: string;
   remaining: number;
 }
 export interface DeckAnswer {
-  correct: boolean; correct_option_id?: string; explanation: string | null; reveal?: QuizReveal | null; remaining: number;
+  correct: boolean; correct_option_id?: string; correct_option_ids?: string[]; credit?: number;
+  explanation: string | null; reveal?: QuizReveal | null; remaining: number;
   correct_point?: TapPoint | null; radius?: number;
 }
 
@@ -2367,6 +2444,7 @@ export function draftsToBundle(drafts: QuestionDraft[], title: string): QuizBund
     return {
       id: `${quizId}-${i}`, quiz_id: quizId, sort_order: i, prompt: d.prompt, source: d.source, family: d.family,
       options, correct_option_id: d.qtype === "tap_place" ? null : options[d.correctIndex]?.id ?? null,
+      correct_option_ids: d.qtype === "multi" ? (d.correctIndexes ?? [d.correctIndex]).map(j => options[j]?.id).filter(Boolean) as string[] : [],
       explanation: d.explanation, assignee_ids: [], qtype: d.qtype ?? null, visual: d.visual ?? null, reveal: d.reveal ?? null,
       correct_point: d.correctPoint ?? null, group_id: d.groupId ?? null, group_part: d.groupPart ?? null, diagram: null,
     };

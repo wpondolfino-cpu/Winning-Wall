@@ -11,7 +11,7 @@
 import { useMemo } from "react";
 import PlayCanvas, { CANVAS_W, CANVAS_H } from "../plays/PlayCanvas";
 import type { CourtTemplate } from "../../lib/plays";
-import { QuizBundle, QuizQuestion, PLAY_QTYPE_LABEL } from "../../lib/quizzes";
+import { QuizBundle, QuizQuestion, qtypeLabel } from "../../lib/quizzes";
 
 interface Props {
   bundle: QuizBundle;
@@ -85,6 +85,7 @@ export default function QuizPrintView({ bundle, teamNames, onBack }: Props) {
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>
               {i + 1}. {q.qtype === "name_play" ? "Which play starts like this?"
                 : q.qtype === "tap_place" ? q.prompt.replace(/tap where/i, "Draw an X where") : q.prompt}
+              {q.qtype === "multi" && !/check all/i.test(q.prompt) && <span style={{ fontWeight: 400, color: "#555" }}> (Check all that apply)</span>}
             </div>
             {order[q.id].map((o, j) => (
               <div key={o.id} style={{ fontSize: 13, padding: "2px 0 2px 16px" }}>
@@ -120,8 +121,10 @@ export default function QuizPrintView({ bundle, teamNames, onBack }: Props) {
           }
           return (
             <div key={q.id} style={{ fontSize: 13, marginBottom: 10, breakInside: "avoid" }}>
-              <strong>{i + 1}. {j >= 0 ? `${LETTERS[j]}. ${opts[j].label}` : "—"}</strong>
-              {q.qtype && <span style={{ color: "#888" }}> · {PLAY_QTYPE_LABEL[q.qtype]}</span>}
+              <strong>{i + 1}. {q.qtype === "multi"
+                ? (opts.map((o, k) => (q.correct_option_ids.includes(o.id) ? `${LETTERS[k]}. ${o.label}` : null)).filter(Boolean).join(" · ") || "—")
+                : j >= 0 ? `${LETTERS[j]}. ${opts[j].label}` : "—"}</strong>
+              {q.qtype && <span style={{ color: "#888" }}> · {qtypeLabel(q.qtype)}</span>}
               {q.explanation && <div style={{ color: "#444", marginTop: 2 }}>{q.explanation}</div>}
             </div>
           );

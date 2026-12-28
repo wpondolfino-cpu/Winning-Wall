@@ -6,11 +6,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import {
-  ServedQuestion, AnswerResult, startQuizAttempt, getNextQuestion, submitQuizAnswer, submitQuizTap, TapPoint,
+  ServedQuestion, AnswerResult, startQuizAttempt, getNextQuestion, submitQuizAnswer, submitQuizTap, submitQuizMulti, TapPoint,
 } from "../../lib/quizzes";
 import QuizAttemptReview from "./QuizAttemptReview";
 import { QuizPlayVisual, QuizPlayReveal, actionFromLabel, TapAction } from "./QuizPlayVisual";
-import { optionStyle, primaryBtn, secondaryBtn } from "./quizStyles";
+import { optionStyle, primaryBtn, secondaryBtn, multiState, multiBox, multiSummary } from "./quizStyles";
 
 interface Props {
   quizId: string;
@@ -22,6 +22,10 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [question, setQuestion] = useState<ServedQuestion | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  // Check all that apply: every answer ticked (the ref is what's sent, so
+  // the timer sends the latest ticks).
+  const [ticks, setTicks] = useState<string[]>([]);
+  const ticksRef = useRef<string[]>([]);
   // "Where do you go": where they've tapped (they can tap again to move it).
   const [tapPoint, setTapPoint] = useState<TapPoint | null>(null);
   const [feedback, setFeedback] = useState<AnswerResult | null>(null);
@@ -42,8 +46,8 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
   // On a phone the answers can fill the screen; once one is picked (or the
   // court tapped), bring Lock in into view so it's never hiding below.
   useEffect(() => {
-    if (picked || tapPoint) lockRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [picked, tapPoint]);
+    if (picked || tapPoint || ticks.length) lockRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [picked, tapPoint, ticks.length]);
   // A "name that play" question shows its answers only after the court
   // has played and hidden. Everything else is ready at once.
   const [ready, setReady] = useState(true);
@@ -56,6 +60,7 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
 
   const loadNext = useCallback(async (id: string) => {
     setPicked(null);
+    setTicks([]); ticksRef.current = [];
     setTapPoint(null);
     tapRef.current = null;
     setFeedback(null);
@@ -95,7 +100,9 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
       }
       const res = question.qtype === "tap_place"
         ? await submitQuizTap(attemptId, question.question_id, tapRef.current)
-        : await submitQuizAnswer(attemptId, question.question_id, optionId);
+        : question.qtype === "multi"
+          ? await submitQuizMulti(attemptId, question.question_id, ticksRef.current)
+          : await submitQuizAnswer(attemptId, question.question_id, optionId);
       if (question.feedback_mode === "immediate") {
         setFeedback(res);
       } else if (res.finished) {
@@ -124,6 +131,11 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
   function check() {
     if (question?.qtype === "tap_place") {
       if (!tapPoint) { setInputError("Tap the court first."); return; }
+      submit(null);
+      return;
+    }
+    if (question?.qtype === "multi") {
+      if (!ticks.length) { setInputError("Tick at least one answer."); return; }
       submit(null);
       return;
     }
@@ -175,7 +187,9 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
     );
   }
 
-  const stateOf = (id: string): "idle" | "picked" | "right" | "wrong" => {
+  const multi = question.qtype === "multi";
+  const stateOf = (id: string) => {
+    if (multi) return multiState(id, ticks, feedback?.correct_option_ids ?? null);
     if (feedback && feedback.correct_option_id) {
       if (id === feedback.correct_option_id) return "right";
       if (id === picked) return "wrong";
@@ -218,12 +232,18 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
           tapAction={question.visual?.part?.n === 2 ? part1Action : question.visual?.tap_action ?? null} />
       )}
 
-      <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4, marginBottom: 14 }}>{question.prompt}</div>
+      <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4, marginBottom: multi ? 4 : 14 }}>{question.prompt}</div>
+      {multi && <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 12 }}>☑ Check all that apply — each right one counts, a wrong tick cancels one out.</div>}
 
       {ready && question.options.map(o => (
-        <button key={o.id} type="button" disabled={!!feedback || busy}
-          onClick={() => { setPicked(o.id); setInputError(null); }} style={optionStyle(stateOf(o.id))}>
-          {o.label}
+        <button key={o.id} type="button" disabled={!!feedback || busy} aria-pressed={multi ? ticks.includes(o.id) : undefined}
+          onClick={() => {
+            setInputError(null);
+            if (!multi) { setPicked(o.id); return; }
+            const next = ticks.includes(o.id) ? ticks.filter(x => x !== o.id) : [...ticks, o.id];
+            setTicks(next); ticksRef.current = next;
+          }} style={optionStyle(stateOf(o.id))}>
+          {multi && multiBox(stateOf(o.id), ticks.includes(o.id))}{o.label}
         </button>
       ))}
 
@@ -237,6 +257,7 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
             color: feedback.correct ? "var(--success-text)" : "var(--danger-text)",
           }}>
             <strong>{feedback.correct ? "Correct." : feedback.timed_out ? "Time's up." : "Not quite."}</strong>
+            {multi && feedback.correct_option_ids && !feedback.correct && ` ${multiSummary(ticks, feedback.correct_option_ids)}${feedback.correct_option_ids.some(id => !ticks.includes(id)) ? " The dashed ones were right too." : ""}`}
             {feedback.explanation ? ` ${feedback.explanation}` : ""}
           </div>
           <button type="button" onClick={next} disabled={busy} style={{ ...primaryBtn, width: "100%", padding: "11px 16px" }}>

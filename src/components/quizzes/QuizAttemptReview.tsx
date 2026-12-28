@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { AttemptReview, getAttemptReview } from "../../lib/quizzes";
-import { optionStyle, secondaryBtn } from "./quizStyles";
+import { optionStyle, secondaryBtn, multiState, multiBox, multiSummary } from "./quizStyles";
 import { QuizPlayReveal } from "./QuizPlayVisual";
 
 interface Props {
@@ -46,6 +46,7 @@ export default function QuizAttemptReview({ attemptId, onClose }: Props) {
         <div key={q.question_id} style={{ padding: "12px 0", borderTop: "1px solid var(--border)" }}>
           <div style={{ fontSize: 12, color: q.is_correct ? "var(--success-text)" : "var(--danger-text)", marginBottom: 4 }}>
             {i + 1}. {q.is_correct ? "Correct" : q.timed_out ? "Time ran out" : "Missed"}
+            {q.qtype === "multi" && !q.is_correct && !q.timed_out && q.correct_option_ids && ` — ${multiSummary(q.chosen_option_ids ?? [], q.correct_option_ids)}`}
           </div>
           {q.reveal && (
             <QuizPlayReveal reveal={q.reveal}
@@ -60,7 +61,17 @@ export default function QuizAttemptReview({ attemptId, onClose }: Props) {
             </div>
           )}
           <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>{q.prompt}</div>
-          {q.options.map(o => {
+          {q.qtype === "multi" && <div style={{ fontSize: 12, color: "var(--muted)", margin: "-4px 0 8px" }}>Check all that apply. Dashed = right, but you didn't tick it.</div>}
+          {q.qtype === "multi" && q.options.map(o => {
+            const ticked = (q.chosen_option_ids ?? []).includes(o.id);
+            const state = multiState(o.id, q.chosen_option_ids ?? [], q.correct_option_ids ?? []);
+            return (
+              <div key={o.id} style={{ ...optionStyle(state), cursor: "default" }}>
+                {multiBox(state, ticked)}{o.label}
+              </div>
+            );
+          })}
+          {q.qtype !== "multi" && q.options.map(o => {
             const state = o.id === q.correct_option_id ? "right" : o.id === q.chosen_option_id ? "wrong" : "idle";
             return (
               <div key={o.id} style={{ ...optionStyle(state), cursor: "default" }}>

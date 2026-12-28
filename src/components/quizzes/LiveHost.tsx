@@ -135,7 +135,8 @@ export default function LiveHost({ sessionId, onClose }: Props) {
               </div>
             )}
             <div style={{ flex: "1 1 380px" }}>
-              <div style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.3, marginBottom: 18 }}>{q.prompt}</div>
+              <div style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.3, marginBottom: q.qtype === "multi" ? 6 : 18 }}>{q.prompt}</div>
+              {q.qtype === "multi" && !/check all/i.test(q.prompt) && <div style={{ fontSize: 18, color: "var(--muted-4)", marginBottom: 18 }}>☑ Check all that apply</div>}
               {isTap ? (
                 <div style={{ fontSize: 18, color: "var(--muted-4)" }}>Tap the spot on your phone.</div>
               ) : (
@@ -177,9 +178,15 @@ export default function LiveHost({ sessionId, onClose }: Props) {
                   <div style={{ color: "var(--muted-4)", fontSize: 14 }}>Each dot is one player's tap: green inside, red outside.</div>
                 </div>
               ) : (
-                q.options.map((o, i) => {
+                <>
+                {q.qtype === "multi" && (
+                  <div style={{ fontSize: 16, marginBottom: 4 }}>
+                    <strong style={{ color: "var(--success-text)" }}>{st.correct_count ?? 0} of {st.answered}</strong> ticked exactly the right ones
+                  </div>
+                )}
+                {q.options.map((o, i) => {
                   const n = st.counts[o.id] ?? 0;
-                  const right = o.id === st.key!.correct_option_id;
+                  const right = q.qtype === "multi" ? (st.key!.correct_option_ids ?? []).includes(o.id) : o.id === st.key!.correct_option_id;
                   const pct = st.answered ? (n / st.answered) * 100 : 0;
                   return (
                     <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 12, margin: "10px 0" }}>
@@ -192,7 +199,8 @@ export default function LiveHost({ sessionId, onClose }: Props) {
                       <span style={{ width: 30, textAlign: "right", fontSize: 18 }}>{n}</span>
                     </div>
                   );
-                })
+                })}
+                </>
               )}
               {st.key.explanation && (
                 <div style={{ background: "#1a2340", borderRadius: 10, padding: "12px 14px", fontSize: 16, marginTop: 14, lineHeight: 1.45 }}>

@@ -4,8 +4,8 @@
 // changes a quiz score.
 
 import { useCallback, useEffect, useState } from "react";
-import { DeckQuestion, DeckAnswer, getReviewDeckNext, answerReviewDeck, answerReviewDeckTap, TapPoint } from "../../lib/quizzes";
-import { optionStyle, primaryBtn, secondaryBtn } from "./quizStyles";
+import { DeckQuestion, DeckAnswer, getReviewDeckNext, answerReviewDeck, answerReviewDeckTap, answerReviewDeckMulti, TapPoint } from "../../lib/quizzes";
+import { optionStyle, primaryBtn, secondaryBtn, multiState, multiBox, multiSummary } from "./quizStyles";
 import { QuizPlayVisual, QuizPlayReveal } from "./QuizPlayVisual";
 
 interface Props {
@@ -15,6 +15,7 @@ interface Props {
 export default function ReviewDeck({ onClose }: Props) {
   const [q, setQ] = useState<DeckQuestion | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const [ticks, setTicks] = useState<string[]>([]);   // check all that apply
   const [tapPoint, setTapPoint] = useState<TapPoint | null>(null);
   const [result, setResult] = useState<DeckAnswer | null>(null);
   const [cleared, setCleared] = useState(0);
@@ -24,7 +25,7 @@ export default function ReviewDeck({ onClose }: Props) {
   const [ready, setReady] = useState(true);
 
   const load = useCallback(async (exclude?: string | null) => {
-    setPicked(null); setTapPoint(null); setResult(null); setInputError(null); setError(null);
+    setPicked(null); setTicks([]); setTapPoint(null); setResult(null); setInputError(null); setError(null);
     try {
       const next = await getReviewDeckNext(exclude);
       setReady(!next.visual?.hide_after && !(next.visual?.lead_frames?.length));
@@ -38,11 +39,15 @@ export default function ReviewDeck({ onClose }: Props) {
   async function check() {
     if (!q || q.done) return;
     const isTap = q.qtype === "tap_place";
+    const isMulti = q.qtype === "multi";
     if (isTap && !tapPoint) { setInputError("Tap the court first."); return; }
-    if (!isTap && !picked) { setInputError("Pick an answer first."); return; }
+    if (isMulti && !ticks.length) { setInputError("Tick at least one answer."); return; }
+    if (!isTap && !isMulti && !picked) { setInputError("Pick an answer first."); return; }
     setBusy(true);
     try {
-      const r = isTap ? await answerReviewDeckTap(q.question_id, tapPoint!) : await answerReviewDeck(q.question_id, picked!);
+      const r = isTap ? await answerReviewDeckTap(q.question_id, tapPoint!)
+        : isMulti ? await answerReviewDeckMulti(q.question_id, ticks)
+        : await answerReviewDeck(q.question_id, picked!);
       setResult(r);
       if (r.correct) setCleared(c => c + 1);
     } catch (e: any) {
@@ -71,7 +76,9 @@ export default function ReviewDeck({ onClose }: Props) {
     </div>
   );
 
-  const stateOf = (id: string): "idle" | "picked" | "right" | "wrong" => {
+  const multi = q.qtype === "multi";
+  const stateOf = (id: string) => {
+    if (multi) return multiState(id, ticks, result?.correct_option_ids ?? null);
     if (result) {
       if (id === result.correct_option_id) return "right";
       if (id === picked) return "wrong";
@@ -102,11 +109,16 @@ export default function ReviewDeck({ onClose }: Props) {
           tapNum={q.visual?.frames[0]?.players.find(pl => pl.quizFocus)?.num ?? null}
           tapAction={q.visual?.tap_action ?? null} />
       )}
-      <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4, marginBottom: 14 }}>{q.prompt}</div>
+      <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4, marginBottom: multi ? 4 : 14 }}>{q.prompt}</div>
+      {multi && <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 12 }}>☑ Check all that apply.</div>}
       {ready && q.options.map(o => (
-        <button key={o.id} type="button" disabled={!!result || busy}
-          onClick={() => { setPicked(o.id); setInputError(null); }} style={optionStyle(stateOf(o.id))}>
-          {o.label}
+        <button key={o.id} type="button" disabled={!!result || busy} aria-pressed={multi ? ticks.includes(o.id) : undefined}
+          onClick={() => {
+            setInputError(null);
+            if (multi) setTicks(t => (t.includes(o.id) ? t.filter(x => x !== o.id) : [...t, o.id]));
+            else setPicked(o.id);
+          }} style={optionStyle(stateOf(o.id))}>
+          {multi && multiBox(stateOf(o.id), ticks.includes(o.id))}{o.label}
         </button>
       ))}
       {inputError && <div style={{ fontSize: 13, color: "var(--danger-text)", margin: "2px 0 8px" }}>{inputError}</div>}
@@ -119,6 +131,7 @@ export default function ReviewDeck({ onClose }: Props) {
             color: result.correct ? "var(--success-text)" : "var(--danger-text)",
           }}>
             <strong>{result.correct ? "Got it — cleared from your deck." : "Not yet — it stays in your deck."}</strong>
+            {multi && !result.correct && result.correct_option_ids && ` ${multiSummary(ticks, result.correct_option_ids)}`}
             {result.explanation ? ` ${result.explanation}` : ""}
           </div>
           <div style={{ display: "flex", gap: 8 }}>

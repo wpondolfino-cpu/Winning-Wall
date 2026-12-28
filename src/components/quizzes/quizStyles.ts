@@ -39,7 +39,33 @@ export function pill(kind: "good" | "warn" | "bad" | "info" | "plain"): CSSPrope
 }
 
 /** An answer button's look in each state. */
-export function optionStyle(state: "idle" | "picked" | "right" | "wrong"): CSSProperties {
+export type OptionState = "idle" | "picked" | "right" | "wrong" | "missed";
+
+/**
+ * Check all that apply: how one answer looks. Before grading, ticked or
+ * not; after, a right tick is green, a wrong tick red, and a right answer
+ * they didn't tick gets a dashed green outline ("missed").
+ */
+export function multiState(id: string, ticked: string[], correct: string[] | null | undefined): OptionState {
+  const on = ticked.includes(id);
+  if (!correct) return on ? "picked" : "idle";
+  const right = correct.includes(id);
+  if (on) return right ? "right" : "wrong";
+  return right ? "missed" : "idle";
+}
+
+/** The box in front of a check-all answer. */
+export const multiBox = (state: OptionState, ticked: boolean) =>
+  state === "missed" ? "☐ " : ticked ? "☑ " : "☐ ";
+
+/** "2 of 5 right" -- how a check-all answer went. */
+export function multiSummary(ticked: string[], correct: string[]): string {
+  const right = correct.filter(id => ticked.includes(id)).length;
+  const wrong = ticked.filter(id => !correct.includes(id)).length;
+  return `${right} of ${correct.length} right${wrong ? `, ${wrong} wrong tick${wrong === 1 ? "" : "s"}` : ""}.`;
+}
+
+export function optionStyle(state: OptionState): CSSProperties {
   const base: CSSProperties = {
     display: "block", width: "100%", textAlign: "left", padding: "12px 14px", marginBottom: 8,
     borderRadius: 10, fontSize: 14, fontFamily: "inherit", cursor: "pointer",
@@ -48,5 +74,6 @@ export function optionStyle(state: "idle" | "picked" | "right" | "wrong"): CSSPr
   if (state === "picked") return { ...base, border: "1px solid var(--royal-light)", background: "rgba(37,80,212,0.18)" };
   if (state === "right")  return { ...base, border: "1px solid rgba(40,180,80,0.5)", background: "rgba(40,180,80,0.15)", color: "var(--success-text)" };
   if (state === "wrong")  return { ...base, border: "1px solid rgba(220,50,50,0.5)", background: "rgba(220,50,50,0.15)", color: "var(--danger-text)" };
+  if (state === "missed") return { ...base, border: "2px dashed rgba(40,180,80,0.7)", color: "var(--success-text)" };
   return base;
 }
