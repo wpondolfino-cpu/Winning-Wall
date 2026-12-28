@@ -159,7 +159,7 @@ export default function InSeasonLeaderboard({ currentUserId, canManage = false }
         <div style={{ textAlign: "center", color: "var(--muted)", padding: "20px 0", fontSize: 13 }}>Loading…</div>
       ) : ranked.length === 0 ? (
         <div style={{ textAlign: "center", color: "var(--muted)", padding: "20px 0", fontSize: 13 }}>
-          No practice wins logged yet{subTab === "current" ? " this competition" : ""}.
+          No practice wins or quiz places yet{subTab === "current" ? " this competition" : ""}.
         </div>
       ) : (
         <div>
@@ -169,6 +169,11 @@ export default function InSeasonLeaderboard({ currentUserId, canManage = false }
                 {i + 1}
               </div>
               <span style={{ flex: 1, fontSize: 14 }}>{s.name}</span>
+              {s.quizPoints > 0 && (
+                <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                  {s.practiceWins} win{s.practiceWins === 1 ? "" : "s"} + {s.quizPoints} quiz
+                </span>
+              )}
               <span style={{ fontSize: 14, fontWeight: 700 }}>{s.wins}</span>
             </div>
           ))}

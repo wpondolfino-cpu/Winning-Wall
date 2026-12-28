@@ -8,6 +8,7 @@
 
 import { supabase } from "./supabase";
 import { resetPlayerScores } from "./scores";
+import { getQuizPlacePoints } from "./practiceWins";
 
 // ── Offseason: extracted from AdminSettings' existing reset flow ──
 // (season_history snapshot + resetPlayerScores) so the new toggle and
@@ -105,16 +106,19 @@ async function archiveOffseason(seasonLabel: string, seasonId?: string | null): 
 /** Current in-season standings (practice wins), worked out exactly as the
  *  archive does. Reads only. */
 export async function inSeasonStandings(): Promise<InSeasonStanding[]> {
-  const [{ data: wins }, { data: players }, { data: rosters }] = await Promise.all([
+  const [{ data: wins }, { data: players }, { data: rosters }, quiz] = await Promise.all([
     supabase.from("practice_wins").select("player_id"),
     supabase.from("profiles").select("id, home_roster_id").eq("role", "player").not("home_roster_id", "is", null),
     supabase.from("rosters").select("id, name"),
+    getQuizPlacePoints(),
   ]);
   if (!wins || !players) throw new Error("Couldn't load data to archive — aborting before any reset.");
 
   const rosterName = new Map((rosters ?? []).map((r: any) => [r.id, r.name]));
   const counts: Record<string, number> = {};
   wins.forEach((w: any) => { counts[w.player_id] = (counts[w.player_id] || 0) + 1; });
+  // The in-season total includes quiz top-3 points (SQL 251), same as the leaderboard.
+  quiz.forEach((pts, pid) => { counts[pid] = (counts[pid] || 0) + pts; });
 
   const sorted = [...players].sort((a: any, b: any) => (counts[b.id] || 0) - (counts[a.id] || 0));
   const rosterGroups: Record<string, any[]> = {};
@@ -185,4 +189,6 @@ export async function archiveAndResetBoth(seasonLabel: string, seasonId?: string
   if (restartErr) throw new Error(`Scores were reset, but the new season's points couldn't be restarted: ${restartErr.message}. Both archives are saved.`);
   const { error: clearErr } = await supabase.from("practice_wins").delete().not("id", "is", null);
   if (clearErr) throw new Error(`Offseason data was reset, but practice wins couldn't be cleared: ${clearErr.message}. Both archives are saved.`);
+  // Quiz places start over with practice wins (SQL 251; no table before it).
+  await supabase.from("quiz_places").delete().not("quiz_id", "is", null);
 }

@@ -92,7 +92,27 @@ export interface PracticeWinStanding {
   player_id: string;
   name: string;
   home_roster_id: string | null;
+  /** The in-season total: practice wins + quiz place points. Ranking and crowning use this. */
   wins: number;
+  /** The two parts of it (SQL 251). */
+  practiceWins: number;
+  quizPoints: number;
+}
+
+/**
+ * Quiz top-3 points (3, 2, 1 -- SQL 251) per player, dated when each quiz
+ * closed. Quizzes that have closed are paid out first, so a quiz that
+ * closed overnight already counts. Empty before SQL 251.
+ */
+export async function getQuizPlacePoints(periodStart?: Date, periodEnd?: Date): Promise<Map<string, number>> {
+  try {
+    await supabase.rpc("quiz_award_due");
+    const { data, error } = await supabase.rpc("quiz_place_points", {
+      p_start: periodStart?.toISOString() ?? null, p_end: periodEnd?.toISOString() ?? null,
+    });
+    if (error) return new Map();
+    return new Map(((data ?? []) as any[]).map(r => [r.player_id as string, Number(r.points)]));
+  } catch { return new Map(); }
 }
 
 // Standings for the in-season leaderboard. periodStart/periodEnd scope
@@ -104,9 +124,10 @@ export async function getPracticeWinStandings(periodStart?: Date, periodEnd?: Da
   let query = supabase.from("practice_wins").select("player_id, created_at");
   if (periodStart) query = query.gte("created_at", periodStart.toISOString());
   if (periodEnd) query = query.lt("created_at", periodEnd.toISOString());
-  const [{ data: wins, error: winsErr }, { data: players, error: playersErr }] = await Promise.all([
+  const [{ data: wins, error: winsErr }, { data: players, error: playersErr }, quiz] = await Promise.all([
     query,
     supabase.from("profiles").select("id, name, home_roster_id").eq("role", "player").not("home_roster_id", "is", null),
+    getQuizPlacePoints(periodStart, periodEnd),
   ]);
   if (winsErr) throw winsErr;
   if (playersErr) throw playersErr;
@@ -115,6 +136,10 @@ export async function getPracticeWinStandings(periodStart?: Date, periodEnd?: Da
   (wins ?? []).forEach(w => { if (w.player_id) counts.set(w.player_id, (counts.get(w.player_id) ?? 0) + 1); });
 
   return (players ?? [])
-    .map(p => ({ player_id: p.id, name: p.name, home_roster_id: p.home_roster_id, wins: counts.get(p.id) ?? 0 }))
+    .map(p => {
+      const practiceWins = counts.get(p.id) ?? 0;
+      const quizPoints = quiz.get(p.id) ?? 0;
+      return { player_id: p.id, name: p.name, home_roster_id: p.home_roster_id, wins: practiceWins + quizPoints, practiceWins, quizPoints };
+    })
     .sort((a, b) => b.wins - a.wins);
 }

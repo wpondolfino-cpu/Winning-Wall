@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import {
   ServedQuestion, AnswerResult, startQuizAttempt, getNextQuestion, submitQuizAnswer, submitQuizTap, submitQuizMulti, TapPoint,
+  markQuizReady, getAnswerPoints, formatPoints,
 } from "../../lib/quizzes";
 import QuizAttemptReview from "./QuizAttemptReview";
 import { QuizPlayVisual, QuizPlayReveal, actionFromLabel, TapAction } from "./QuizPlayVisual";
@@ -29,7 +30,11 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
   // "Where do you go": where they've tapped (they can tap again to move it).
   const [tapPoint, setTapPoint] = useState<TapPoint | null>(null);
   const [feedback, setFeedback] = useState<AnswerResult | null>(null);
-  const [finished, setFinished] = useState<{ correct: number; total: number } | null>(null);
+  const [finished, setFinished] = useState<{ correct: number; total: number; points: number | null } | null>(null);
+  // Points (SQL 251), worked out by the server. Shown per answer only when
+  // answers show right away -- otherwise they'd give the answer away.
+  const [earned, setEarned] = useState<number | null>(null);
+  const [runningPoints, setRunningPoints] = useState<number | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,9 +58,9 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
   const [ready, setReady] = useState(true);
 
   const showFinish = useCallback(async (id: string) => {
-    const { data } = await supabase.from("quiz_attempts").select("correct_count, total_count").eq("id", id).maybeSingle();
+    const { data } = await supabase.from("quiz_attempts").select("*").eq("id", id).maybeSingle();
     setQuestion(null);
-    setFinished({ correct: (data as any)?.correct_count ?? 0, total: (data as any)?.total_count ?? 0 });
+    setFinished({ correct: (data as any)?.correct_count ?? 0, total: (data as any)?.total_count ?? 0, points: (data as any)?.points ?? null });
   }, []);
 
   const loadNext = useCallback(async (id: string) => {
@@ -64,6 +69,7 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
     setTapPoint(null);
     tapRef.current = null;
     setFeedback(null);
+    setEarned(null);
     setInputError(null);
     const q = await getNextQuestion(id);
     if (q.done) { await showFinish(id); return; }
@@ -104,6 +110,10 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
           ? await submitQuizMulti(attemptId, question.question_id, ticksRef.current)
           : await submitQuizAnswer(attemptId, question.question_id, optionId);
       if (question.feedback_mode === "immediate") {
+        try {
+          const pts = await getAnswerPoints(attemptId, question.question_id);
+          if (pts) { setEarned(pts.points); setRunningPoints(pts.total); }
+        } catch { /* points are a bonus; the answer is saved */ }
         setFeedback(res);
       } else if (res.finished) {
         await showFinish(attemptId);
@@ -164,7 +174,15 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
         <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 48, color: "var(--title)", lineHeight: 1.1, margin: "10px 0" }}>
           {finished.correct} / {finished.total}
         </div>
-        <div style={{ fontSize: 14, marginBottom: 16 }}>{pct}% correct</div>
+        <div style={{ fontSize: 14, marginBottom: finished.points != null ? 6 : 16 }}>{pct}% correct</div>
+        {finished.points != null && (
+          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>{formatPoints(finished.points)} points</div>
+        )}
+        {finished.points != null && (
+          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 16 }}>
+            Faster right answers earn more. When the quiz closes, the top 3 get in-season leaderboard points (3, 2, 1) — only you see your score.
+          </div>
+        )}
         {finished.correct < finished.total && (
           <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 16 }}>
             Missed questions were added to your review deck.
@@ -206,6 +224,7 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
           {remaining != null && !feedback && (
             <span style={{ marginRight: 10, color: remaining <= 5 ? "var(--danger-text)" : "var(--text)", fontWeight: 600 }}>⏱ {Math.max(0, remaining)}s</span>
           )}
+          {runningPoints != null && <span style={{ marginRight: 10 }}>{formatPoints(runningPoints)} pts</span>}
           {question.index} of {question.total}
         </span>
       </div>
@@ -216,7 +235,13 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
       {error && <div className="error-msg">{error}</div>}
 
       {question.visual && (!feedback?.reveal) && (
-        <QuizPlayVisual visual={question.visual} onReady={() => setReady(true)}
+        <QuizPlayVisual visual={question.visual} onReady={() => {
+          setReady(true);
+          // Played first: the clock for points starts now, not when it was served.
+          if (attemptId && (question.visual?.hide_after || question.visual?.lead_frames?.length)) {
+            markQuizReady(attemptId, question.question_id).catch(() => { /* points fall back to served time */ });
+          }
+        }}
           {...(question.qtype === "tap_place" ? {
             tap: tapPoint,
             onTap: busy ? null : (p: TapPoint) => { setTapPoint(p); tapRef.current = p; setInputError(null); },
@@ -256,6 +281,7 @@ export default function QuizTaker({ quizId, title, onClose }: Props) {
             background: feedback.correct ? "rgba(40,180,80,0.15)" : "rgba(220,50,50,0.15)",
             color: feedback.correct ? "var(--success-text)" : "var(--danger-text)",
           }}>
+            {earned != null && earned > 0 && <span style={{ float: "right", fontWeight: 800, fontSize: 15 }}>+{formatPoints(earned)}</span>}
             <strong>{feedback.correct ? "Correct." : feedback.timed_out ? "Time's up." : "Not quite."}</strong>
             {multi && feedback.correct_option_ids && !feedback.correct && ` ${multiSummary(ticks, feedback.correct_option_ids)}${feedback.correct_option_ids.some(id => !ticks.includes(id)) ? " The dashed ones were right too." : ""}`}
             {feedback.explanation ? ` ${feedback.explanation}` : ""}

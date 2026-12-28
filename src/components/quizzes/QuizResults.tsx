@@ -6,6 +6,7 @@
 import { useEffect, useState, useCallback } from "react";
 import {
   QuizBundle, QuizResults as Results, getQuizResults, addToNextPractice, formatSeconds, qtypeLabel, QType,
+  awardDueQuizPlaces, awardQuizPlaces, getQuizClosesAt, formatPoints, placeLabel,
 } from "../../lib/quizzes";
 import { formatDateOnly } from "../../lib/schedule";
 import QuizAttemptReview from "./QuizAttemptReview";
@@ -23,12 +24,29 @@ export default function QuizResults({ bundle }: Props) {
   const [openPlayer, setOpenPlayer] = useState<string | null>(null);
   const [reviewAttemptId, setReviewAttemptId] = useState<string | null>(null);
   const showTime = bundle.quiz.show_time_to_coaches;
+  // Top 3 in-season leaderboard points (SQL 251): when the quiz closes, or the coach's button.
+  const [closesAt, setClosesAt] = useState<string | null | undefined>(undefined);
+  const [awarding, setAwarding] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
-    try { setResults(await getQuizResults(bundle)); }
+    try {
+      // Anything that closed gets its places first, so they show here.
+      await awardDueQuizPlaces();
+      const [r, c] = await Promise.all([getQuizResults(bundle), getQuizClosesAt(bundle.quiz.id).catch(() => undefined)]);
+      setResults(r);
+      setClosesAt(c);
+    }
     catch (e: any) { setError(e?.message ?? "Couldn't load results."); }
   }, [bundle]);
+
+  async function award() {
+    if (!window.confirm("Give out in-season leaderboard points now? 1st gets 3, 2nd gets 2, 3rd gets 1, from each player's first try. Anyone who hasn't finished misses out, and this can't be undone.")) return;
+    setAwarding(true); setError(null);
+    try { await awardQuizPlaces(bundle.quiz.id); await load(); }
+    catch (e: any) { setError(e?.message ?? "Couldn't give out the places."); }
+    finally { setAwarding(false); }
+  }
 
   useEffect(() => { load(); }, [load]);
 
@@ -155,6 +173,27 @@ export default function QuizResults({ bundle }: Props) {
 
       {/* ── Players ── */}
       <div style={sectionTitle}>Players</div>
+      {bundle.quiz.status !== "draft" && (() => {
+        const placed = results.players.filter(p => p.place).sort((a, b) => a.place!.place - b.place!.place);
+        const closes = closesAt ? new Date(closesAt) : null;
+        return (
+          <div style={{ ...card, fontSize: 12, marginBottom: 8, padding: "8px 12px" }}>
+            {placed.length > 0 ? (
+              <>🏆 In-season leaderboard points given out: {placed.map(p => `${placeLabel(p.place!.place)} ${p.name} (+${p.place!.wwPoints})`).join(" · ")}</>
+            ) : closes && closes > new Date() ? (
+              <>🏆 Top 3 get in-season leaderboard points (3, 2, 1) when the quiz closes: {closes.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Ranked by each player's first try.</>
+            ) : closesAt === null ? (
+              <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ flex: 1, minWidth: 180 }}>🏆 No due date, so you choose when the top 3 get in-season leaderboard points (3, 2, 1).</span>
+                <button type="button" onClick={award} disabled={awarding || results.submittedCount === 0} style={smallBtn}>{awarding ? "Giving out…" : "Award places"}</button>
+              </span>
+            ) : closes ? (
+              <>🏆 The quiz closed — no one placed.</>
+            ) : null}
+            <div style={{ color: "var(--muted)", marginTop: 2 }}>Players only ever see their own points.</div>
+          </div>
+        );
+      })()}
       {results.players.map(p => {
         const done = p.attempts.filter(a => a.submittedAt);
         const latest = done[done.length - 1];
@@ -164,7 +203,11 @@ export default function QuizResults({ bundle }: Props) {
           <div key={p.playerId} style={{ borderTop: "1px solid var(--border)" }}>
             <div onClick={() => setOpenPlayer(openPlayer === p.playerId ? null : p.playerId)}
               style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", cursor: done.length ? "pointer" : "default" }}>
-              <span style={{ flex: 1, fontSize: 13 }}>{p.name}</span>
+              <span style={{ flex: 1, fontSize: 13 }}>
+                {p.name}
+                {p.place && <span style={{ marginLeft: 6, fontSize: 11, color: "var(--gold-text)" }}>🏆 {placeLabel(p.place.place)} +{p.place.wwPoints}</span>}
+              </span>
+              {latest?.points != null && <span style={{ fontSize: 12, color: "var(--muted)" }}>{formatPoints(latest.points)} pts</span>}
               <span style={pill(kind)}>{text}</span>
               <span style={{ width: 48, textAlign: "right", fontSize: 13 }}>{latest ? `${latest.correct ?? 0}/${latest.total}` : "—"}</span>
               {showTime && <span style={{ width: 44, textAlign: "right", fontSize: 12, color: "var(--muted)" }}>{formatSeconds(latest?.seconds)}</span>}
@@ -175,6 +218,7 @@ export default function QuizResults({ bundle }: Props) {
                   <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, padding: "3px 0", color: "var(--muted)" }}>
                     <span style={{ flex: 1 }}>Attempt {a.attemptNo}{a.submittedAt ? "" : " (in progress)"}</span>
                     {a.submittedAt && <span>{a.correct ?? 0}/{a.total}</span>}
+                    {a.submittedAt && a.points != null && <span>{formatPoints(a.points)} pts</span>}
                     {showTime && a.submittedAt && <span>{formatSeconds(a.seconds)}</span>}
                     {a.submittedAt && <button type="button" onClick={() => setReviewAttemptId(a.id)} style={smallBtn}>Answers</button>}
                   </div>

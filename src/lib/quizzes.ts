@@ -1881,7 +1881,9 @@ export interface PlayerResult {
   name: string;
   status: "submitted" | "in_progress" | "not_started";
   questionCount: number;
-  attempts: { id: string; attemptNo: number; correct: number | null; total: number; seconds: number | null; submittedAt: string | null }[];
+  attempts: { id: string; attemptNo: number; correct: number | null; total: number; seconds: number | null; submittedAt: string | null; points: number | null }[];
+  /** Top 3 once the quiz closed (SQL 251): place and in-season leaderboard points. */
+  place: { place: number; wwPoints: number } | null;
 }
 
 export interface QuestionResult {
@@ -1940,10 +1942,14 @@ export function shouldFlag(sentTo: number, answered: number, missed: number): bo
  */
 export async function getQuizResults(bundle: QuizBundle): Promise<QuizResults> {
   const quizId = bundle.quiz.id;
-  const [rosterRes, attemptsRes] = await Promise.all([
+  const [rosterRes, attemptsRes, placesRes] = await Promise.all([
     supabase.rpc("quiz_roster", { p_quiz: quizId }),
     supabase.from("quiz_attempts").select("*").eq("quiz_id", quizId).order("attempt_no"),
+    // Top 3 (SQL 251). Before that SQL runs there's no table: no places.
+    supabase.from("quiz_places").select("player_id, place, ww_points").eq("quiz_id", quizId),
   ]);
+  const placeBy = new Map<string, { place: number; wwPoints: number }>(
+    (placesRes.error ? [] : (placesRes.data ?? []) as any[]).map(r => [r.player_id, { place: r.place, wwPoints: r.ww_points }]));
   if (rosterRes.error) throw rosterRes.error;
   if (attemptsRes.error) throw attemptsRes.error;
   const rosterIds = new Set<string>(((rosterRes.data ?? []) as any[]).map(r => (typeof r === "string" ? r : r.quiz_roster ?? r.id)));
@@ -1997,8 +2003,9 @@ export async function getQuizResults(bundle: QuizBundle): Promise<QuizResults> {
         questionCount: bundle.questions.filter(q => sentToBy.get(q.id)!.has(pid)).length,
         attempts: mine.map(a => ({
           id: a.id, attemptNo: a.attempt_no, correct: a.correct_count, total: a.total_count,
-          seconds: secondsOf(a), submittedAt: a.submitted_at,
+          seconds: secondsOf(a), submittedAt: a.submitted_at, points: a.points ?? null,
         })),
+        place: placeBy.get(pid) ?? null,
       } as PlayerResult;
     })
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -2321,6 +2328,35 @@ export const getReviewDeckNext = (excludeId?: string | null) => rpc<DeckQuestion
 export const answerReviewDeck = (questionId: string, optionId: string) =>
   rpc<DeckAnswer>("review_deck_answer", { p_question: questionId, p_option: optionId });
 
+
+// ── Points (SQL 251) ───────────────────────────────────────────
+// Right in 5 seconds or less 1,000; in 10, 500; slower, 250; wrong, 0.
+// Check all that apply: times the share right. The server does the real
+// grading; this copy is for Quiz myself and the coach's preview.
+
+export function speedPoints(seconds: number): number {
+  return seconds <= 5 ? 1000 : seconds <= 10 ? 500 : 250;
+}
+export const formatPoints = (n: number) => n.toLocaleString("en-US");
+
+/** The answers are showing (after a play or lead-up): the clock starts now. */
+export const markQuizReady = (attemptId: string, questionId: string) =>
+  rpc<void>("quiz_mark_ready", { p_attempt: attemptId, p_question: questionId });
+/** What a locked-in answer earned, and the running total. */
+export const getAnswerPoints = (attemptId: string, questionId: string) =>
+  rpc<{ points: number; total: number }>("quiz_answer_points", { p_attempt: attemptId, p_question: questionId });
+/** Gives out the top-3 in-season leaderboard points for every quiz that has closed. */
+export const awardDueQuizPlaces = () => rpc<number>("quiz_award_due").catch(() => 0);
+/** The coach's button, for a quiz with no due date or game. Returns how many placed. */
+export const awardQuizPlaces = (quizId: string) => rpc<number>("quiz_award_places", { p_quiz: quizId });
+/** When a quiz closes (due date or tip-off); null = no close, the coach awards. */
+export const getQuizClosesAt = (quizId: string) => rpc<string | null>("quiz_closes_at", { p_quiz: quizId });
+export interface MyQuizPlace { quiz_id: string; place: number; ww_points: number; title: string; awarded_at: string; }
+export const getMyQuizPoints = () =>
+  rpc<{ attempts: Record<string, number>; places: MyQuizPlace[] }>("my_quiz_points")
+    .then(r => r ?? { attempts: {}, places: [] })
+    .catch(() => ({ attempts: {} as Record<string, number>, places: [] as MyQuizPlace[] }));
+export const placeLabel = (n: number) => n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`;
 
 // ── Quiz myself: a player's own practice quiz ──────────────────
 //

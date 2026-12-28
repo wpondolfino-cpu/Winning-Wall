@@ -5,7 +5,7 @@
 // Taking, reviewing and the deck open in place.
 
 import { useCallback, useEffect, useState } from "react";
-import { MyQuiz, getMyQuizzes, getReviewDeckCount } from "../../lib/quizzes";
+import { MyQuiz, getMyQuizzes, getReviewDeckCount, awardDueQuizPlaces, getMyQuizPoints, MyQuizPlace, formatPoints, placeLabel } from "../../lib/quizzes";
 import { isNoConnection } from "../../lib/offlineSignIn";
 import { formatDateOnly } from "../../lib/schedule";
 import QuizTaker from "./QuizTaker";
@@ -38,6 +38,9 @@ function tipLabel(q: MyQuiz): string | null {
 export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   const [quizzes, setQuizzes] = useState<MyQuiz[] | null>(null);
   const [deckCount, setDeckCount] = useState(0);
+  // Points per finished attempt, and top-3 places (SQL 251).
+  const [attemptPoints, setAttemptPoints] = useState<Record<string, number>>({});
+  const [places, setPlaces] = useState<MyQuizPlace[]>([]);
   const [taking, setTaking] = useState<MyQuiz | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [deckOpen, setDeckOpen] = useState(false);
@@ -52,7 +55,11 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   const load = useCallback(async () => {
     try {
       const filtered = !!(scoutSheetId || playbookId);
-      const [list, n] = await Promise.all([getMyQuizzes(), filtered ? Promise.resolve(0) : getReviewDeckCount()]);
+      // Quizzes that have closed give out their places first.
+      await awardDueQuizPlaces();
+      const [list, n, pts] = await Promise.all([getMyQuizzes(), filtered ? Promise.resolve(0) : getReviewDeckCount(), getMyQuizPoints()]);
+      setAttemptPoints(pts.attempts);
+      setPlaces(pts.places);
       setQuizzes(scoutSheetId ? list.filter(q => q.scout_sheet_id === scoutSheetId)
         : playbookId ? list.filter(q => q.playbook_id === playbookId)
         : list);
@@ -81,6 +88,17 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   const todo = quizzes.filter(q => !isDone(q));
   const done = quizzes.filter(isDone);
 
+  const placeOf = (q: MyQuiz) => places.find(p => p.quiz_id === q.quiz_id) ?? null;
+  // Places from the last two weeks get a notice at the top.
+  const recentPlaces = places.filter(p => Date.now() - new Date(p.awarded_at).getTime() < 14 * 86400000);
+  const placeNotice = recentPlaces.length > 0 && (
+    <div style={{ ...card, marginBottom: 8, borderColor: "rgba(186,117,23,0.5)", background: "rgba(240,192,64,0.10)", fontSize: 13, lineHeight: 1.45 }}>
+      {recentPlaces.map(p => (
+        <div key={p.quiz_id}>🏆 You finished <strong>{placeLabel(p.place)}</strong> on {p.title} — <strong>+{p.ww_points} in-season leaderboard point{p.ww_points === 1 ? "" : "s"}</strong></div>
+      ))}
+    </div>
+  );
+
   const row = (q: MyQuiz) => {
     const finished = q.attempts.filter(a => a.submitted_at);
     const open = q.attempts.find(a => !a.submitted_at);
@@ -104,6 +122,8 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
               {due ? ` · ${due}` : ""}
             </div>
           </div>
+          {placeOf(q) && <span style={pill("warn")}>🏆 {placeLabel(placeOf(q)!.place)}</span>}
+          {latest && attemptPoints[latest.id] != null && <span style={{ fontSize: 12, color: "var(--muted)" }}>{formatPoints(attemptPoints[latest.id])} pts</span>}
           {latest
             ? <span style={pill("good")}>{latest.correct_count ?? 0}/{latest.total_count}</span>
             : open ? <span style={pill("warn")}>In progress</span>
@@ -154,6 +174,7 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   // The Quizzes page.
   return (
     <div>
+      {placeNotice}
       {offlineNote && (
         <div style={{ ...card, marginBottom: 8, borderColor: "rgba(186,117,23,0.5)", background: "rgba(240,192,64,0.10)", fontSize: 13, lineHeight: 1.45 }}>
           📴 No connection. Quizzes from your coaches are checked as you answer, so they need wifi or data. Quiz myself works offline with your saved playbooks.

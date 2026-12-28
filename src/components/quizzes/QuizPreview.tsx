@@ -11,9 +11,9 @@
 // setting and time limit (the clock starts once the answers are on
 // screen), "name that play" hiding the court before the answers appear.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS, scoutSectionOf, SCOUT_SECTION_LABEL, gradeMulti } from "../../lib/quizzes";
+import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS, scoutSectionOf, SCOUT_SECTION_LABEL, gradeMulti, speedPoints, formatPoints } from "../../lib/quizzes";
 import { RosterPlayer } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 import { QuizPlayVisual, QuizPlayReveal, actionFromLabel } from "./QuizPlayVisual";
@@ -32,7 +32,9 @@ interface Props {
 
 interface Answer { questionId: string; chosen: string | null; tap: TapPoint | null; correct: boolean; timedOut: boolean;
   /** Check all that apply: what was ticked, and the share right (0..1). */
-  ticks?: string[]; credit?: number; }
+  ticks?: string[]; credit?: number;
+  /** Points, the same way the server works them out (SQL 251). */
+  points: number; }
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
@@ -52,6 +54,8 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   const [idx, setIdx] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
   const [ticks, setTicks] = useState<string[]>([]);   // check all that apply
+  // When the answers appeared: the clock for points.
+  const readyAt = useRef<number>(Date.now());
   const [tapPoint, setTapPoint] = useState<TapPoint | null>(null);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [feedback, setFeedback] = useState<Answer | null>(null);
@@ -110,6 +114,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
   function beginQuestion(q: QuizQuestion) {
     setPicked(null); setTicks([]); setTapPoint(null); setFeedback(null); setInputError(null);
     setReady(!q.visual?.hide_after && !(q.visual?.lead_frames?.length));
+    readyAt.current = Date.now();
     setRemaining(quiz.time_limit_seconds ?? null);
   }
 
@@ -132,7 +137,9 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
       ? !timedOut && !!tapPoint && !!q.correct_point && Math.hypot(tapPoint.x - q.correct_point.x, tapPoint.y - q.correct_point.y) <= radius
       : g ? !timedOut && g.exact
       : !timedOut && !!choice && choice === q.correct_option_id;
-    const a: Answer = { questionId: q.id, chosen: isTap || g ? null : choice, tap: isTap ? tapPoint : null, correct, timedOut,
+    const share = timedOut ? 0 : correct ? 1 : g ? g.credit : 0;
+    const points = Math.round(speedPoints((Date.now() - readyAt.current) / 1000) * share);
+    const a: Answer = { questionId: q.id, chosen: isTap || g ? null : choice, tap: isTap ? tapPoint : null, correct, timedOut, points,
       ...(g ? { ticks, credit: timedOut ? 0 : g.credit } : {}) };
     const next = [...answers, a];
     setAnswers(next);
@@ -268,6 +275,9 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
           <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 48, color: "var(--title)", lineHeight: 1.1, margin: "10px 0" }}>
             {right} / {answers.length}
           </div>
+          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>
+            {formatPoints(answers.reduce((n, a) => n + a.points, 0))} points{selfStudy ? " — just for fun" : ""}
+          </div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 16 }}>
             {selfStudy ? "Only you see this score. It isn't saved." : "Not saved. A player would see their score and missed questions here."}
           </div>
@@ -310,6 +320,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
           {remaining != null && !feedback && ready && (
             <span style={{ marginRight: 10, color: remaining <= 5 ? "var(--danger-text)" : "var(--text)", fontWeight: 600 }}>⏱ {Math.max(0, remaining)}s</span>
           )}
+          {answers.length > 0 && quiz.feedback_mode === "immediate" && <span style={{ marginRight: 10 }}>{formatPoints(answers.reduce((n, a) => n + a.points, 0))} pts</span>}
           {idx + 1} of {order.length}
         </span>
       </div>
@@ -318,7 +329,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
       </div>
 
       {q.visual && !(feedback && q.reveal) && (
-        <QuizPlayVisual key={`${q.id}-${run}`} visual={q.visual} onReady={() => setReady(true)}
+        <QuizPlayVisual key={`${q.id}-${run}`} visual={q.visual} onReady={() => { setReady(true); readyAt.current = Date.now(); }}
           {...(q.qtype === "tap_place" ? {
             tap: tapPoint,
             onTap: (p: TapPoint) => { setTapPoint(p); setInputError(null); },
@@ -359,6 +370,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
             background: feedback.correct ? "rgba(40,180,80,0.15)" : "rgba(220,50,50,0.15)",
             color: feedback.correct ? "var(--success-text)" : "var(--danger-text)",
           }}>
+            {feedback.points > 0 && <span style={{ float: "right", fontWeight: 800, fontSize: 15 }}>+{formatPoints(feedback.points)}</span>}
             <strong>{feedback.correct ? "Correct." : feedback.timedOut ? "Time's up." : "Not quite."}</strong>
             {multi && !feedback.correct && !feedback.timedOut && ` ${multiSummary(ticks, q.correct_option_ids)}${q.correct_option_ids.some(id => !ticks.includes(id)) ? " The dashed ones were right too." : ""}`}
             {q.explanation ? ` ${q.explanation}` : ""}
