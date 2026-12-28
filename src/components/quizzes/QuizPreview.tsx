@@ -13,7 +13,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS } from "../../lib/quizzes";
+import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS, scoutSectionOf, SCOUT_SECTION_LABEL } from "../../lib/quizzes";
 import { RosterPlayer } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 import { QuizPlayVisual, QuizPlayReveal, actionFromLabel } from "./QuizPlayVisual";
@@ -319,6 +319,11 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
           target={q.correct_point ? { point: q.correct_point, radius } : null} />
       )}
 
+      {scoutSectionOf(q.family) && (
+        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: "var(--muted)", marginBottom: 4 }}>
+          {SCOUT_SECTION_LABEL[scoutSectionOf(q.family)!]}
+        </div>
+      )}
       <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.4, marginBottom: 14 }}>{q.prompt}</div>
 
       {ready && opts.map(o => (

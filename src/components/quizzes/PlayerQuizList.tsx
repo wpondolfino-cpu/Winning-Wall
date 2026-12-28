@@ -12,6 +12,7 @@ import QuizTaker from "./QuizTaker";
 import QuizAttemptReview from "./QuizAttemptReview";
 import ReviewDeck from "./ReviewDeck";
 import SelfQuizBuilder from "./SelfQuizBuilder";
+import ScoutSelfQuiz from "./ScoutSelfQuiz";
 import MyFilmStudy from "./MyFilmStudy";
 import { card, pill, primaryBtn, secondaryBtn, sectionTitle } from "./quizStyles";
 
@@ -42,6 +43,7 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   const [deckOpen, setDeckOpen] = useState(false);
   // Quiz myself: a practice quiz the player builds; nothing saved.
   const [selfOpen, setSelfOpen] = useState(false);
+  const [scoutSelfOpen, setScoutSelfOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // No connection: coaches' quizzes are graded on the server, so they wait;
   // Quiz myself works from the plays saved on this device.
@@ -69,6 +71,7 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
   if (taking) return <QuizTaker quizId={taking.quiz_id} title={taking.title} onClose={close} />;
   if (reviewId) return <QuizAttemptReview attemptId={reviewId} onClose={close} />;
   if (deckOpen) return <ReviewDeck onClose={close} />;
+  if (scoutSelfOpen) return <ScoutSelfQuiz scoutSheetId={scoutSheetId} onClose={() => setScoutSelfOpen(false)} />;
   if (selfOpen) return <SelfQuizBuilder initialPlaybookId={playbookId} onClose={() => setSelfOpen(false)} />;
 
   if (error) return <div className="error-msg">{error}</div>;
@@ -134,8 +137,16 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
     return (
       <div>
         {quizzes.length === 0
-          ? <div style={{ fontSize: 13, color: "var(--muted)", padding: "8px 0" }}>No quiz for this scout yet.</div>
+          ? <div style={{ fontSize: 13, color: "var(--muted)", padding: "8px 0" }}>No quiz from your coach for this scout yet.</div>
           : quizzes.map(row)}
+        <div style={{ ...card, display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
+          <span style={{ fontSize: 20 }}>🎯</span>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 14, fontWeight: 600 }}>Quiz myself on this scout</div>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>Practice your matchup, their offense, defense, specials and our keys. Not saved — the time counts as film study.</div>
+          </div>
+          <button type="button" onClick={() => setScoutSelfOpen(true)} style={secondaryBtn}>Start</button>
+        </div>
       </div>
     );
   }
@@ -165,9 +176,12 @@ export default function PlayerQuizList({ scoutSheetId, playbookId }: Props) {
         <span style={{ fontSize: 20 }}>🎯</span>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 600 }}>Quiz myself</div>
-          <div style={{ fontSize: 12, color: "var(--muted)" }}>Build your own quiz from your playbooks — the plays and positions you pick. The time counts as film study.</div>
+          <div style={{ fontSize: 12, color: "var(--muted)" }}>Build your own quiz from your playbooks or a scout. The time counts as film study.</div>
         </div>
-        <button type="button" onClick={() => setSelfOpen(true)} style={secondaryBtn}>Build</button>
+        <span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <button type="button" onClick={() => setSelfOpen(true)} style={secondaryBtn}>Playbooks</button>
+          {!offlineNote && <button type="button" onClick={() => setScoutSelfOpen(true)} style={secondaryBtn}>Scout</button>}
+        </span>
       </div>
 
       {!offlineNote && <div style={sectionTitle}>To do</div>}

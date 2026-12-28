@@ -131,6 +131,30 @@ export async function listScoutSheetsForPicking(): Promise<{ id: string; opponen
   }).sort((a, b) => (b.gameDate ?? b.createdAt).localeCompare(a.gameDate ?? a.createdAt));
 }
 
+/**
+ * Published scout sheets, for a player picking one to quiz themselves on:
+ * upcoming games first (soonest first), then past ones (newest first),
+ * then sheets with no game.
+ */
+export async function listPublishedScoutSheets(): Promise<{ id: string; opponentName: string; gameDate: string | null }[]> {
+  const { data, error } = await supabase
+    .from("scout_sheets")
+    .select("id, created_at, opponents(name), games(game_date)")
+    .eq("status", "published")
+    .order("created_at", { ascending: false })
+    .limit(60);
+  if (error) throw error;
+  const today = new Date().toLocaleDateString("en-CA");
+  const rows = ((data ?? []) as any[]).map(r => {
+    const o = Array.isArray(r.opponents) ? r.opponents[0] : r.opponents;
+    const g = Array.isArray(r.games) ? r.games[0] : r.games;
+    return { id: r.id as string, opponentName: (o?.name as string) ?? "Opponent", gameDate: (g?.game_date as string) ?? null };
+  });
+  const upcoming = rows.filter(r => r.gameDate && r.gameDate >= today).sort((a, b) => a.gameDate!.localeCompare(b.gameDate!));
+  const past = rows.filter(r => r.gameDate && r.gameDate < today).sort((a, b) => b.gameDate!.localeCompare(a.gameDate!));
+  return [...upcoming, ...past, ...rows.filter(r => !r.gameDate)];
+}
+
 export async function getScoutSheetsForOpponent(opponentId: string) {
   const { data, error } = await supabase
     .from("scout_sheets")

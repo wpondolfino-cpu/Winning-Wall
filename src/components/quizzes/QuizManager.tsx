@@ -12,13 +12,13 @@
 //                   version; this one stays live until that's published).
 //   Archived     -> read-only results of an older version.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   Quiz, QuizBundle, QuizQuestion, QuestionDraft,
   getQuizzesForSheet, getQuiz, getQuizBundle, regeneratePlayQuiz, quizKind, PLAY_QTYPE_LABEL,
   rebuildScoutDraft, DEFAULT_SCOUT_PLAY_SETTINGS, PlayQuizSettings, PlayQType, createDraftForSheet, addQuestions, saveDraftQuestion,
   saveWording, deleteQuestion, moveQuestion, updateQuizSettings, publishQuiz, deleteQuiz,
-  draftQuestionsWithAi, duplicateQuestion,
+  draftQuestionsWithAi, duplicateQuestion, effectiveSections, SCOUT_SECTION_LABEL, sortQuestionsBySection,
 } from "../../lib/quizzes";
 import CopyFromQuiz from "./CopyFromQuiz";
 import ImportFromDocument from "./ImportFromDocument";
@@ -293,6 +293,8 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
   const isDraft = quiz?.status === "draft";
   const isLive = quiz?.status === "published";
   const nameOf = (id: string) => roster.find(r => r.id === id)?.name ?? "Player";
+  // Scout quizzes: which scout section each question is in, for the headings.
+  const sections = bundle ? effectiveSections(bundle.questions) : [];
 
   return (
     <div>
@@ -519,6 +521,19 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                 {bundle.questions.length} question{bundle.questions.length === 1 ? "" : "s"}
                 {isLive ? " — wording fixes only. Regenerate to change answers or who gets them." : ""}
               </div>
+              {quiz.scout_sheet_id && isDraft && bundle.questions.length > 1 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
+                  <span style={{ flex: 1, minWidth: 180 }}>Grouped like the scout: Personnel, Offense, Defense, Specials, Keys. Your own questions count as part of the section they sit under.</span>
+                  <button type="button" disabled={!!busy} style={smallBtn}
+                    onClick={() => run("sort", async () => {
+                      const moved = await sortQuestionsBySection(bundle.questions);
+                      await refresh();
+                      setNotice(moved ? "Sorted by scout section." : "Already in scout-section order.");
+                    })}>
+                    {busy === "sort" ? "Sorting…" : "Sort by section"}
+                  </button>
+                </div>
+              )}
               {bundle.questions.length === 0 && isDraft && (
                 <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 10 }}>
                   {quizKind(quiz) === "review" ? (
@@ -548,7 +563,15 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                   ) : "No questions yet. Add your first one below."}
                 </div>
               )}
-              {bundle.questions.map((q, i) => editingId === q.id ? (
+              {bundle.questions.map((q, i) => <Fragment key={q.id}>
+                {quiz.scout_sheet_id && sections[i] && sections[i] !== sections[i - 1] && (
+                  <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: "var(--muted)",
+                    borderBottom: "1px solid var(--border)", padding: "10px 0 4px", marginBottom: 8 }}>
+                    {SCOUT_SECTION_LABEL[sections[i]!]}
+                    <span style={{ fontWeight: 400, textTransform: "none", letterSpacing: 0 }}> · {sections.filter(x => x === sections[i]).length}</span>
+                  </div>
+                )}
+                {editingId === q.id ? (
                 <div key={q.id} style={{ marginBottom: 8 }}>
                   <QuizQuestionEditor
                     mode={isDraft && q.qtype !== "tap_place" ? "draft" : "wording"} question={q} roster={roster}
@@ -576,7 +599,8 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                     await refresh();
                   })}
                 />
-              ))}
+              )}
+              </Fragment>)}
 
               {isDraft && importing && (
                 <ImportFromDocument onCancel={() => setImporting(false)}
@@ -724,7 +748,7 @@ function QuestionRow(props: {
           </div>
         )}
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 3 }}>
-          <span style={pill(q.qtype ? "warn" : sourceKind)}>{q.qtype ? (q.family === "scout_play" && q.qtype === "name_play" ? "Name that set" : PLAY_QTYPE_LABEL[q.qtype]) : SOURCE_LABEL[q.source]}</span>
+          <span style={pill(q.qtype ? "warn" : sourceKind)}>{q.qtype ? ((q.family === "scout_play" || q.family === "scout_special") && q.qtype === "name_play" ? "Name that set" : PLAY_QTYPE_LABEL[q.qtype]) : SOURCE_LABEL[q.source]}</span>
           {q.group_part && <span style={pill("info")}>Part {q.group_part} of 2</span>}
           {q.visual?.caption && <span style={{ fontSize: 11, color: "var(--muted)" }}>{q.visual.caption}</span>}
           <span style={{ fontSize: 11, color: "var(--muted)" }}>

@@ -256,6 +256,45 @@ function chipQuestion(args: {
   };
 }
 
+// ── Scout sections ───────────────────────────────────────────
+// Scout quiz questions follow the sheet's own order: Personnel (matchups
+// and their players), Offense (team offense, their sets), Defense (their
+// defenses, press, inbounds D), Specials (their BLOB/SLOB sets), Keys.
+
+export type ScoutSection = "personnel" | "offense" | "defense" | "specials" | "keys";
+export const SCOUT_SECTIONS: ScoutSection[] = ["personnel", "offense", "defense", "specials", "keys"];
+export const SCOUT_SECTION_LABEL: Record<ScoutSection, string> = {
+  personnel: "Personnel", offense: "Offense", defense: "Defense", specials: "Specials", keys: "Keys to the game",
+};
+
+/** Which part of the scout a question comes from; null for coach/AI questions. */
+export function scoutSectionOf(family: string | null | undefined): ScoutSection | null {
+  const f = family ?? "";
+  if (!f) return null;
+  if (f.startsWith("matchup_") || f.startsWith("personnel_")) return "personnel";
+  if (f === "team_offense" || f === "scout_play") return "offense";
+  if (f === "scout_special") return "specials";
+  if (f.startsWith("defense_") || f.startsWith("press") || f.startsWith("oob_defense")) return "defense";
+  if (f.startsWith("scout_key")) return "keys";
+  return null;
+}
+
+/**
+ * Each question's section, with a coach- or AI-written question (no
+ * section of its own) counting as part of the section above it -- so a
+ * question the coach moved under Offense is an Offense question.
+ */
+export function effectiveSections<T extends { family: string | null }>(list: T[]): (ScoutSection | null)[] {
+  let last: ScoutSection | null = null;
+  return list.map(q => { const s = scoutSectionOf(q.family); if (s) last = s; return s ?? last; });
+}
+
+/** Stable sort into scout-section order; questions with no section keep their place at the end. */
+export function groupBySection<T extends { family: string | null }>(list: T[]): T[] {
+  const rank = (q: T) => { const s = scoutSectionOf(q.family); return s ? SCOUT_SECTIONS.indexOf(s) : SCOUT_SECTIONS.length; };
+  return list.map((q, i) => ({ q, i })).sort((a, b) => rank(a.q) - rank(b.q) || a.i - b.i).map(x => x.q);
+}
+
 // ── Generating from the scout sheet ──────────────────────────
 
 /**
@@ -408,8 +447,8 @@ export async function buildScoutPlayQuestions(scoutSheetId: string, settings: Pl
   if (!Object.values(settings.types ?? {}).some(n => (n ?? 0) > 0)) return [];
   const [sets, specials] = await Promise.all([getOffenseSets(scoutSheetId), getSpecials(scoutSheetId)]);
   const linked = [
-    ...sets.filter(x => x.play_id).map(x => ({ playId: x.play_id!, name: x.call_name?.trim() || "Set", plan: x.plan_to_defend })),
-    ...specials.filter(x => x.play_id).map(x => ({ playId: x.play_id!, name: `${x.kind.toUpperCase()} · ${x.call_name?.trim() || "Special"}`, plan: x.plan_to_defend })),
+    ...sets.filter(x => x.play_id).map(x => ({ playId: x.play_id!, name: x.call_name?.trim() || "Set", plan: x.plan_to_defend, special: false })),
+    ...specials.filter(x => x.play_id).map(x => ({ playId: x.play_id!, name: `${x.kind.toUpperCase()} · ${x.call_name?.trim() || "Special"}`, plan: x.plan_to_defend, special: true })),
   ];
   if (!linked.length) return [];
   const { data, error } = await supabase.from("plays").select("*").in("id", [...new Set(linked.map(l => l.playId))]);
@@ -418,10 +457,12 @@ export async function buildScoutPlayQuestions(scoutSheetId: string, settings: Pl
   // One entry per set; the question shows the SET's name, not the play's.
   const plays: Play[] = [];
   const planOf = new Map<string, string>();
+  const specialIds = new Set<string>();
   linked.forEach((l, i) => {
     const play = byId.get(l.playId);
     if (!play) return;
     const id = `${play.id}#${i}`;
+    if (l.special) specialIds.add(id);
     plays.push({ ...play, id, title: l.name });
     const plan = (l.plan ?? "").replace(/\*\*/g, "").trim();
     if (plan) planOf.set(id, plan);
@@ -432,7 +473,8 @@ export async function buildScoutPlayQuestions(scoutSheetId: string, settings: Pl
     const plan = planOf.get(pid);
     return {
       ...d,
-      family: "scout_play",
+      // Their BLOB/SLOB sets are the Specials section; the rest are Offense.
+      family: specialIds.has(pid) ? "scout_special" : "scout_play",
       prompt: d.qtype === "name_play" ? "Which of their sets was that?"
         : d.prompt.replace(/^What does the (\d+)/, "What does their $1").replace(/^Who does the (\d+)/, "Who does their $1"),
       explanation: plan ? `${d.explanation ?? ""} Our plan: ${plan}`.trim() : d.explanation,
@@ -703,10 +745,10 @@ export async function createDraftForSheet(scoutSheetId: string): Promise<string>
 
   try {
     const settings = ((created as any).play_settings as PlayQuizSettings)?.types ? (created as any).play_settings as PlayQuizSettings : DEFAULT_SCOUT_PLAY_SETTINGS;
-    const fromSheet = [
+    const fromSheet = groupBySection([
       ...await buildQuestionsFromSheet(scoutSheetId),
       ...await buildScoutPlayQuestions(scoutSheetId, settings),
-    ];
+    ]);
     let carried: QuestionDraft[] = [];
     if (previous) {
       const prev = await getQuizBundle(previous.id);
@@ -1592,7 +1634,7 @@ export async function rebuildScoutDraft(quizId: string): Promise<number> {
   const { error } = await supabase.from("quiz_questions").delete().eq("quiz_id", quizId).eq("source", "sheet");
   if (error) throw error;
   const settings = (quiz.play_settings as PlayQuizSettings)?.types ? quiz.play_settings as PlayQuizSettings : DEFAULT_SCOUT_PLAY_SETTINGS;
-  const fresh = [...await buildQuestionsFromSheet(quiz.scout_sheet_id), ...await buildScoutPlayQuestions(quiz.scout_sheet_id, settings)];
+  const fresh = groupBySection([...await buildQuestionsFromSheet(quiz.scout_sheet_id), ...await buildScoutPlayQuestions(quiz.scout_sheet_id, settings)]);
   const { data: rest } = await supabase.from("quiz_questions").select("sort_order").eq("quiz_id", quizId);
   // Fresh sheet questions go first; the kept ones move after them.
   const kept = ((rest ?? []) as any[]).length;
@@ -1672,6 +1714,29 @@ export async function moveQuestion(questions: QuizQuestion[], index: number, dir
   const order = questions.map(q => q.id);
   [order[index], order[j]] = [order[j], order[index]];
   await Promise.all(order.map((id, i) => supabase.from("quiz_questions").update({ sort_order: i }).eq("id", id)));
+}
+
+/**
+ * Puts a scout quiz draft's questions in scout-section order (Personnel,
+ * Offense, Defense, Specials, Keys). A coach or AI question moves with the
+ * section it sits under; anything above the first section goes first.
+ * Two-part questions stay together. Returns true if anything moved.
+ */
+export async function sortQuestionsBySection(questions: QuizQuestion[]): Promise<boolean> {
+  const secs = effectiveSections(questions);
+  const rank = (i: number) => { const s = secs[i]; return s ? SCOUT_SECTIONS.indexOf(s) : -1; };
+  const order = questions.map((q, i) => ({ q, i })).sort((a, b) => rank(a.i) - rank(b.i) || a.i - b.i).map(x => x.q);
+  // Keep the parts of a two-part question next to each other, part 1 first.
+  const out: QuizQuestion[] = [];
+  const placed = new Set<string>();
+  for (const q of order) {
+    if (placed.has(q.id)) continue;
+    const unit = q.group_id ? questions.filter(x => x.group_id === q.group_id).sort((a, b) => (a.group_part ?? 0) - (b.group_part ?? 0)) : [q];
+    unit.forEach(x => { placed.add(x.id); out.push(x); });
+  }
+  if (out.every((q, i) => q.id === questions[i].id)) return false;
+  await Promise.all(out.map((q, i) => supabase.from("quiz_questions").update({ sort_order: i }).eq("id", q.id)));
+  return true;
 }
 
 /**
@@ -2220,6 +2285,50 @@ export function buildSelfQuiz(
   const emptyPlays = plays.filter(p => !has.has(`play:${p.id}`)).map(p => p.title?.trim() || "Untitled play");
   const capped = opts.count ? buildCap(all, opts.count) : shuffleUnits(all);
   return { drafts: capped.map(d => ({ ...d, assigneeIds: [] })), emptyPlays };
+}
+
+/**
+ * A player's own quiz on a published scout sheet: the same questions a
+ * coach's scout quiz starts from, for the sections they pick, in the
+ * sheet's order (mixed up within each section). Matchup questions are
+ * only theirs -- the opponent they're assigned to guard. Like the playbook
+ * self quiz, nothing is saved but the time spent.
+ */
+export async function buildScoutSelfQuiz(
+  scoutSheetId: string,
+  myId: string | null,
+  opts: { sections: ScoutSection[]; count: number | null },
+): Promise<{ drafts: QuestionDraft[]; hasMatchup: boolean }> {
+  const [fromSheet, plays] = await Promise.all([
+    buildQuestionsFromSheet(scoutSheetId),
+    // Plays a player can't open just don't come back.
+    buildScoutPlayQuestions(scoutSheetId, { ...DEFAULT_SCOUT_PLAY_SETTINGS, maxQuestions: 0 }).catch(() => [] as QuestionDraft[]),
+  ]);
+  const mine = (d: QuestionDraft) => !d.assigneeIds.length || (!!myId && d.assigneeIds.includes(myId));
+  const all = [...fromSheet, ...plays].filter(mine);
+  const hasMatchup = all.some(d => d.assigneeIds.length > 0);
+  const want = new Set(opts.sections);
+  const picked = all.filter(d => { const s = scoutSectionOf(d.family); return !!s && want.has(s); });
+  // Random within each section, sections in scout order.
+  const bySection = SCOUT_SECTIONS.map(sec => shuffleUnits(picked.filter(d => scoutSectionOf(d.family) === sec)));
+  let chosen: QuestionDraft[];
+  if (opts.count && picked.length > opts.count) {
+    // Take a fair share from each section, then fill up from what's left.
+    const keep = new Set<QuestionDraft>();
+    const nonEmpty = bySection.filter(l => l.length);
+    const share = Math.max(1, Math.floor(opts.count / nonEmpty.length));
+    nonEmpty.forEach(l => buildCap(l, share).forEach(d => keep.add(d)));
+    const rest = shuffleUnits(picked.filter(d => !keep.has(d)));
+    for (const d of rest) {
+      if (keep.size >= opts.count) break;
+      if (d.groupId) {
+        const unit = picked.filter(x => x.groupId === d.groupId);
+        if (keep.size + unit.length <= opts.count) unit.forEach(x => keep.add(x));
+      } else keep.add(d);
+    }
+    chosen = bySection.flat().filter(d => keep.has(d));
+  } else chosen = bySection.flat();
+  return { drafts: chosen.map(d => ({ ...d, assigneeIds: [] })), hasMatchup };
 }
 
 /** Random order, two-part questions kept together, part 1 first. */
