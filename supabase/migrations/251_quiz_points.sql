@@ -16,6 +16,9 @@
 --    The clock starts when the answers appear. Questions that play
 --    something first (Name that play, a lead-up) stamp ready_at when the
 --    answers show -- never later than the server's allowance for playing.
+--    Film clip questions show their answers right away, while the clip
+--    plays; their clock starts when the clip would end, so watching it
+--    costs nothing and answering during it earns the full 1,000.
 --
 -- 2. A finished attempt's points are the total of its answers.
 --
@@ -108,10 +111,13 @@ $$;
 create or replace function public.quiz_answer_points_trg()
 returns trigger language plpgsql set search_path = public
 as $$
-declare v_secs double precision; v_share real;
+declare v_secs double precision; v_share real; v_clip double precision;
 begin
   if new.answered_at is null or old.answered_at is not null then return new; end if;
-  v_secs := extract(epoch from new.answered_at - coalesce(new.ready_at, new.served_at));
+  -- A film clip: the clock starts when it would end.
+  select greatest(0, (q.visual->'clip'->>'end')::double precision - (q.visual->'clip'->>'start')::double precision)
+    into v_clip from public.quiz_questions q where q.id = new.question_id and q.visual ? 'clip' and q.visual->'clip' is not null and jsonb_typeof(q.visual->'clip') = 'object';
+  v_secs := extract(epoch from new.answered_at - coalesce(new.ready_at, new.served_at)) - coalesce(v_clip, 0);
   v_share := case when coalesce(new.timed_out, false) then 0
                   when new.is_correct then 1
                   when new.option_ids is not null then coalesce(new.credit, 0)
@@ -227,7 +233,9 @@ begin
   if auth.uid() is null then return 0; end if;
   for q in
     select z.id from public.quizzes z
-    where z.places_awarded_at is null and z.status in ('published', 'archived')
+    -- Only the live version: an older version of a regenerated quiz never
+    -- pays out too (players would get places twice).
+    where z.places_awarded_at is null and z.status = 'published'
       and public.quiz_closes_at(z.id) < now()
   loop
     n := n + public._quiz_award(q);
