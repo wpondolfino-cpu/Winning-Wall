@@ -13,7 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS, scoutSectionOf, SCOUT_SECTION_LABEL, gradeMulti, speedPoints, formatPoints } from "../../lib/quizzes";
+import { QuizBundle, QuizQuestion, TapPoint, TAP_RADIUS, scoutSectionOf, SCOUT_SECTION_LABEL, gradeMulti, speedPoints, isLongQuestion, formatPoints } from "../../lib/quizzes";
 import { RosterPlayer } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 import { QuizPlayVisual, QuizPlayReveal, actionFromLabel } from "./QuizPlayVisual";
@@ -138,7 +138,7 @@ export default function QuizPreview({ bundle, roster, onClose, selfStudy }: Prop
       : g ? !timedOut && g.exact
       : !timedOut && !!choice && choice === q.correct_option_id;
     const share = timedOut ? 0 : correct ? 1 : g ? g.credit : 0;
-    const points = Math.round(speedPoints((Date.now() - readyAt.current) / 1000) * share);
+    const points = Math.round(speedPoints((Date.now() - readyAt.current) / 1000, isLongQuestion(q)) * share);
     const a: Answer = { questionId: q.id, chosen: isTap || g ? null : choice, tap: isTap ? tapPoint : null, correct, timedOut, points,
       ...(g ? { ticks, credit: timedOut ? 0 : g.credit } : {}) };
     const next = [...answers, a];

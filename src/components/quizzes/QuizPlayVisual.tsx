@@ -174,7 +174,21 @@ type VisualProps = Parameters<typeof CourtVisual>[0];
  * coach attached) or the court.
  */
 export function QuizPlayVisual(props: VisualProps) {
-  return props.visual.clip ? <QuizClipVisual clip={props.visual.clip} onReady={props.onReady} compact={props.compact} /> : <CourtVisual {...props} />;
+  const { visual } = props;
+  if (visual.clip) return <QuizClipVisual clip={visual.clip} part={visual.part} onReady={props.onReady} compact={props.compact} />;
+  // A two-part question with no picture: just the "Part n of 2" label.
+  if (!visual.frames?.length) return props.compact ? null : <PartLabel part={visual.part} onReady={props.onReady} />;
+  return <CourtVisual {...props} />;
+}
+
+function PartLabel({ part, onReady }: { part?: { n: number; of: number } | null; onReady?: () => void }) {
+  useEffect(() => { onReady?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!part) return null;
+  return (
+    <div style={{ fontSize: 12, fontWeight: 700, color: "var(--gold-text)", marginBottom: 6 }}>
+      Part {part.n} of {part.of}
+    </div>
+  );
 }
 
 /**
@@ -182,7 +196,7 @@ export function QuizPlayVisual(props: VisualProps) {
  * appear. ↺ Watch again replays it; "Show answers" is there in case the
  * video won't start (a phone blocking autoplay, a video that won't embed).
  */
-function QuizClipVisual({ clip, onReady, compact }: { clip: QuizClip; onReady?: () => void; compact?: boolean }) {
+function QuizClipVisual({ clip, part, onReady, compact }: { clip: QuizClip; part?: { n: number; of: number } | null; onReady?: () => void; compact?: boolean }) {
   const ref = useRef<YouTubePlayerHandle>(null);
   const [shown, setShown] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,6 +211,7 @@ function QuizClipVisual({ clip, onReady, compact }: { clip: QuizClip; onReady?: 
   }
   return (
     <div style={{ marginBottom: 12 }}>
+      {part && <div style={{ fontSize: 12, fontWeight: 700, color: "var(--gold-text)", marginBottom: 6 }}>Part {part.n} of {part.of}</div>}
       <YouTubePlayer ref={ref} videoId={clip.youtube_id} start={clip.start} end={clip.end} autoplay noFullscreen
         onEnded={ready} onError={m => { setError(m); ready(); }} />
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, fontSize: 12, color: "var(--muted)" }}>

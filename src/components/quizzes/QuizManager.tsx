@@ -17,8 +17,9 @@ import {
   Quiz, QuizBundle, QuizQuestion, QuestionDraft,
   getQuizzesForSheet, getQuiz, getQuizBundle, regeneratePlayQuiz, quizKind,
   rebuildScoutDraft, DEFAULT_SCOUT_PLAY_SETTINGS, PlayQuizSettings, PlayQType, createDraftForSheet, addQuestions, saveDraftQuestion,
-  saveWording, deleteQuestion, moveQuestion, updateQuizSettings, publishQuiz, deleteQuiz,
+  saveWording, moveQuestion, updateQuizSettings, publishQuiz, deleteQuiz,
   draftQuestionsWithAi, duplicateQuestion, effectiveSections, qtypeLabel, SCOUT_SECTION_LABEL, sortQuestionsBySection,
+  placeInSection, addPartTwo, deleteQuestionOrPart, scoutSectionOf,
 } from "../../lib/quizzes";
 import CopyFromQuiz from "./CopyFromQuiz";
 import ImportFromDocument from "./ImportFromDocument";
@@ -56,6 +57,7 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
   const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
   const [view, setView] = useState<"results" | "questions">("results");
   const [editingId, setEditingId] = useState<string | null>(null);   // question id, or "new"
+  const [addingPartFor, setAddingPartFor] = useState<string | null>(null);   // "+ Part 2" under this question
   const [previewing, setPreviewing] = useState(false);
   // Plays put in this quiz's playbook since the quiz was built.
   const [newPlays, setNewPlays] = useState<string[]>([]);
@@ -575,8 +577,15 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                 <div key={q.id} style={{ marginBottom: 8 }}>
                   <QuizQuestionEditor
                     mode={isDraft && q.qtype !== "tap_place" ? "draft" : "wording"} question={q} roster={roster}
+                    showSection={!!quiz.scout_sheet_id} section={sections[i]}
                     onCancel={() => setEditingId(null)}
-                    onSaveDraft={async d => { await saveDraftQuestion(q, d); setEditingId(null); await refresh(); }}
+                    onSaveDraft={async d => {
+                      await saveDraftQuestion(q, d);
+                      // Picked a different section: move it to the end of that section.
+                      const picked = scoutSectionOf(d.family);
+                      if (quiz.scout_sheet_id && picked && picked !== sections[i]) await placeInSection(bundle.questions, [q.id], picked);
+                      setEditingId(null); await refresh();
+                    }}
                     onSaveWording={async (p, l, e) => { await saveWording(q, p, l, e); setEditingId(null); await refresh(); }}
                   />
                 </div>
@@ -592,13 +601,27 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                     setNotice(q.group_id ? "Both parts copied right below. Tap ✎ to change the copy." : "Copied right below. Tap ✎ to change the copy.");
                   })}
                   onDelete={() => run("del", async () => {
-                    // The parts of a two-part question go together.
-                    const parts = q.group_id ? bundle.questions.filter(x => x.group_id === q.group_id) : [q];
-                    if (!window.confirm(parts.length > 1 ? "Delete both parts of this two-part question?" : "Delete this question?")) return;
-                    for (const x of parts) await deleteQuestion(x.id);
+                    // Part 1 takes part 2 with it; part 2 alone leaves part 1 as a regular question.
+                    const msg = !q.group_id ? "Delete this question?"
+                      : (q.group_part ?? 1) === 1 ? "Delete both parts of this two-part question?"
+                      : "Delete part 2? Part 1 stays as a regular question.";
+                    if (!window.confirm(msg)) return;
+                    await deleteQuestionOrPart(bundle.questions, q);
                     await refresh();
                   })}
+                  onAddPart={isDraft && !q.group_id && q.qtype !== "tap_place" ? () => { setEditingId(null); setAddingPartFor(q.id); } : undefined}
                 />
+              )}
+              {isDraft && addingPartFor === q.id && (
+                <div style={{ marginBottom: 8 }}>
+                  <QuizQuestionEditor mode="draft" question={null} roster={roster} partTwoOf={q}
+                    onCancel={() => setAddingPartFor(null)}
+                    onSaveDraft={async (d: QuestionDraft) => {
+                      await addPartTwo(bundle.questions, q, d);
+                      setAddingPartFor(null); await refresh();
+                      setNotice("Part 2 added. Players get it right after part 1.");
+                    }} />
+                </div>
               )}
               </Fragment>)}
 
@@ -632,10 +655,16 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
               {isDraft && editingId === "new" && (
                 <div style={{ marginBottom: 8 }}>
                   <QuizQuestionEditor mode="draft" question={null} roster={roster}
+                    showSection={!!quiz.scout_sheet_id} section={sections[sections.length - 1] ?? "personnel"}
                     onCancel={() => setEditingId(null)}
                     onSaveDraft={async (d: QuestionDraft) => {
                       const start = bundle.questions.reduce((m, x) => Math.max(m, x.sort_order), -1) + 1;
-                      await addQuestions(bundle.quiz.id, [d], start);
+                      const ids = await addQuestions(bundle.quiz.id, [d], start);
+                      // Scout quizzes: it goes at the end of the section picked, not the bottom.
+                      const picked = scoutSectionOf(d.family);
+                      if (quiz.scout_sheet_id && picked && ids.length) {
+                        await placeInSection([...bundle.questions, { id: ids[0], group_id: null, family: d.family } as QuizQuestion], ids, picked);
+                      }
                       setEditingId(null); await refresh();
                     }} />
                 </div>
@@ -734,6 +763,8 @@ function QuestionRow(props: {
   q: QuizQuestion; index: number; nameOf: (id: string) => string;
   canEdit: boolean; canRearrange: boolean;
   onEdit: () => void; onUp: () => void; onDown: () => void; onDelete: () => void; onDuplicate: () => void;
+  /** + Part 2 (drafts, questions without one). */
+  onAddPart?: () => void;
 }) {
   const { q, index, nameOf, canEdit, canRearrange } = props;
   const correct = q.options.find(o => o.id === q.correct_option_id);
@@ -773,6 +804,7 @@ function QuestionRow(props: {
           {canRearrange && <button type="button" onClick={props.onUp} style={smallBtn} aria-label="Move up">↑</button>}
           {canRearrange && <button type="button" onClick={props.onDown} style={smallBtn} aria-label="Move down">↓</button>}
           {canRearrange && <button type="button" onClick={props.onDuplicate} style={smallBtn} aria-label="Duplicate" title="Copy this question right below it">⧉</button>}
+          {props.onAddPart && <button type="button" onClick={props.onAddPart} style={smallBtn} title="Add a follow-up question, asked right after this one">+ Part 2</button>}
           <button type="button" onClick={props.onEdit} style={smallBtn} aria-label="Edit">✎</button>
           {canRearrange && <button type="button" onClick={props.onDelete} style={smallBtn} aria-label="Delete">✕</button>}
         </div>

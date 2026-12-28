@@ -307,6 +307,8 @@ export const SCOUT_SECTION_LABEL: Record<ScoutSection, string> = {
 export function scoutSectionOf(family: string | null | undefined): ScoutSection | null {
   const f = family ?? "";
   if (!f) return null;
+  // A section the coach picked for their own question.
+  if (f.startsWith("section:")) { const s = f.slice(8) as ScoutSection; return SCOUT_SECTIONS.includes(s) ? s : null; }
   if (f.startsWith("matchup_") || f.startsWith("personnel_")) return "personnel";
   if (f === "team_offense" || f === "scout_play" || f === "scout_clip_set") return "offense";
   if (f === "scout_special" || f === "scout_clip_special") return "specials";
@@ -554,9 +556,14 @@ export async function buildScoutClipQuestions(scoutSheetId: string, max = 8): Pr
   if (names.length < 2 || !withClips.length) return [];
   const clips = await getClipsByIds([...new Set(withClips.flatMap(x => x.clips))]);
   const byId = new Map(clips.map(c => [c.id, c]));
+  // Part 2, "How are we defending this set?": the plan from the sheet,
+  // against the plans for their other sets. Needs two different plans.
+  const planOf = (p: string | null) => (p ?? "").replace(/\*\*/g, "").split("\n").map(x => x.trim()).filter(Boolean).join(" · ").slice(0, 140);
+  const plans = uniq(named.map(x => planOf(x.plan)).filter(Boolean));
   const out: QuestionDraft[] = [];
+  let made = 0;
   for (const set of shuffle(withClips)) {
-    if (out.length >= max) break;
+    if (made >= max) break;
     const clip = shuffle(set.clips.map(id => byId.get(id)).filter(Boolean))[0];
     if (!clip) continue;
     // Wrong answers: the same kind first (a BLOB against other BLOBs), then the rest.
@@ -565,18 +572,31 @@ export async function buildScoutClipQuestions(scoutSheetId: string, max = 8): Pr
     const rest = shuffle(others.filter(n => !sameKind.includes(n)));
     const wrong = [...sameKind, ...rest].slice(0, 3);
     if (!wrong.length) continue;
-    const plan = (set.plan ?? "").replace(/\*\*/g, "").trim();
+    const plan = planOf(set.plan);
+    const otherPlans = shuffle(plans.filter(p => p.toLowerCase() !== plan.toLowerCase())).slice(0, 3);
+    const groupId = plan && otherPlans.length ? crypto.randomUUID() : null;
+    const family = set.special ? "scout_clip_special" : "scout_clip_set";
+    const pic = clipVisual({ youtube_id: clip!.youtube_id, start: clip!.start_seconds, end: clip!.end_seconds });
     out.push({
       prompt: "🎬 Name that set: which of their sets is this?",
       options: [set.name, ...wrong],
       correctIndex: 0,
-      explanation: `That's ${set.name}.${plan ? ` Our plan: ${plan}` : ""}`,
-      source: "sheet",
-      family: set.special ? "scout_clip_special" : "scout_clip_set",
-      assigneeIds: [],
-      qtype: "name_clip",
-      visual: clipVisual({ youtube_id: clip!.youtube_id, start: clip!.start_seconds, end: clip!.end_seconds }),
+      explanation: `That's ${set.name}.${plan && !groupId ? ` Our plan: ${plan}` : ""}`,
+      source: "sheet", family, assigneeIds: [], qtype: "name_clip",
+      visual: groupId ? withPart(pic, 1) : pic,
+      ...(groupId ? { groupId, groupPart: 1 } : {}),
     });
+    if (groupId) {
+      out.push({
+        prompt: "How are we defending this set?",
+        options: [plan, ...otherPlans],
+        correctIndex: 0,
+        explanation: `${set.name}: ${plan}`,
+        source: "sheet", family, assigneeIds: [], qtype: null,
+        visual: withPart(null, 2), groupId, groupPart: 2,
+      });
+    }
+    made++;
   }
   return out;
 }
@@ -750,11 +770,11 @@ export async function getQuizBundle(quizId: string): Promise<QuizBundle> {
  * Saves several new questions to a draft in a handful of round trips
  * (one insert per table) rather than four per question.
  */
-export async function addQuestions(quizId: string, drafts: QuestionDraft[], startOrder: number): Promise<void> {
+export async function addQuestions(quizId: string, drafts: QuestionDraft[], startOrder: number): Promise<string[]> {
   const clean = drafts
     .map(d => ({ ...d, prompt: d.prompt.trim(), options: d.options.map(o => o.trim()) }))
     .filter(d => d.prompt && (d.qtype === "tap_place" ? !!d.correctPoint : d.options.filter(Boolean).length >= 2));
-  if (!clean.length) return;
+  if (!clean.length) return [];
 
   const { data: qRows, error: qErr } = await supabase.from("quiz_questions")
     .insert(clean.map((d, i) => ({
@@ -798,6 +818,7 @@ export async function addQuestions(quizId: string, drafts: QuestionDraft[], star
     const { error: kErr } = await supabase.from("quiz_answer_keys").insert(keyRows);
     if (kErr) throw kErr;
   }
+  const newIds = clean.map((_, i) => qIdByOrder.get(startOrder + i)!).filter(Boolean);
 
   const assignRows = clean.flatMap((d, i) =>
     d.assigneeIds.map(pid => ({ question_id: qIdByOrder.get(startOrder + i)!, player_id: pid })));
@@ -805,6 +826,7 @@ export async function addQuestions(quizId: string, drafts: QuestionDraft[], star
     const { error: aErr } = await supabase.from("quiz_question_assignees").insert(assignRows);
     if (aErr) throw aErr;
   }
+  return newIds;
 }
 
 /**
@@ -1771,8 +1793,16 @@ export async function saveDraftQuestion(question: QuizQuestion, d: QuestionDraft
   const plain = !question.qtype || question.qtype === "multi";
   const typeChange = plain ? { qtype: multi ? "multi" : null } : {};
   // A clip the coach attached (or took off) a plain question.
-  const visualChange = plain && d.visual !== undefined ? { visual: d.visual?.clip ? d.visual : null } : {};
-  const { error: qErr } = await supabase.from("quiz_questions").update({ prompt: d.prompt.trim(), ...typeChange, ...visualChange }).eq("id", question.id);
+  // Keeps the "Part n of 2" label on a two-part question's picture.
+  const part = question.visual?.part?.n ?? null;
+  // A court picture on a plain question (not a clip) is left alone.
+  const hasCourt = !!question.visual?.frames?.length && !question.visual?.clip;
+  const visualChange = plain && d.visual !== undefined && !(hasCourt && !d.visual?.clip)
+    ? { visual: withPart(d.visual?.clip ? d.visual : (part ? { court_template: "", frames: [] } : null), part) } : {};
+  // A section the coach picked (their own questions only).
+  const familyChange = question.source !== "sheet" && d.family !== undefined && d.family !== question.family
+    ? { family: d.family } : {};
+  const { error: qErr } = await supabase.from("quiz_questions").update({ prompt: d.prompt.trim(), ...typeChange, ...visualChange, ...familyChange }).eq("id", question.id);
   if (qErr) throw qErr;
   // Options are replaced outright; the key goes with them (cascade).
   const { error: dErr } = await supabase.from("quiz_question_options").delete().eq("question_id", question.id);
@@ -1857,6 +1887,86 @@ export async function sortQuestionsBySection(questions: QuizQuestion[]): Promise
   if (out.every((q, i) => q.id === questions[i].id)) return false;
   await Promise.all(out.map((q, i) => supabase.from("quiz_questions").update({ sort_order: i }).eq("id", q.id)));
   return true;
+}
+
+/** Rewrites a draft's order: ids in the order given. */
+async function writeOrder(ids: string[]) {
+  await Promise.all(ids.map((id, i) => supabase.from("quiz_questions").update({ sort_order: i }).eq("id", id)));
+}
+
+/**
+ * Moves questions (a new one, or one whose section changed) to the end of
+ * a scout section -- or, if that section has nothing yet, to where it
+ * belongs between the others. Two-part questions move together.
+ */
+export async function placeInSection(questions: QuizQuestion[], ids: string[], section: ScoutSection) {
+  const moving = new Set(ids);
+  questions.forEach(q => { if (moving.has(q.id) && q.group_id) questions.filter(x => x.group_id === q.group_id).forEach(x => moving.add(x.id)); });
+  const unit = questions.filter(q => moving.has(q.id));
+  const rest = questions.filter(q => !moving.has(q.id));
+  const secs = effectiveSections(rest);
+  const rank = SCOUT_SECTIONS.indexOf(section);
+  let at = -1;
+  secs.forEach((s, i) => { if (s && SCOUT_SECTIONS.indexOf(s) <= rank) at = i; });
+  // Don't split a two-part question that ends the spot.
+  while (at >= 0 && at + 1 < rest.length && rest[at].group_id && rest[at + 1].group_id === rest[at].group_id) at++;
+  const order = [...rest.slice(0, at + 1), ...unit, ...rest.slice(at + 1)];
+  if (order.every((q, i) => q.id === questions[i]?.id)) return;
+  await writeOrder(order.map(q => q.id));
+}
+
+/** A question's picture with its "Part n of 2" label set (or taken off). */
+export function withPart(visual: QuizVisual | null, n: number | null): QuizVisual | null {
+  if (n == null) {
+    if (!visual) return null;
+    const { part: _drop, ...rest } = visual;
+    return rest.frames?.length || rest.clip ? rest : null;
+  }
+  return { ...(visual ?? { court_template: "", frames: [] }), part: { n, of: 2 } };
+}
+
+/** The family that keeps a coach-written question in a scout section. */
+export const sectionFamily = (s: ScoutSection | null) => (s ? `section:${s}` : null);
+
+/**
+ * + Add a part 2: links a question the coach writes to the one above it.
+ * Part 2 is served right after part 1, to the same players, in the same
+ * section, and counts as its own question (own points, own review).
+ */
+export async function addPartTwo(questions: QuizQuestion[], part1: QuizQuestion, draft: QuestionDraft) {
+  if (part1.group_id) throw new Error("That question already has a part 2.");
+  const groupId = crypto.randomUUID();
+  const sec = effectiveSections(questions)[questions.findIndex(q => q.id === part1.id)] ?? null;
+  const { error } = await supabase.from("quiz_questions")
+    .update({ group_id: groupId, group_part: 1, visual: withPart(part1.visual, 1) }).eq("id", part1.id);
+  if (error) throw error;
+  const [newId] = await addQuestions(part1.quiz_id, [{
+    ...draft, groupId, groupPart: 2,
+    visual: withPart(draft.visual ?? null, 2),
+    family: draft.family ?? sectionFamily(sec),
+    assigneeIds: draft.assigneeIds.length ? draft.assigneeIds : part1.assignee_ids,
+  }], questions.reduce((m, x) => Math.max(m, x.sort_order), -1) + 1);
+  if (!newId) return;
+  // Right after part 1.
+  const ids = questions.map(q => q.id);
+  ids.splice(ids.indexOf(part1.id) + 1, 0, newId);
+  await writeOrder(ids);
+}
+
+/**
+ * Deletes one question. Deleting part 1 takes part 2 with it; deleting
+ * part 2 turns part 1 back into a regular question.
+ */
+export async function deleteQuestionOrPart(questions: QuizQuestion[], q: QuizQuestion) {
+  if (!q.group_id) { await deleteQuestion(q.id); return; }
+  const parts = questions.filter(x => x.group_id === q.group_id);
+  if ((q.group_part ?? 1) === 1) { for (const x of parts) await deleteQuestion(x.id); return; }
+  await deleteQuestion(q.id);
+  const left = parts.filter(x => x.id !== q.id);
+  if (left.length === 1) {
+    await supabase.from("quiz_questions")
+      .update({ group_id: null, group_part: null, visual: withPart(left[0].visual, null) }).eq("id", left[0].id);
+  }
 }
 
 /**
@@ -2407,11 +2517,18 @@ export const answerReviewDeck = (questionId: string, optionId: string) =>
 
 // ── Points (SQL 251) ───────────────────────────────────────────
 // Right in 5 seconds or less 1,000; in 10, 500; slower, 250; wrong, 0.
-// Check all that apply: times the share right. The server does the real
-// grading; this copy is for Quiz myself and the coach's preview.
+// Questions that take longer to read (check all that apply, or any answer
+// longer than 40 characters) get 10 and 20 seconds (SQL 253). Each part
+// of a two-part question is timed on its own. Check all that apply: times
+// the share right. The server does the real grading; this copy is for
+// Quiz myself and the coach's preview.
 
-export function speedPoints(seconds: number): number {
-  return seconds <= 5 ? 1000 : seconds <= 10 ? 500 : 250;
+export function isLongQuestion(q: { qtype: QType | null; options: { label: string }[] }): boolean {
+  return q.qtype === "multi" || q.options.some(o => o.label.length > 40);
+}
+export function speedPoints(seconds: number, long = false): number {
+  const [fast, ok] = long ? [10, 20] : [5, 10];
+  return seconds <= fast ? 1000 : seconds <= ok ? 500 : 250;
 }
 export const formatPoints = (n: number) => n.toLocaleString("en-US");
 

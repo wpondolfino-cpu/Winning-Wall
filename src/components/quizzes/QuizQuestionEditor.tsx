@@ -8,7 +8,8 @@
 //                     database enforces it too); Regenerate changes them.
 
 import { useState } from "react";
-import { QuizQuestion, QuestionDraft, QuestionSource, MULTI_LABEL, QuizClip, clipVisual } from "../../lib/quizzes";
+import { QuizQuestion, QuestionDraft, QuestionSource, MULTI_LABEL, QuizClip, clipVisual,
+  ScoutSection, SCOUT_SECTIONS, SCOUT_SECTION_LABEL, sectionFamily } from "../../lib/quizzes";
 import { QuizPlayVisual } from "./QuizPlayVisual";
 import QuizClipPicker from "./QuizClipPicker";
 import { RosterPlayer } from "../../lib/plays";
@@ -22,9 +23,17 @@ interface Props {
   onSaveDraft?: (d: QuestionDraft) => Promise<void>;
   onSaveWording?: (prompt: string, labels: Record<string, string>, explanation: string | null) => Promise<void>;
   onCancel: () => void;
+  /** Scout quizzes: the Section menu, starting on this section. Not for questions built from the sheet. */
+  section?: ScoutSection | null;
+  showSection?: boolean;
+  /** Writing part 2 of this question (shown above, for context). */
+  partTwoOf?: QuizQuestion | null;
 }
 
-export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft, onSaveWording, onCancel }: Props) {
+export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft, onSaveWording, onCancel, section, showSection, partTwoOf }: Props) {
+  // Sheet questions keep the section they came from.
+  const pickSection = !!showSection && question?.source !== "sheet" && !partTwoOf;
+  const [sec, setSec] = useState<ScoutSection>(section ?? "personnel");
   const [prompt, setPrompt] = useState(question?.prompt ?? "");
   const [options, setOptions] = useState<string[]>(
     question ? question.options.map(o => o.label) : ["", "", ""]);
@@ -61,7 +70,7 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
         const source: QuestionSource = question?.source ?? "coach";
         await onSaveDraft?.({
           prompt, options: filled, correctIndex: multi ? ticked[0] : correctIndex, explanation: explanation || null,
-          source, family: question?.family ?? null, assigneeIds: assignees,
+          source, family: pickSection ? sectionFamily(sec) : question?.family ?? null, assigneeIds: assignees,
           ...(canMulti ? { qtype: multi ? "multi" as const : null, correctIndexes: multi ? ticked : null, visual: clip ? clipVisual(clip) : null } : {}),
         });
       } else {
@@ -88,6 +97,20 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
   return (
     <div style={{ ...card, border: "1px solid var(--royal-light)" }}>
       {error && <div className="error-msg">{error}</div>}
+
+      {partTwoOf && (
+        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 10, lineHeight: 1.4 }}>
+          <strong style={{ color: "var(--gold-text)" }}>Part 2</strong> — asked right after "{partTwoOf.prompt}", to the same players.
+        </div>
+      )}
+      {pickSection && mode === "draft" && (
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 13 }}>
+          <span style={{ color: "var(--muted)" }}>Section</span>
+          <select value={sec} onChange={e => setSec(e.target.value as ScoutSection)} style={{ ...inputStyle, flex: 1, maxWidth: 220 }}>
+            {SCOUT_SECTIONS.map(x => <option key={x} value={x}>{SCOUT_SECTION_LABEL[x]}</option>)}
+          </select>
+        </label>
+      )}
 
       <div style={label}>Question</div>
       <textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={2}
