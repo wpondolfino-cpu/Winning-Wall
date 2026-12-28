@@ -23,7 +23,8 @@ import { useIsMobile } from "../../hooks/useIsMobile";
 import { playCrop } from "../../lib/plays";
 import PlayCanvas, { CANVAS_W, CANVAS_H } from "../plays/PlayCanvas";
 import type { CourtTemplate, PlayFrame } from "../../lib/plays";
-import type { QuizVisual, QuizReveal, QuizHeading, TapPoint } from "../../lib/quizzes";
+import type { QuizVisual, QuizReveal, QuizHeading, TapPoint, QuizClip } from "../../lib/quizzes";
+import YouTubePlayer, { type YouTubePlayerHandle } from "../film/YouTubePlayer";
 
 /**
  * Drawn over the court for "Where do you go": catches taps (in the court's
@@ -166,7 +167,57 @@ function PlayHeading({ heading, status, part }: { heading: QuizHeading; status?:
   );
 }
 
-export function QuizPlayVisual({ visual, onReady, compact = false, tap, onTap, target, tapNum, tapAction }: {
+type VisualProps = Parameters<typeof CourtVisual>[0];
+
+/**
+ * The picture with a question: a film clip (Name that set 🎬, or a clip a
+ * coach attached) or the court.
+ */
+export function QuizPlayVisual(props: VisualProps) {
+  return props.visual.clip ? <QuizClipVisual clip={props.visual.clip} onReady={props.onReady} compact={props.compact} /> : <CourtVisual {...props} />;
+}
+
+/**
+ * A clip question: the clip plays once (start to end), then the answers
+ * appear. ↺ Watch again replays it; "Show answers" is there in case the
+ * video won't start (a phone blocking autoplay, a video that won't embed).
+ */
+function QuizClipVisual({ clip, onReady, compact }: { clip: QuizClip; onReady?: () => void; compact?: boolean }) {
+  const ref = useRef<YouTubePlayerHandle>(null);
+  const [shown, setShown] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ready = () => { if (!shown) { setShown(true); onReady?.(); } };
+  const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  if (compact) {
+    return (
+      <div style={{ fontSize: 12, color: "var(--muted)", background: "var(--surface2)", borderRadius: 8, padding: "6px 10px", display: "inline-block" }}>
+        🎬 Clip {mmss(clip.start)}–{mmss(clip.end)} ({Math.max(1, clip.end - clip.start)}s)
+      </div>
+    );
+  }
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <YouTubePlayer ref={ref} videoId={clip.youtube_id} start={clip.start} end={clip.end} autoplay noFullscreen
+        onEnded={ready} onError={m => { setError(m); ready(); }} />
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, fontSize: 12, color: "var(--muted)" }}>
+        {error ? <span style={{ color: "var(--danger-text)", flex: 1 }}>{error}</span>
+          : <span style={{ flex: 1 }}>{shown ? "Watch it again if you need to." : "Watch the clip — the answers show when it ends."}</span>}
+        <button type="button" onClick={() => { ref.current?.load(clip.youtube_id, clip.start, clip.end); }}
+          style={{ background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "4px 10px", fontSize: 12, color: "var(--text)", cursor: "pointer", fontFamily: "inherit" }}>
+          ↺ Watch again
+        </button>
+        {!shown && (
+          <button type="button" onClick={ready}
+            style={{ background: "none", border: "none", padding: 0, fontSize: 12, color: "var(--muted)", textDecoration: "underline", cursor: "pointer", fontFamily: "inherit" }}>
+            Show answers
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CourtVisual({ visual, onReady, compact = false, tap, onTap, target, tapNum, tapAction }: {
   visual: QuizVisual;
   /** Called once when the answers may be shown. */
   onReady?: () => void;

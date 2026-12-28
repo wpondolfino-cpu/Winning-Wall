@@ -8,7 +8,9 @@
 //                     database enforces it too); Regenerate changes them.
 
 import { useState } from "react";
-import { QuizQuestion, QuestionDraft, QuestionSource, MULTI_LABEL } from "../../lib/quizzes";
+import { QuizQuestion, QuestionDraft, QuestionSource, MULTI_LABEL, QuizClip, clipVisual } from "../../lib/quizzes";
+import { QuizPlayVisual } from "./QuizPlayVisual";
+import QuizClipPicker from "./QuizClipPicker";
 import { RosterPlayer } from "../../lib/plays";
 import { inputStyle } from "../../lib/inputStyle";
 import { primaryBtn, secondaryBtn, smallBtn, label, card } from "./quizStyles";
@@ -34,6 +36,9 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
   const [multi, setMulti] = useState(question?.qtype === "multi");
   const [rights, setRights] = useState<number[]>(
     question?.qtype === "multi" ? question.options.map((o, j) => (question.correct_option_ids.includes(o.id) ? j : -1)).filter(j => j >= 0) : []);
+  // 🎬 A film clip players watch before answering (plain questions).
+  const [clip, setClip] = useState<QuizClip | null>(question?.visual?.clip ?? null);
+  const [pickingClip, setPickingClip] = useState(false);
   const [labels, setLabels] = useState<Record<string, string>>(
     Object.fromEntries((question?.options ?? []).map(o => [o.id, o.label])));
   const [explanation, setExplanation] = useState(question?.explanation ?? "");
@@ -57,7 +62,7 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
         await onSaveDraft?.({
           prompt, options: filled, correctIndex: multi ? ticked[0] : correctIndex, explanation: explanation || null,
           source, family: question?.family ?? null, assigneeIds: assignees,
-          ...(canMulti ? { qtype: multi ? "multi" as const : null, correctIndexes: multi ? ticked : null } : {}),
+          ...(canMulti ? { qtype: multi ? "multi" as const : null, correctIndexes: multi ? ticked : null, visual: clip ? clipVisual(clip) : null } : {}),
         });
       } else {
         if (Object.values(labels).some(l => !l.trim())) { setError("Answers can't be blank."); setSaving(false); return; }
@@ -88,6 +93,21 @@ export default function QuizQuestionEditor({ mode, question, roster, onSaveDraft
       <textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={2}
         style={{ ...inputStyle, width: "100%", resize: "vertical", marginBottom: 10 }} />
 
+      {mode === "draft" && canMulti && (
+        pickingClip ? (
+          <QuizClipPicker onCancel={() => setPickingClip(false)} onPick={c => { setClip(c); setPickingClip(false); }} />
+        ) : clip ? (
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ maxWidth: 360 }}><QuizPlayVisual visual={clipVisual(clip)} /></div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button type="button" onClick={() => setPickingClip(true)} style={smallBtn}>🎬 Change clip</button>
+              <button type="button" onClick={() => setClip(null)} style={smallBtn}>✕ Remove clip</button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" onClick={() => setPickingClip(true)} style={{ ...smallBtn, marginBottom: 10 }}>🎬 Attach a clip</button>
+        )
+      )}
       {mode === "draft" && canMulti && (
         <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
           {[false, true].map(m => (

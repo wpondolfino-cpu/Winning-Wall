@@ -8,6 +8,7 @@
 // reaches the phone after the answer it belongs to is locked.
 
 import { supabase } from "./supabase";
+import { getClipsByIds } from "./filmClips";
 import { Play, PlayFrame, PlayAction, getPlaybookPlays, stepName, deriveNextFrame, cleanNote } from "./plays";
 import {
   getScoutSheet, getScoutPlayers, getDefenseSections, getScoutSheetPrintContext, getOffenseSets, getSpecials,
@@ -74,10 +75,31 @@ export type PlayQType = "what_next" | "who_ball" | "name_play" | "tap_place" | "
  * Every question type: the play types, plus "multi" -- check all that
  * apply (SQL 250), a plain question with more than one right answer.
  */
-export type QType = PlayQType | "multi";
+export type QType = PlayQType | "multi" | "name_clip";
 export const MULTI_LABEL = "Check all that apply";
 /** A question type's name, for badges. */
-export const qtypeLabel = (t: QType): string => t === "multi" ? MULTI_LABEL : PLAY_QTYPE_LABEL[t];
+export const qtypeLabel = (t: QType): string =>
+  t === "multi" ? MULTI_LABEL : t === "name_clip" ? "Name that set 🎬" : PLAY_QTYPE_LABEL[t];
+
+/** A film clip shown with a question: plays once, then the answers appear. */
+export interface QuizClip { youtube_id: string; start: number; end: number; }
+
+/**
+ * The visual for a clip question. hide_after makes every screen wait for
+ * the clip before showing answers; the frames are blank placeholders,
+ * one per 3 seconds of film, so the server's time allowance for playing
+ * (10s + 3s per frame -- SQL 165/251) covers the whole clip. The clip's
+ * title is never sent: it would often give the set away.
+ */
+export function clipVisual(clip: QuizClip): QuizVisual {
+  const secs = Math.max(1, clip.end - clip.start);
+  const blank = { players: [], defenders: [], ball: null, actions: [] } as unknown as PlayFrame;
+  return {
+    court_template: "", hide_after: true,
+    frames: Array.from({ length: Math.ceil(secs / 3) }, () => blank),
+    clip: { youtube_id: clip.youtube_id, start: Math.floor(clip.start), end: Math.ceil(clip.end) },
+  };
+}
 export const PLAY_QTYPE_LABEL: Record<PlayQType, string> = {
   what_next: "What happens next",
   who_ball: "Who gets the ball",
@@ -128,6 +150,8 @@ export interface QuizVisual {
   part?: { n: number; of: number } | null;
   /** "Where do you go" questions: how the tap draws (a cut, a screen, a dribble). */
   tap_action?: "move" | "screen" | "dribble" | null;
+  /** A film clip instead of a court (Name that set 🎬, or a clip a coach attached). */
+  clip?: QuizClip | null;
 }
 
 /** The play and step a question is about, shown big above the court. */
@@ -284,8 +308,8 @@ export function scoutSectionOf(family: string | null | undefined): ScoutSection 
   const f = family ?? "";
   if (!f) return null;
   if (f.startsWith("matchup_") || f.startsWith("personnel_")) return "personnel";
-  if (f === "team_offense" || f === "scout_play") return "offense";
-  if (f === "scout_special") return "specials";
+  if (f === "team_offense" || f === "scout_play" || f === "scout_clip_set") return "offense";
+  if (f === "scout_special" || f === "scout_clip_special") return "specials";
   if (f.startsWith("defense_") || f.startsWith("press") || f.startsWith("oob_defense")) return "defense";
   if (f.startsWith("scout_key")) return "keys";
   return null;
@@ -511,6 +535,50 @@ export async function buildScoutPlayQuestions(scoutSheetId: string, settings: Pl
       explanation: plan ? `${d.explanation ?? ""} Our plan: ${plan}`.trim() : d.explanation,
     };
   });
+}
+
+/**
+ * Name that set 🎬: one question per offense set / BLOB / SLOB on the sheet
+ * with film clips linked to it (SQL 249). A random linked clip plays, then
+ * the player picks the set's name from the sheet's other sets. Needs at
+ * least two named sets. The set's plan to defend goes in the explanation.
+ */
+export async function buildScoutClipQuestions(scoutSheetId: string, max = 8): Promise<QuestionDraft[]> {
+  const [sets, specials] = await Promise.all([getOffenseSets(scoutSheetId), getSpecials(scoutSheetId)]);
+  const named = [
+    ...sets.map(x => ({ name: x.call_name?.trim() ?? "", clips: x.linked_clip_ids ?? [], plan: x.plan_to_defend, special: false })),
+    ...specials.map(x => ({ name: x.call_name?.trim() ? `${x.kind.toUpperCase()} · ${x.call_name.trim()}` : "", clips: x.linked_clip_ids ?? [], plan: x.plan_to_defend, special: true })),
+  ].filter(x => x.name);
+  const names = uniq(named.map(x => x.name));
+  const withClips = named.filter(x => x.clips.length);
+  if (names.length < 2 || !withClips.length) return [];
+  const clips = await getClipsByIds([...new Set(withClips.flatMap(x => x.clips))]);
+  const byId = new Map(clips.map(c => [c.id, c]));
+  const out: QuestionDraft[] = [];
+  for (const set of shuffle(withClips)) {
+    if (out.length >= max) break;
+    const clip = shuffle(set.clips.map(id => byId.get(id)).filter(Boolean))[0];
+    if (!clip) continue;
+    // Wrong answers: the same kind first (a BLOB against other BLOBs), then the rest.
+    const others = names.filter(n => n.toLowerCase() !== set.name.toLowerCase());
+    const sameKind = shuffle(others.filter(n => /^(BLOB|SLOB) · /.test(n) === set.special));
+    const rest = shuffle(others.filter(n => !sameKind.includes(n)));
+    const wrong = [...sameKind, ...rest].slice(0, 3);
+    if (!wrong.length) continue;
+    const plan = (set.plan ?? "").replace(/\*\*/g, "").trim();
+    out.push({
+      prompt: "🎬 Name that set: which of their sets is this?",
+      options: [set.name, ...wrong],
+      correctIndex: 0,
+      explanation: `That's ${set.name}.${plan ? ` Our plan: ${plan}` : ""}`,
+      source: "sheet",
+      family: set.special ? "scout_clip_special" : "scout_clip_set",
+      assigneeIds: [],
+      qtype: "name_clip",
+      visual: clipVisual({ youtube_id: clip!.youtube_id, start: clip!.start_seconds, end: clip!.end_seconds }),
+    });
+  }
+  return out;
 }
 
 // ── Keys to the game (no AI) ──
@@ -784,6 +852,7 @@ export async function createDraftForSheet(scoutSheetId: string): Promise<string>
     const fromSheet = groupBySection([
       ...await buildQuestionsFromSheet(scoutSheetId),
       ...await buildScoutPlayQuestions(scoutSheetId, settings),
+      ...await buildScoutClipQuestions(scoutSheetId).catch(() => [] as QuestionDraft[]),
     ]);
     let carried: QuestionDraft[] = [];
     if (previous) {
@@ -1671,7 +1740,11 @@ export async function rebuildScoutDraft(quizId: string): Promise<number> {
   const { error } = await supabase.from("quiz_questions").delete().eq("quiz_id", quizId).eq("source", "sheet");
   if (error) throw error;
   const settings = (quiz.play_settings as PlayQuizSettings)?.types ? quiz.play_settings as PlayQuizSettings : DEFAULT_SCOUT_PLAY_SETTINGS;
-  const fresh = groupBySection([...await buildQuestionsFromSheet(quiz.scout_sheet_id), ...await buildScoutPlayQuestions(quiz.scout_sheet_id, settings)]);
+  const fresh = groupBySection([
+    ...await buildQuestionsFromSheet(quiz.scout_sheet_id),
+    ...await buildScoutPlayQuestions(quiz.scout_sheet_id, settings),
+    ...await buildScoutClipQuestions(quiz.scout_sheet_id).catch(() => [] as QuestionDraft[]),
+  ]);
   const { data: rest } = await supabase.from("quiz_questions").select("sort_order").eq("quiz_id", quizId);
   // Fresh sheet questions go first; the kept ones move after them.
   const kept = ((rest ?? []) as any[]).length;
@@ -1695,8 +1768,11 @@ export async function saveDraftQuestion(question: QuizQuestion, d: QuestionDraft
   if (!multi && !options[d.correctIndex]) throw new Error("Mark which answer is correct.");
 
   // A plain question can switch between one answer and check all that apply.
-  const typeChange = !question.qtype || question.qtype === "multi" ? { qtype: multi ? "multi" : null } : {};
-  const { error: qErr } = await supabase.from("quiz_questions").update({ prompt: d.prompt.trim(), ...typeChange }).eq("id", question.id);
+  const plain = !question.qtype || question.qtype === "multi";
+  const typeChange = plain ? { qtype: multi ? "multi" : null } : {};
+  // A clip the coach attached (or took off) a plain question.
+  const visualChange = plain && d.visual !== undefined ? { visual: d.visual?.clip ? d.visual : null } : {};
+  const { error: qErr } = await supabase.from("quiz_questions").update({ prompt: d.prompt.trim(), ...typeChange, ...visualChange }).eq("id", question.id);
   if (qErr) throw qErr;
   // Options are replaced outright; the key goes with them (cascade).
   const { error: dErr } = await supabase.from("quiz_question_options").delete().eq("question_id", question.id);
@@ -2412,13 +2488,15 @@ export async function buildScoutSelfQuiz(
   myId: string | null,
   opts: { sections: ScoutSection[]; count: number | null },
 ): Promise<{ drafts: QuestionDraft[]; hasMatchup: boolean }> {
-  const [fromSheet, plays] = await Promise.all([
+  const [fromSheet, plays, clipQs] = await Promise.all([
     buildQuestionsFromSheet(scoutSheetId),
     // Plays a player can't open just don't come back.
     buildScoutPlayQuestions(scoutSheetId, { ...DEFAULT_SCOUT_PLAY_SETTINGS, maxQuestions: 0 }).catch(() => [] as QuestionDraft[]),
+    // Name that set 🎬 from the clips linked on the sheet.
+    buildScoutClipQuestions(scoutSheetId).catch(() => [] as QuestionDraft[]),
   ]);
   const mine = (d: QuestionDraft) => !d.assigneeIds.length || (!!myId && d.assigneeIds.includes(myId));
-  const all = [...fromSheet, ...plays].filter(mine);
+  const all = [...fromSheet, ...plays, ...clipQs].filter(mine);
   const hasMatchup = all.some(d => d.assigneeIds.length > 0);
   const want = new Set(opts.sections);
   const picked = all.filter(d => { const s = scoutSectionOf(d.family); return !!s && want.has(s); });

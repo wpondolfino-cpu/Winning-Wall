@@ -38,6 +38,10 @@ function heading(q: QuizQuestion): string | null {
 function courtFor(q: QuizQuestion) {
   const v = q.visual;
   if (!v) return null;
+  // A film clip can't print: say where to watch it.
+  if (v.clip) {
+    return <div style={{ fontSize: 12, color: "#555", margin: "6px 0", fontStyle: "italic" }}>🎬 Film clip ({Math.max(1, v.clip.end - v.clip.start)}s) — watch it in the app.</div>;
+  }
   // Name that play: its opening step (with arrows). Everything else: the
   // paused moment the question asks about. Both are frames[0].
   const frame = v.frames[0];
