@@ -12,14 +12,14 @@
 //                   version; this one stays live until that's published).
 //   Archived     -> read-only results of an older version.
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Quiz, QuizBundle, QuizQuestion, QuestionDraft,
   getQuizzesForSheet, getQuiz, getQuizBundle, regeneratePlayQuiz, quizKind,
   rebuildScoutDraft, DEFAULT_SCOUT_PLAY_SETTINGS, PlayQuizSettings, PlayQType, createDraftForSheet, addQuestions, saveDraftQuestion,
   saveWording, moveQuestion, updateQuizSettings, publishQuiz, deleteQuiz,
   draftQuestionsWithAi, duplicateQuestion, effectiveSections, qtypeLabel, SCOUT_SECTION_LABEL, sortQuestionsBySection,
-  placeInSection, addPartTwo, deleteQuestionOrPart, scoutSectionOf,
+  placeInSection, addPartTwo, deleteQuestionOrPart, scoutSectionOf, dropQuestion,
 } from "../../lib/quizzes";
 import CopyFromQuiz from "./CopyFromQuiz";
 import ImportFromDocument from "./ImportFromDocument";
@@ -58,6 +58,12 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
   const [view, setView] = useState<"results" | "questions">("results");
   const [editingId, setEditingId] = useState<string | null>(null);   // question id, or "new"
   const [addingPartFor, setAddingPartFor] = useState<string | null>(null);   // "+ Part 2" under this question
+  // Computers: drag a question by its ⠿ handle (drafts; the arrows stay for phones).
+  const canDrag = typeof window !== "undefined" && !!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
+  const [armed, setArmed] = useState<string | null>(null);     // mouse is down on this question's handle
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overAt, setOverAt] = useState<number | null>(null);  // drop line above this row (length = after the last)
+  const endDrag = () => { setDragId(null); setOverAt(null); setArmed(null); };
   const [previewing, setPreviewing] = useState(false);
   // Plays put in this quiz's playbook since the quiz was built.
   const [newPlays, setNewPlays] = useState<string[]>([]);
@@ -590,7 +596,28 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                   />
                 </div>
               ) : (
+                <div draggable={isDraft && canDrag && armed === q.id}
+                  onDragStart={e => { setDragId(q.id); e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", q.id); } catch { /* fine */ } }}
+                  onDragOver={e => {
+                    if (!dragId) return;
+                    e.preventDefault();
+                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                    setOverAt(e.clientY < r.top + r.height / 2 ? i : i + 1);
+                  }}
+                  onDrop={e => {
+                    e.preventDefault();
+                    const id = dragId, at = overAt;
+                    endDrag();
+                    if (id && at != null) run("move", async () => { await dropQuestion(bundle.questions, id, at); await refresh(); });
+                  }}
+                  onDragEnd={endDrag}
+                  style={{ opacity: dragId && (dragId === q.id || (q.group_id && bundle.questions.find(x => x.id === dragId)?.group_id === q.group_id)) ? 0.4 : 1,
+                    boxShadow: dragId && overAt === i ? "inset 0 2px 0 var(--royal)" : dragId && overAt === i + 1 && i === bundle.questions.length - 1 ? "inset 0 -2px 0 var(--royal)" : "none" }}>
                 <QuestionRow key={q.id} q={q} index={i} nameOf={nameOf}
+                  handle={isDraft && canDrag ? (
+                    <span title="Drag to move" aria-hidden="true" onMouseDown={() => setArmed(q.id)} onMouseUp={() => setArmed(null)}
+                      style={{ cursor: "grab", color: "var(--muted)", fontSize: 15, padding: "0 2px", userSelect: "none" }}>⠿</span>
+                  ) : undefined}
                   canEdit={quiz.status !== "archived"} canRearrange={isDraft}
                   onEdit={() => setEditingId(q.id)}
                   onUp={() => run("move", async () => { await moveQuestion(bundle.questions, i, -1); await refresh(); })}
@@ -611,6 +638,7 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                   })}
                   onAddPart={isDraft && !q.group_id && q.qtype !== "tap_place" ? () => { setEditingId(null); setAddingPartFor(q.id); } : undefined}
                 />
+                </div>
               )}
               {isDraft && addingPartFor === q.id && (
                 <div style={{ marginBottom: 8 }}>
@@ -765,6 +793,8 @@ function QuestionRow(props: {
   onEdit: () => void; onUp: () => void; onDown: () => void; onDelete: () => void; onDuplicate: () => void;
   /** + Part 2 (drafts, questions without one). */
   onAddPart?: () => void;
+  /** ⠿ drag handle (computers, drafts). */
+  handle?: ReactNode;
 }) {
   const { q, index, nameOf, canEdit, canRearrange } = props;
   const correct = q.options.find(o => o.id === q.correct_option_id);
@@ -772,6 +802,7 @@ function QuestionRow(props: {
   const sourceKind = q.source === "ai" ? "info" : q.source === "coach" ? "good" : "plain";
   return (
     <div style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderTop: "1px solid var(--border)" }}>
+      {props.handle && <span style={{ paddingTop: 1 }}>{props.handle}</span>}
       <span style={{ fontSize: 12, color: "var(--muted)", width: 18, paddingTop: 2 }}>{index + 1}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
         {q.visual && (

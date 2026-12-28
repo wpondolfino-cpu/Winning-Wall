@@ -1915,6 +1915,35 @@ export async function placeInSection(questions: QuizQuestion[], ids: string[], s
   await writeOrder(order.map(q => q.id));
 }
 
+/**
+ * Drag and drop on a draft: moves a question (both parts of a two-part
+ * one) to just above row `overAt` (questions.length = the very end).
+ * A question the coach or AI wrote takes the section it was dropped in,
+ * so its heading follows it; questions from the sheet keep theirs.
+ */
+export async function dropQuestion(questions: QuizQuestion[], dragId: string, overAt: number) {
+  const dragged = questions.find(q => q.id === dragId);
+  if (!dragged) return;
+  const unitIds = new Set(dragged.group_id ? questions.filter(q => q.group_id === dragged.group_id).map(q => q.id) : [dragged.id]);
+  const unit = questions.filter(q => unitIds.has(q.id));
+  // Where it lands, counted among the questions that aren't moving.
+  let at = questions.slice(0, overAt).filter(q => !unitIds.has(q.id)).length;
+  const rest = questions.filter(q => !unitIds.has(q.id));
+  // Never between the two parts of another question.
+  while (at > 0 && at < rest.length && rest[at].group_id && rest[at].group_id === rest[at - 1].group_id) at++;
+  const order = [...rest.slice(0, at), ...unit, ...rest.slice(at)];
+  if (order.every((q, i) => q.id === questions[i].id)) return;
+  await writeOrder(order.map(q => q.id));
+  if (dragged.source !== "sheet") {
+    const secs = effectiveSections(rest);
+    const landed = (at > 0 ? secs[at - 1] : secs.find(Boolean)) ?? null;
+    const now = scoutSectionOf(dragged.family);
+    if (landed && landed !== now && (!dragged.family || dragged.family.startsWith("section:"))) {
+      await Promise.all(unit.map(q => supabase.from("quiz_questions").update({ family: sectionFamily(landed) }).eq("id", q.id)));
+    }
+  }
+}
+
 /** A question's picture with its "Part n of 2" label set (or taken off). */
 export function withPart(visual: QuizVisual | null, n: number | null): QuizVisual | null {
   if (n == null) {
