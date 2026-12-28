@@ -19,7 +19,7 @@ import {
   rebuildScoutDraft, DEFAULT_SCOUT_PLAY_SETTINGS, PlayQuizSettings, PlayQType, createDraftForSheet, addQuestions, saveDraftQuestion,
   saveWording, moveQuestion, updateQuizSettings, publishQuiz, deleteQuiz,
   draftQuestionsWithAi, duplicateQuestion, effectiveSections, qtypeLabel, SCOUT_SECTION_LABEL, sortQuestionsBySection,
-  placeInSection, addPartTwo, deleteQuestionOrPart, scoutSectionOf, dropQuestion,
+  placeInSection, addPartTwo, deleteQuestionOrPart, scoutSectionOf, dropQuestion, fixRightAnswer,
 } from "../../lib/quizzes";
 import CopyFromQuiz from "./CopyFromQuiz";
 import ImportFromDocument from "./ImportFromDocument";
@@ -58,6 +58,7 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
   const [view, setView] = useState<"results" | "questions">("results");
   const [editingId, setEditingId] = useState<string | null>(null);   // question id, or "new"
   const [addingPartFor, setAddingPartFor] = useState<string | null>(null);   // "+ Part 2" under this question
+  const [fixingId, setFixingId] = useState<string | null>(null);   // "Fix the right answer" (published quizzes)
   // Computers: drag a question by its ⠿ handle (drafts; the arrows stay for phones).
   const canDrag = typeof window !== "undefined" && !!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
   const [armed, setArmed] = useState<string | null>(null);     // mouse is down on this question's handle
@@ -637,8 +638,19 @@ export default function QuizManager({ scoutSheetId, quizId, onDeleted }: Props) 
                     await refresh();
                   })}
                   onAddPart={isDraft && !q.group_id && q.qtype !== "tap_place" ? () => { setEditingId(null); setAddingPartFor(q.id); } : undefined}
+                  onFixAnswer={isLive && q.qtype !== "tap_place" ? () => { setEditingId(null); setFixingId(f => (f === q.id ? null : q.id)); } : undefined}
                 />
                 </div>
+              )}
+              {isLive && fixingId === q.id && (
+                <FixAnswerPanel q={q} onCancel={() => setFixingId(null)}
+                  onSave={ids => run("fix", async () => {
+                    const r = await fixRightAnswer(q.id, ids);
+                    setFixingId(null);
+                    await refresh();
+                    setNotice(`Right answer fixed. ${r.regraded} answer${r.regraded === 1 ? "" : "s"} regraded, ${r.changed} changed from right to wrong or wrong to right.`
+                      + (r.places_already_given ? " Places for this quiz were already given out and stay as they were." : ""));
+                  })} />
               )}
               {isDraft && addingPartFor === q.id && (
                 <div style={{ marginBottom: 8 }}>
@@ -795,6 +807,8 @@ function QuestionRow(props: {
   onAddPart?: () => void;
   /** ⠿ drag handle (computers, drafts). */
   handle?: ReactNode;
+  /** Published quizzes: fix the right answer and regrade. */
+  onFixAnswer?: () => void;
 }) {
   const { q, index, nameOf, canEdit, canRearrange } = props;
   const correct = q.options.find(o => o.id === q.correct_option_id);
@@ -836,10 +850,53 @@ function QuestionRow(props: {
           {canRearrange && <button type="button" onClick={props.onDown} style={smallBtn} aria-label="Move down">↓</button>}
           {canRearrange && <button type="button" onClick={props.onDuplicate} style={smallBtn} aria-label="Duplicate" title="Copy this question right below it">⧉</button>}
           {props.onAddPart && <button type="button" onClick={props.onAddPart} style={smallBtn} title="Add a follow-up question, asked right after this one">+ Part 2</button>}
+          {props.onFixAnswer && <button type="button" onClick={props.onFixAnswer} style={smallBtn} title="Marked the wrong answer as right? Fix it and regrade everyone">✓ Fix answer</button>}
           <button type="button" onClick={props.onEdit} style={smallBtn} aria-label="Edit">✎</button>
           {canRearrange && <button type="button" onClick={props.onDelete} style={smallBtn} aria-label="Delete">✕</button>}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * ✓ Fix answer (published quizzes, SQL 254): pick the right answer(s), and
+ * everyone who already answered is regraded.
+ */
+function FixAnswerPanel({ q, onSave, onCancel }: { q: QuizQuestion; onSave: (ids: string[]) => void; onCancel: () => void }) {
+  const multi = q.qtype === "multi";
+  const [picked, setPicked] = useState<string[]>(multi ? q.correct_option_ids : q.correct_option_id ? [q.correct_option_id] : []);
+  const [err, setErr] = useState<string | null>(null);
+  const same = multi
+    ? picked.length === q.correct_option_ids.length && picked.every(id => q.correct_option_ids.includes(id))
+    : picked[0] === q.correct_option_id;
+  return (
+    <div style={{ ...card, marginBottom: 8, borderColor: "rgba(240,192,64,0.5)" }}>
+      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>✓ Fix the right answer</div>
+      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
+        {multi ? "Tick every right answer." : "Pick the right answer."} Everyone who already answered is regraded — their score, points and review deck.
+      </div>
+      {q.options.map(o => {
+        const on = picked.includes(o.id);
+        return (
+          <label key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", fontSize: 13, cursor: "pointer" }}>
+            <input type={multi ? "checkbox" : "radio"} name={`fix-${q.id}`} checked={on}
+              onChange={() => { setErr(null); setPicked(p => multi ? (on ? p.filter(x => x !== o.id) : [...p, o.id]) : [o.id]); }}
+              style={{ width: 17, height: 17, accentColor: "#28b450" }} />
+            <span style={{ color: on ? "var(--success-text)" : undefined, fontWeight: on ? 600 : 400 }}>{o.label}</span>
+          </label>
+        );
+      })}
+      {err && <div style={{ fontSize: 12, color: "var(--danger-text)" }} aria-live="polite">{err}</div>}
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <button type="button" style={primaryBtn} onClick={() => {
+          if (!picked.length) { setErr(multi ? "Tick at least one right answer." : "Pick the right answer."); return; }
+          if (same) { setErr("That's already the right answer."); return; }
+          if (!window.confirm("Change the right answer and regrade everyone who already answered? Their scores and points will change.")) return;
+          onSave(picked);
+        }}>Fix and regrade</button>
+        <button type="button" style={secondaryBtn} onClick={onCancel}>Cancel</button>
+      </div>
     </div>
   );
 }

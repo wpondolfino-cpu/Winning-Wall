@@ -1944,6 +1944,14 @@ export async function dropQuestion(questions: QuizQuestion[], dragId: string, ov
   }
 }
 
+/**
+ * Fix the right answer on a published quiz (SQL 254): the key changes and
+ * everyone who already answered is regraded -- right/wrong, points, scores
+ * and review decks. Places already given out stay as they were.
+ */
+export const fixRightAnswer = (questionId: string, optionIds: string[]) =>
+  rpc<{ regraded: number; changed: number; places_already_given: boolean }>("quiz_fix_answer", { p_question: questionId, p_options: optionIds });
+
 /** A question's picture with its "Part n of 2" label set (or taken off). */
 export function withPart(visual: QuizVisual | null, n: number | null): QuizVisual | null {
   if (n == null) {
