@@ -5,7 +5,7 @@ import {
   ScoutSheet, ScoutPlayer, ScoutMarker, SCOUT_MARKERS,
   ScoutOffenseSet, ScoutSpecial, DefenseSlot,
   getScoutSheet, updateScoutSheet,
-  getScoutPlayers, createScoutPlayer, updateScoutPlayer, deleteScoutPlayer, rosterGroup, ROSTER_GROUP_LABEL,
+  getScoutPlayers, createScoutPlayer, updateScoutPlayer, deleteScoutPlayer, rosterGroup, ROSTER_GROUP_LABEL, sortRoster,
   getOffenseSets, createOffenseSet, updateOffenseSet, deleteOffenseSet,
   getSpecials, createSpecial, updateSpecial, deleteSpecial,
   getDefenseSections, upsertDefenseSection,
@@ -204,7 +204,8 @@ function joinHeight(ft: string, inch: string): string {
       const pending = { ...(playerDraftRef.current[id] ?? {}) } as Record<string, unknown>;
       try { await track(updateScoutPlayer(id, pending as any)); } catch { return; /* "Couldn't save" shows; the draft stays */ }
       // The saved values become the player's own...
-      setPlayers(ps => ps.map(p => p.id === id ? { ...p, ...pending } as ScoutPlayer : p));
+      // (re-sorted, so a new jersey number moves the player into place)
+      setPlayers(ps => sortRoster(ps.map(p => p.id === id ? { ...p, ...pending } as ScoutPlayer : p)));
       // ...and only the parts of the draft that were saved are dropped. Anything
       // typed while the save was on its way stays (it used to be thrown away,
       // and the box jumped back -- words disappeared). No reload: that could
@@ -442,6 +443,8 @@ function joinHeight(ft: string, inch: string): string {
   // Watch & scout: the page frame comes from the panel, not a popup.
   // (A plain function, not a component: a component made here would be a
   // new type every render and remount the sheet -- losing your cursor.)
+  // Roster rows beside the film: each part has a named spot in the grid.
+  const area = (a: string): React.CSSProperties => (embedded ? { gridArea: a } : {});
   const wrap = (children: React.ReactNode) => embedded
     ? <div style={{ padding: "10px 12px 14px" }}>{children}</div>
     : (
@@ -588,25 +591,29 @@ function joinHeight(ft: string, inch: string): string {
                     {ROSTER_GROUP_LABEL[g]}
                   </div>
                 )}
-                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.5fr 0.7fr 0.8fr 0.55fr 0.5fr 1.1fr 0.6fr 0.6fr", alignItems: "center", gap: 8,
-                  padding: "8px 10px", background: "var(--surface2)", borderRadius: 8, fontSize: 12 }}>
-                  <span onClick={() => setDetailPlayerId(p.id)} style={{ cursor: "pointer", fontWeight: 600, color: "var(--text)" }}>{p.name}</span>
+                <div style={{ display: "grid", alignItems: "center", gap: 8, padding: "8px 10px", background: "var(--surface2)", borderRadius: 8, fontSize: 12,
+                  // Beside the film (embedded) the panel is narrow: three short lines
+                  // instead of one long one.
+                  ...(embedded
+                    ? { gridTemplateColumns: "0.7fr 1fr 1.3fr 0.9fr 0.9fr", gridTemplateAreas: '"name name name start start" "num pos height grade hand" "assign assign assign marks marks"', rowGap: 6 }
+                    : { gridTemplateColumns: "1.4fr 0.5fr 0.7fr 0.8fr 0.55fr 0.5fr 1.1fr 0.6fr 0.6fr" }) }}>
+                  <span onClick={() => setDetailPlayerId(p.id)} style={{ cursor: "pointer", fontWeight: 600, color: "var(--text)", ...area("name") }}>{p.name}</span>
                   {canManage ? (
                     <input value={(shownValue(p, "number") as string) ?? ""} inputMode="numeric"
                       onChange={e => patchPlayerTyped(p.id, { number: e.target.value.replace(/[^0-9]/g, "") })}
-                      placeholder="#" style={{ ...inputStyle, width: "100%", fontSize: 12, padding: "4px 6px" }} />
-                  ) : <span>{p.number ?? "—"}</span>}
+                      placeholder="#" style={{ ...inputStyle, width: "100%", fontSize: 12, padding: "4px 6px", ...area("num") }} />
+                  ) : <span style={area("num")}>{p.number ?? "—"}</span>}
                   {canManage ? (
                     <select value={p.position ?? ""} onChange={e => patchPlayer(p.id, { position: e.target.value })}
-                      style={{ ...inputStyle, width: "100%", fontSize: 12, padding: "4px 6px" }}>
+                      style={{ ...inputStyle, width: "100%", fontSize: 12, padding: "4px 6px", ...area("pos") }}>
                       <option value="">Pos</option>
                       {POSITIONS.map(x => <option key={x} value={x}>{x}</option>)}
                       {/* Anything typed before this was a dropdown still shows. */}
                       {p.position && !POSITIONS.includes(p.position) && <option value={p.position}>{p.position}</option>}
                     </select>
-                  ) : <span>{p.position ?? "—"}</span>}
+                  ) : <span style={area("pos")}>{p.position ?? "—"}</span>}
                   {canManage ? (
-                    <span style={{ display: "flex", gap: 3, alignItems: "center" }}>
+                    <span style={{ display: "flex", gap: 3, alignItems: "center", ...area("height") }}>
                       <input value={splitHeight(shownValue(p, "height") as string).ft} inputMode="numeric"
                         onChange={e => {
                           const ft = e.target.value.replace(/[^0-9]/g, "").slice(0, 1);
@@ -621,16 +628,16 @@ function joinHeight(ft: string, inch: string): string {
                         }}
                         placeholder="in" style={{ ...inputStyle, width: "100%", fontSize: 12, padding: "4px 4px", textAlign: "center" }} />
                     </span>
-                  ) : <span>{p.height ?? "—"}</span>}
+                  ) : <span style={area("height")}>{p.height ?? "—"}</span>}
                   {canManage ? (
                     <select value={p.grade ?? ""} onChange={e => patchPlayer(p.id, { grade: e.target.value })}
-                      style={{ ...inputStyle, width: "100%", fontSize: 12, padding: "4px 6px" }}>
+                      style={{ ...inputStyle, width: "100%", fontSize: 12, padding: "4px 6px", ...area("grade") }}>
                       <option value="">Gr</option>
                       {GRADES.map(x => <option key={x} value={x}>{x}</option>)}
                       {p.grade && !GRADES.includes(p.grade) && <option value={p.grade}>{p.grade}</option>}
                     </select>
-                  ) : <span>{p.grade ?? "—"}</span>}
-                  <div style={{ display: "flex", gap: 3 }}>
+                  ) : <span style={area("grade")}>{p.grade ?? "—"}</span>}
+                  <div style={{ display: "flex", gap: 3, ...area("hand") }}>
                     {(["R", "L"] as const).map(h => (
                       <span key={h} onClick={() => canManage && patchPlayer(p.id, { dominant_hand: h })}
                         style={{ cursor: canManage ? "pointer" : "default", fontSize: 11, padding: "3px 6px", borderRadius: 6,
@@ -638,12 +645,12 @@ function joinHeight(ft: string, inch: string): string {
                     ))}
                   </div>
                   {canManage ? (
-                    <select value={p.assigned_to_profile_id ?? ""} onChange={e => patchPlayer(p.id, { assigned_to_profile_id: e.target.value || null })} style={{ ...inputStyle, fontSize: 11, width: "100%", padding: "4px 6px" }}>
+                    <select value={p.assigned_to_profile_id ?? ""} onChange={e => patchPlayer(p.id, { assigned_to_profile_id: e.target.value || null })} style={{ ...inputStyle, fontSize: 11, width: "100%", padding: "4px 6px", ...area("assign") }}>
                       <option value="">— Assign —</option>
                       {roster.map(r => <option key={r.id} value={r.id}>{r.jersey ? `#${r.jersey} ` : ""}{r.name}</option>)}
                     </select>
-                  ) : <span>{roster.find(r => r.id === p.assigned_to_profile_id)?.name ?? "—"}</span>}
-                  <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  ) : <span style={area("assign")}>{roster.find(r => r.id === p.assigned_to_profile_id)?.name ?? "—"}</span>}
+                  <span style={{ display: "flex", flexDirection: embedded ? "row" : "column", gap: embedded ? 10 : 2, justifyContent: embedded ? "flex-end" : undefined, ...area("start") }}>
                     <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: canManage ? "pointer" : "default" }}>
                       <input type="checkbox" checked={p.is_starter} disabled={!canManage}
                         onChange={e => patchPlayer(p.id, e.target.checked ? { is_starter: true, is_key_bench: false } : { is_starter: false })} />
@@ -655,7 +662,7 @@ function joinHeight(ft: string, inch: string): string {
                       Key bench
                     </label>
                   </span>
-                  <div style={{ display: "flex", gap: 2 }}>
+                  <div style={{ display: "flex", gap: 2, justifyContent: embedded ? "flex-end" : undefined, ...area("marks") }}>
                     {SCOUT_MARKERS.map(m => {
                       const on = p.markers.includes(m);
                       return (
