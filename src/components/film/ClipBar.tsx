@@ -97,13 +97,14 @@ const ClipBar = forwardRef<ClipBarHandle, {
     return playlist.id;
   }
 
-  /** Link the new clip to the picked set (making it first, for "+ New…"). Returns the set's name. */
+  /** Link the new clip to the picked set (making it first, named after the clip, for "+ New"). Returns the set's name. */
   async function linkToSet(clipId: string, clipName: string): Promise<string> {
     const [what, ref] = setPick.split(":");
     if (what === "new") {
       const kind = ref as "set" | "blob" | "slob";
-      const label = kind === "set" ? "offense set" : kind.toUpperCase();
-      const nm = (window.prompt(`Name the new ${label}:`, clipName) ?? "").trim();
+      // The new set takes the clip's name -- no pop-up. (A clip always has
+      // a name: + Add needs one.) Same name as a set already there = that set.
+      const nm = clipName.trim();
       if (!nm) return "";
       const same = (x: { call_name: string }) => x.call_name.trim().toLowerCase() === nm.toLowerCase();
       if (kind === "set") {
@@ -207,9 +208,9 @@ const ClipBar = forwardRef<ClipBarHandle, {
           {specials.some(s => s.kind === "blob") && <optgroup label="BLOBs">{specials.filter(s => s.kind === "blob").map(s => <option key={s.id} value={`blob:${s.id}`}>BLOB: {s.call_name || "(no name)"}</option>)}</optgroup>}
           {specials.some(s => s.kind === "slob") && <optgroup label="SLOBs">{specials.filter(s => s.kind === "slob").map(s => <option key={s.id} value={`slob:${s.id}`}>SLOB: {s.call_name || "(no name)"}</option>)}</optgroup>}
           <optgroup label="New">
-            <option value="new:set">+ New offense set…</option>
-            <option value="new:blob">+ New BLOB…</option>
-            <option value="new:slob">+ New SLOB…</option>
+            <option value="new:set">+ New offense set (clip's name)</option>
+            <option value="new:blob">+ New BLOB (clip's name)</option>
+            <option value="new:slob">+ New SLOB (clip's name)</option>
           </optgroup>
         </select>
       )}
