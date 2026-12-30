@@ -431,9 +431,19 @@ function joinHeight(ft: string, inch: string): string {
     }
   }
 
+  // Narrow screens (phones) get the roster's three-line rows too.
+  const [narrowScreen, setNarrowScreen] = useState(() => typeof window !== "undefined" && window.innerWidth < 760);
+  useEffect(() => {
+    const onResize = () => setNarrowScreen(window.innerWidth < 760);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const compactRows = embedded || narrowScreen;
+
   if (!sheet) return <div style={{ padding: 24 }}>Loading…</div>;
 
   // Sections, in order. The side panel leaves out Print and Quiz (they need the whole screen).
+
   const SECTIONS = (embedded
     ? ["roster", "offense", "defense", "specials", "keys"]
     : ["roster", "offense", "defense", "specials", "keys", "print", "quiz"]) as (typeof tab)[];
@@ -443,8 +453,9 @@ function joinHeight(ft: string, inch: string): string {
   // Watch & scout: the page frame comes from the panel, not a popup.
   // (A plain function, not a component: a component made here would be a
   // new type every render and remount the sheet -- losing your cursor.)
-  // Roster rows beside the film: each part has a named spot in the grid.
-  const area = (a: string): React.CSSProperties => (embedded ? { gridArea: a } : {});
+  // Roster rows beside the film or on a phone: each part has a named spot in
+  // a three-line grid instead of one long row.
+  const area = (a: string): React.CSSProperties => (compactRows ? { gridArea: a } : {});
   const wrap = (children: React.ReactNode) => embedded
     ? <div style={{ padding: "10px 12px 14px" }}>{children}</div>
     : (
@@ -566,9 +577,9 @@ function joinHeight(ft: string, inch: string): string {
         {tab === "roster" && (
           <div>
             {canManage && (
-              <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+              <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
                 <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Player name"
-                  onKeyDown={e => { if (e.key === "Enter") addPlayer(); }} style={{ ...inputStyle, flex: 1 }} />
+                  onKeyDown={e => { if (e.key === "Enter") addPlayer(); }} style={{ ...inputStyle, flex: "1 1 140px", minWidth: 0 }} />
                 <button type="button" onClick={addPlayer} style={{ background: "var(--royal)", color: "#fff", border: "none", borderRadius: 8, padding: "0 16px", fontWeight: 600, cursor: "pointer" }}>Add</button>
                 <button type="button" onClick={() => setPasting(true)} title="Paste a whole roster from a doc, website, spreadsheet or photo"
                   style={{ background: "var(--surface2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 8, padding: "0 14px", fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>📋 Paste roster</button>
@@ -592,9 +603,9 @@ function joinHeight(ft: string, inch: string): string {
                   </div>
                 )}
                 <div style={{ display: "grid", alignItems: "center", gap: 8, padding: "8px 10px", background: "var(--surface2)", borderRadius: 8, fontSize: 12,
-                  // Beside the film (embedded) the panel is narrow: three short lines
+                  // Beside the film or on a phone it's narrow: three short lines
                   // instead of one long one.
-                  ...(embedded
+                  ...(compactRows
                     ? { gridTemplateColumns: "0.7fr 1fr 1.3fr 0.9fr 0.9fr", gridTemplateAreas: '"name name name start start" "num pos height grade hand" "assign assign assign marks marks"', rowGap: 6 }
                     : { gridTemplateColumns: "1.4fr 0.5fr 0.7fr 0.8fr 0.55fr 0.5fr 1.1fr 0.6fr 0.6fr" }) }}>
                   <span onClick={() => setDetailPlayerId(p.id)} style={{ cursor: "pointer", fontWeight: 600, color: "var(--text)", ...area("name") }}>{p.name}</span>
@@ -650,7 +661,7 @@ function joinHeight(ft: string, inch: string): string {
                       {roster.map(r => <option key={r.id} value={r.id}>{r.jersey ? `#${r.jersey} ` : ""}{r.name}</option>)}
                     </select>
                   ) : <span style={area("assign")}>{roster.find(r => r.id === p.assigned_to_profile_id)?.name ?? "—"}</span>}
-                  <span style={{ display: "flex", flexDirection: embedded ? "row" : "column", gap: embedded ? 10 : 2, justifyContent: embedded ? "flex-end" : undefined, ...area("start") }}>
+                  <span style={{ display: "flex", flexDirection: compactRows ? "row" : "column", gap: compactRows ? 10 : 2, justifyContent: compactRows ? "flex-end" : undefined, ...area("start") }}>
                     <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: canManage ? "pointer" : "default" }}>
                       <input type="checkbox" checked={p.is_starter} disabled={!canManage}
                         onChange={e => patchPlayer(p.id, e.target.checked ? { is_starter: true, is_key_bench: false } : { is_starter: false })} />
@@ -662,7 +673,7 @@ function joinHeight(ft: string, inch: string): string {
                       Key bench
                     </label>
                   </span>
-                  <div style={{ display: "flex", gap: 2, justifyContent: embedded ? "flex-end" : undefined, ...area("marks") }}>
+                  <div style={{ display: "flex", gap: 2, justifyContent: compactRows ? "flex-end" : undefined, ...area("marks") }}>
                     {SCOUT_MARKERS.map(m => {
                       const on = p.markers.includes(m);
                       return (
