@@ -341,6 +341,36 @@ export function shiftForSequence(shifts: Shift[], sequence: number, side: ShiftS
 }
 
 /**
+ * A five that plays through the end of a period is still one shift, but
+ * the clock and the stint list work a period at a time. So for the math,
+ * a shift whose possessions run into later periods gets a stand-in piece
+ * for each of them, starting at that period's first possession it covers,
+ * at the top of the period. Its id is the real one + "~p<period>";
+ * baseShiftId() gives the real one back. Nothing is saved: the shift
+ * list you entered doesn't change.
+ */
+export type SplitShift = Shift & { continues?: string };
+export const baseShiftId = (id: string) => id.split("~")[0];
+export function splitShiftsAtPeriods(possessions: Possession[], shifts: Shift[]): SplitShift[] {
+  const out: SplitShift[] = [...shifts];
+  const sides = [...new Set(shifts.map((x) => x.side ?? "us"))] as ShiftSide[];
+  const bySeq = [...possessions].sort((a, b) => a.sequence - b.sequence);
+  for (const side of sides) {
+    const mine = shifts.filter((x) => (x.side ?? "us") === side);
+    const added = new Set<string>();
+    for (const p of bySeq) {
+      const s = shiftForSequence(mine, p.sequence, side);
+      if (!s || p.quarter === s.quarter) continue;
+      const id = `${s.id}~p${p.quarter}`;
+      if (added.has(id)) continue;
+      added.add(id);
+      out.push({ ...s, id, quarter: p.quarter, start_sequence: p.sequence, start_clock_seconds: null, continues: s.id });
+    }
+  }
+  return out;
+}
+
+/**
  * Possession id -> the shift on each end of it.
  *
  * One rule covers games and practices both: offence goes to the latest
@@ -488,21 +518,8 @@ export function validateShifts(possessions: Possession[], shifts: Shift[], sides
       }
     });
 
-    // A shift is supposed to sit inside one period. If the possessions it
-    // covers span two, a period boundary was missed.
-    const byShift = new Map<string, Set<number>>();
-    possessions.forEach((p) => {
-      const id = assigned.get(p.id);
-      if (!id) return;
-      if (!byShift.has(id)) byShift.set(id, new Set());
-      byShift.get(id)!.add(p.quarter);
-    });
-    byShift.forEach((quarters, id) => {
-      if (quarters.size > 1) {
-        const s = sorted.find((x) => x.id === id);
-        problems.push(`${tag(side)}the shift starting at #${s?.start_sequence} spans more than one period — add a shift at the period change.`);
-      }
-    });
+    // A five that plays through a period change is fine: the stats split
+    // it at the change on their own (splitShiftsAtPeriods).
   }
 
   // Intrasquad only: nobody can be on both squads at once.

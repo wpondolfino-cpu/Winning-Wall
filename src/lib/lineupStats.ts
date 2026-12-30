@@ -31,7 +31,7 @@ import {
   type Possession,
   type StatGoal,
 } from "./gameStats";
-import { assignPossessionSides, lineupKey, type Shift } from "./lineups";
+import { assignPossessionSides, lineupKey, splitShiftsAtPeriods, baseShiftId, type Shift, type SplitShift } from "./lineups";
 
 export type ComboLevel = 1 | 2 | 3 | 5;
 
@@ -528,6 +528,8 @@ export interface ShiftStint {
   /** Trips credited to this stint: our offense, their offense. */
   ours: number;
   theirs: number;
+  /** The same five carried over from the period before (no sub at the change). */
+  continued?: boolean;
 }
 
 /**
@@ -550,7 +552,8 @@ export function shiftBreakdown(
       if (opts.clutchOnly && !c?.clutch) return false;
       return true;
     });
-    const assigned = assignPossessionSides(counted, slice.shifts);
+    const shifts = splitShiftsAtPeriods(slice.possessions, slice.shifts);
+    const assigned = assignPossessionSides(counted, shifts);
     const tally = new Map<string, { ours: number; theirs: number }>();
     counted.forEach((p) => {
       const ends = assigned.get(p.id);
@@ -558,8 +561,8 @@ export function shiftBreakdown(
       if (ends.off) { const t = tally.get(ends.off) ?? { ours: 0, theirs: 0 }; t.ours++; tally.set(ends.off, t); }
       if (ends.def) { const t = tally.get(ends.def) ?? { ours: 0, theirs: 0 }; t.theirs++; tally.set(ends.def, t); }
     });
-    const byPeriod = new Map<string, Shift[]>();
-    slice.shifts.forEach((s) => {
+    const byPeriod = new Map<string, SplitShift[]>();
+    shifts.forEach((s) => {
       const k = `${s.quarter}|${s.side ?? "us"}`;
       if (!byPeriod.has(k)) byPeriod.set(k, []);
       byPeriod.get(k)!.push(s);
@@ -578,6 +581,7 @@ export function shiftBreakdown(
           clockOn: s.start_clock_seconds ?? (i === 0 ? len : null),
           clockOff: next ? next.start_clock_seconds : 0,
           ours: t.ours, theirs: t.theirs,
+          continued: !!s.continues,
         });
       });
     });
@@ -624,7 +628,7 @@ export function computeComboRows(
   const foulsByPlayer = opts.foulsByPlayer ?? new Map<string, number>();
 
   let teamOff: Possession[] = [];
-  const exactAdds: { slice: GameSlice; byShift: Map<string, number> }[] = [];
+  const exactAdds: { slice: GameSlice; shifts: SplitShift[]; byShift: Map<string, number> }[] = [];
   let exactPeriodsUsed = false;
   let estimatedPeriodsUsed = false;
   let teamDef: Possession[] = [];
@@ -644,18 +648,20 @@ export function computeComboRows(
     const ctx = possessionContexts(slice.possessions);
     const counted = countedPossessions(slice.possessions);
     const spp = secondsBySequence(counted, slice.format, slice.anchors ?? []);
-    const assigned = assignPossessionSides(counted, slice.shifts);
-    const shiftById = new Map(slice.shifts.map((s) => [s.id, s]));
+    // A five that plays through a period change is timed a period at a time.
+    const shifts = splitShiftsAtPeriods(slice.possessions, slice.shifts);
+    const assigned = assignPossessionSides(counted, shifts);
+    const shiftById = new Map(shifts.map((s) => [s.id, s]));
     // Where every shift in a period has a clock time, minutes are the real
     // shift times, not an estimate. Not when garbage time or clutch is
     // filtered: those are cut by possession, so they stay estimated.
     const exact = opts.excludeGarbage || opts.clutchOnly
       ? { byShift: new Map<string, number>(), periods: new Set<number>() }
-      : exactShiftSeconds(slice.shifts, slice.format, counted.reduce((m, p) => {
+      : exactShiftSeconds(shifts, slice.format, counted.reduce((m, p) => {
           if (!m.has(p.quarter) || p.sequence < m.get(p.quarter)!) m.set(p.quarter, p.sequence);
           return m;
         }, new Map<number, number>()));
-    if (exact.periods.size) { exactPeriodsUsed = true; exactAdds.push({ slice, byShift: exact.byShift }); }
+    if (exact.periods.size) { exactPeriodsUsed = true; exactAdds.push({ slice, shifts, byShift: exact.byShift }); }
     if ([...new Set(counted.map((p) => p.quarter))].some((q) => !exact.periods.has(q))) estimatedPeriodsUsed = true;
 
     for (const p of counted) {
@@ -690,15 +696,15 @@ export function computeComboRows(
           }
           if (end === "off") b.off.push(p); else b.def.push(p);
           b.games.add(slice.gameId);
-          b.shifts.add(shiftId);
+          b.shifts.add(baseShiftId(shiftId));   // still one shift, even across a period change
           if (!clocked.has(key) && !exact.periods.has(p.quarter)) { clocked.add(key); const t = spp.get(p.sequence) ?? 16; b.seconds += t; b.estimated += t; }
         }
       }
     }
   }
 
-  for (const { slice, byShift } of exactAdds) {
-    slice.shifts.forEach((shift) => {
+  for (const { shifts, byShift } of exactAdds) {
+    shifts.forEach((shift) => {
       const secs = byShift.get(shift.id);
       if (secs == null) return;
       const groups = level === 5 ? [[...shift.player_ids].sort()] : combinations([...shift.player_ids].sort(), level);

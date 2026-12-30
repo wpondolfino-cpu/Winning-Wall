@@ -651,7 +651,7 @@ function StintList({ slices, playerIds, excludeGarbage, clutchOnly }: {
             {multi && <span>Game {s.gameIndex + 1}</span>}
             <span>{s.periodName}</span>
             <span>{clock(s.clockOn)} → {clock(s.clockOff)}</span>
-            <span style={{ color: "var(--text)" }}>{s.ours} ours · {s.theirs} theirs</span>
+            <span style={{ color: "var(--text)" }}>{s.ours} ours · {s.theirs} theirs{s.continued && <span style={{ color: "var(--muted)" }}> · same five, carried over</span>}</span>
           </Fragment>
         ))}
       </div>
