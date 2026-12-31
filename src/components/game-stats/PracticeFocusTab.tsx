@@ -137,16 +137,16 @@ export default function PracticeFocusTab({ possessions, playCalls, goals, canMan
     const lists = (workEls: React.ReactNode[], wellEls: React.ReactNode[], empty: string) => (
       <div style={{ marginBottom: 16 }}>
         {!workEls.length && !wellEls.length && <div style={{ fontSize: 13, color: "var(--muted)" }}>{empty}</div>}
-        {workEls.length > 0 && (
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 11, color: "var(--tx-ff9b9b)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Work on</div>
-            {workEls}
-          </div>
-        )}
         {wellEls.length > 0 && (
-          <div>
+          <div style={{ marginBottom: 12 }}>
             <div style={{ fontSize: 11, color: "var(--tx-a3d060)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Doing well</div>
             {wellEls}
+          </div>
+        )}
+        {workEls.length > 0 && (
+          <div>
+            <div style={{ fontSize: 11, color: "var(--tx-ff9b9b)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Work on</div>
+            {workEls}
           </div>
         )}
       </div>
