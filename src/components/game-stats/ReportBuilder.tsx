@@ -10,15 +10,16 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { ReportBody } from "./GameReport";
-import { saveReport, getReportLayout, resolveStatOrder, GAME_GROUPS, gameTypesForGroup, isGameFinal, STAT_SECTIONS, seasonMatch } from "../../lib/gameStats";
+import ReportTabs from "./ReportTabs";
+import { viewFromSaved, viewTag, type ReportView } from "../../lib/reportTabs";
+import { saveReport, getReportLayout, resolveStatOrder, GAME_GROUPS, gameTypesForGroup, isGameFinal, seasonMatch } from "../../lib/gameStats";
 import GameScopePicker, { type ScopeGame } from "./GameScopePicker";
 import type { Possession, PlayCall, StatGoal, PossessionType, SavedReport, StatDef, GameGroup, StatSection } from "../../lib/gameStats";
 
 type GameCount = 3 | 5 | 10 | "season";
 type CategoryFilter = "all" | PossessionType;
 
-const CATEGORY_LABEL: Record<CategoryFilter, string> = {
+export const CATEGORY_LABEL: Record<CategoryFilter, string> = {
   all: "All possessions",
   transition: "Transition",
   half_court: "Half-court",
@@ -45,7 +46,11 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
   // Not state any more -- the pills became presets inside the picker. This
   // only resolves what a relative saved report should open on.
   const initialCount: GameCount = initial ? (initial.game_count === "season" ? "season" : (Number(initial.game_count) as GameCount)) : 5;
-  const [category, setCategory] = useState<CategoryFilter>(initial?.category ?? "all");
+  // The trip filter pills became the Offense / Defense tabs. Kept as "all"
+  // (every trip is loaded; each tab picks its own), and an old saved
+  // report's filter just picks the tab it opens on.
+  const category: CategoryFilter = "all";
+  const [view, setView] = useState<ReportView>(() => viewFromSaved(initial?.sections as string[] | null, initial?.category));
   // Defaults to real games. Scrimmage and practice data is deliberately
   // a separate report rather than a filter you have to remember to set.
   const [gameGroup, setGameGroup] = useState<GameGroup>(initial?.game_group ?? "games");
@@ -63,17 +68,8 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
   const [loading, setLoading] = useState(false);
   const [savingLabel, setSavingLabel] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  // "Show" filter: which sections of the report appear. Empty = all of them.
-  const [sections, setSections] = useState<StatSection[]>(initial?.sections ?? []);
   // Totals or per game (multi-game reports); a saved report remembers it.
   const [perGame, setPerGame] = useState<boolean>(!!initial?.per_game);
-  const toggleSection = (k: StatSection) => {
-    setSaved(false);
-    setSections((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
-  };
-  const sectionLabel = sections.length
-    ? STAT_SECTIONS.filter((x) => sections.includes(x.key)).map((x) => x.label).join(" + ")
-    : "";
 
   useEffect(() => { loadPool(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [season, gameGroup]);
   useEffect(() => { run(); setSaved(false); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [category, selectedIds.join(",")]);
@@ -138,7 +134,8 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
 
   async function confirmSave() {
     const isWholeSeason = selectedIds.length === pool.length;
-    const label = savingLabel?.trim() || `${gameLabel} · ${CATEGORY_LABEL[category]}${sectionLabel ? ` · ${sectionLabel}` : ""}`;
+    const viewLabel = view.side === "all" ? "All" : `${view.side === "offense" ? "Offense" : "Defense"}${view.tab === "all" ? "" : ` · ${({ transition: "Transition", half_court: "Half court", calls: "Calls", specials: "Specials" } as const)[view.tab]}`}`;
+    const label = savingLabel?.trim() || `${gameLabel} · ${viewLabel}`;
     const { error } = await saveReport({
       label,
       season,
@@ -151,9 +148,10 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
       // up the games that are recent THEN, not the ones that were recent
       // when it was saved. A hand-picked set is fixed and stores its ids.
       game_ids: pickedByHand && !isWholeSeason ? selectedIds : null,
-      // Which sections to show (migration 182). Left off entirely for a
-      // whole-report save, so saving still works if that column is missing.
-      ...(sections.length ? { sections } : {}),
+      // Which tab it opens on, kept in `sections` (migration 182) as
+      // "view:offense:transition". Left off for All, so saving still works
+      // if that column is missing.
+      ...(view.side !== "all" ? { sections: [viewTag(view)] as unknown as StatSection[] } : {}),
       // Per game (migration 242), likewise only sent when it's on.
       ...(perGame ? { per_game: true } : {}),
       created_by: userId,
@@ -184,22 +182,8 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
             noun={(GAME_GROUPS.find((g) => g.value === gameGroup)?.label ?? "Games").toLowerCase()}
           />
         </div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-          {(Object.keys(CATEGORY_LABEL) as CategoryFilter[]).map((c) => (
-            <button key={c} onClick={() => setCategory(c)} style={pillStyle(category === c)}>
-              {CATEGORY_LABEL[c]}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ fontSize: 12, color: "var(--muted)", margin: "2px 0 6px" }}>Show</div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-          <button onClick={() => { setSections([]); setSaved(false); }} style={pillStyle(sections.length === 0)}>All</button>
-          {STAT_SECTIONS.map((x) => (
-            <button key={x.key} onClick={() => toggleSection(x.key)} style={pillStyle(sections.includes(x.key))} aria-pressed={sections.includes(x.key)}>
-              {x.label}
-            </button>
-          ))}
+        <div style={{ fontSize: 12, color: "var(--muted)", margin: "2px 0 10px" }}>
+          Pick All, Offense or Defense on the report below — saving remembers the tab you're on.
         </div>
 
         {savingLabel === null ? (
@@ -224,18 +208,18 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
       {loading || possessions === null ? (
         <div className="card">Loading…</div>
       ) : (
-        <ReportBody
+        <ReportTabs
           possessions={possessions}
           playCalls={playCalls}
           goals={goals}
           statOrder={statOrder}
           variant="custom"
-          tripType={category === "all" ? undefined : category}
-          title={`${gameLabel} · ${CATEGORY_LABEL[category]}${sectionLabel ? ` · ${sectionLabel}` : ""}`}
+          title={gameLabel}
           canManage={true}
-          sections={sections}
           perGame={perGame}
           onPerGame={setPerGame}
+          view={view}
+          onView={(v) => { setView(v); setSaved(false); }}
         />
       )}
     </div>

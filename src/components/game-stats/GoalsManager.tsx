@@ -24,6 +24,7 @@ import {
   type Team,
   LINEUP_GOAL_STATS,
 } from "../../lib/gameStats";
+import { CONTEXT_GOAL_STATS } from "../../lib/reportTabs";
 
 interface Props {
   userId: string;
@@ -54,7 +55,7 @@ export default function GoalsManager({ userId }: Props) {
     setGoals(byKey);
     const initDrafts: Record<string, Draft> = {};
     (["us", "opponent"] as Team[]).forEach((team) => {
-      [...GOAL_STATS, ...LINEUP_GOAL_STATS].forEach((s) => {
+      [...GOAL_STATS, ...LINEUP_GOAL_STATS, ...CONTEXT_GOAL_STATS].forEach((s) => {
         const existing = byKey[`${team}:${s.key}`];
         initDrafts[`${team}:${s.key}`] = {
           value: existing ? String(existing.target_value) : "",
@@ -119,7 +120,9 @@ export default function GoalsManager({ userId }: Props) {
   // goals are us-only, so they drop out of the Opponent tab entirely.
   const teamGoalRows = order.filter((s) => s.kind === "number" && !s.selfColored && !(s.usOnly && goalTeam === "opponent"));
   const lineupGoalRows = goalTeam === "opponent" ? [] : LINEUP_GOAL_STATS;
-  const goalRows = [...teamGoalRows, ...lineupGoalRows];
+  // Goals by part of the game: used on the Offense / Defense tabs' Transition
+  // and Half court pages. Blank = that stat shows plain there.
+  const goalRows = [...teamGoalRows, ...lineupGoalRows, ...CONTEXT_GOAL_STATS];
 
   if (loading) return <div className="card">Loading goals…</div>;
 
@@ -167,6 +170,14 @@ export default function GoalsManager({ userId }: Props) {
           const usGoal = goals[`us:${s.key}`];
           return (
             <div key={s.key} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: "1px solid var(--border)", flexWrap: "wrap" }}>
+              {s.key === CONTEXT_GOAL_STATS[0].key && (
+                <div style={{ width: "100%", marginBottom: 2 }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>Goals by part of the game</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                    Used on the report's Offense and Defense tabs. A transition shot isn't held to your season eFG% goal — set a transition one here. Leave one blank and that stat shows plain on its tab.
+                  </div>
+                </div>
+              )}
               {s.key === lineupGoalRows[0]?.key && (
                 <div style={{ width: "100%", fontSize: 12, color: "var(--muted)", marginBottom: 2 }}>
                   Lineups only — these don't appear on the team report, where transition, half-court and BLOB/SLOB PPP already cover efficiency in more detail.
