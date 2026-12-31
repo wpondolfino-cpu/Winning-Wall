@@ -1317,6 +1317,22 @@ export function isPressBreak(p: Possession): boolean {
   return p.press_break_type_id != null;
 }
 
+/**
+ * Report builder: stats that don't apply when the report is filtered to one
+ * kind of trip. A transition-only report has no half-court looks, so paint
+ * touches, half-court pts/look, the half-court and set-play sections are
+ * empty or misleading there, and "Transition %" is always 100. Hidden, not
+ * deleted: switch back to All and they return.
+ */
+export const STATS_OFF_FOR_TRIP_TYPE: Partial<Record<string, ReadonlySet<string>>> = {
+  transition: new Set([
+    "transition_pct", "halfcourt_ppp",
+    "paint_touch_single", "paint_touch_both", "paint_impact",
+    "half_court_structure", "set_plays", "oob_plays", "press_break", "defense_schemes",
+  ]),
+  half_court: new Set(["transition_pct", "transition_ppp", "oob_plays", "press_break"]),
+};
+
 /** What each rate divides by, in words, for the thin-sample note. */
 export const SAMPLE_UNITS: Record<string, string> = {
   efg_pct: "shot attempts", fg2_pct: "two-point attempts", fg3_pct: "three-point attempts",

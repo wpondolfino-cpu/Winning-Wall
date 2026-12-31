@@ -230,6 +230,7 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
           goals={goals}
           statOrder={statOrder}
           variant="custom"
+          tripType={category === "all" ? undefined : category}
           title={`${gameLabel} · ${CATEGORY_LABEL[category]}${sectionLabel ? ` · ${sectionLabel}` : ""}`}
           canManage={true}
           sections={sections}

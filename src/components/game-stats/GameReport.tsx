@@ -26,6 +26,7 @@ import {
   computePlayCallEffectiveness,
   computeDefenseCallEffectiveness,
   computeOobEffectiveness,
+  STATS_OFF_FOR_TRIP_TYPE,
   computePressBreakEffectiveness,
   computeInboundsDefense,
   computeHalfCourtStructure,
@@ -324,6 +325,7 @@ export function ReportBody({
   playCalls,
   goals,
   title,
+  tripType,
   statOrder,
   variant = "full",
   opponentName,
@@ -345,6 +347,8 @@ export function ReportBody({
   canManage?: boolean;
   /** Report builder "Show" filter. null / empty = every section. */
   sections?: StatSection[] | null;
+  /** Report builder trip filter ("transition", "half_court"...): stats that don't apply to it are left out. */
+  tripType?: string;
   /** One game's score by period; shown across the top when given. */
   boxScore?: BoxScore | null;
   /** Several games: counts per game instead of totals. Kept by the report builder so a save remembers it. */
@@ -355,8 +359,10 @@ export function ReportBody({
   const [perGameOwn, setPerGameOwn] = useState(false);
   const perGame = gameCount > 1 && (perGameProp ?? perGameOwn);
   const setPerGame = (v: boolean) => { onPerGame ? onPerGame(v) : setPerGameOwn(v); };
+  const offForTrip = tripType ? STATS_OFF_FOR_TRIP_TYPE[tripType] : undefined;
   const visible = statOrder.filter((s) => {
     if (!statInSections(s.key, sections)) return false;
+    if (offForTrip?.has(s.key)) return false;
     if (s.builderOnly) return variant === "custom";
     return variant === "in_game" ? s.inGame : true;
   });
