@@ -1,6 +1,6 @@
 // src/lib/practiceSuggestions.ts
 import { supabase } from "./supabase";
-import { StatRow, StatGoal, Possession, computeTeamStats } from "./gameStats";
+import { StatRow, StatGoal, Possession, computeTeamStats, goalDirection } from "./gameStats";
 
 export interface SuggestionItem {
   stat_key: string;
@@ -47,7 +47,9 @@ function buildCandidates(rows: StatRow[], goals: StatGoal[], team: "us" | "oppon
     .filter(r => r.goal != null)
     .map(r => {
       const g = goalFor(goals, r.key, team);
-      const direction = g?.direction ?? "higher_better";
+      // An Opponent goal left blank runs the other way from ours, same as
+      // the report's coloring (scoreAgainstGoal).
+      const direction = goalDirection(goals, r.key, team) ?? "higher_better";
       const ratio = direction === "higher_better" ? r.value / (r.goal as number) : (r.goal as number) / r.value;
       const sample = sampleFromRaw(r.raw);
       const minSample = g?.min_sample_size ?? null;

@@ -15,7 +15,7 @@
 
 import QuizManager from "../quizzes/QuizManager";
 import { createReviewQuiz } from "../../lib/gameReviewQuiz";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { supabase } from "../../lib/supabase";
 import { isOffline } from "../../lib/offlineFetch";
@@ -65,10 +65,12 @@ import {
   type StatRow,
   type StatDef,
   type Team,
+  goalDirection,
 } from "../../lib/gameStats";
 import { computePracticeSuggestions, PracticeSuggestions } from "../../lib/practiceSuggestions";
 import PracticeSuggestionsPanel from "./PracticeSuggestionsPanel";
 import ReportTabs from "./ReportTabs";
+import { explainerFor } from "../../lib/reportExplainers";
 
 export type ReportScope =
   | { kind: "quarter"; gameId: string; quarter: number }
@@ -492,7 +494,12 @@ export function ReportBody({
   const slobPlays = computePlayCallEffectiveness(possessions, playCalls.filter((p) => p.category === "slob")).filter((r) => r.calls > 0);
 
   function renderSpecials() {
-    return specialStats.map((s) => {
+    // Each block gets its own explain scope: tap a heading's ⓘ or any
+    // dotted label inside it and the explanation opens under the heading.
+    return specialStats.map((s) => <ExplainScope key={s.key}>{renderOne(s)}</ExplainScope>);
+  }
+  function renderOne(s: StatDef) {
+    {
         if (s.kind === "shot_quality") {
           const usGoal = scoreAgainstGoal(goals, "quality_shot_pct", "us", shotQuality.qualityPct ?? 0).goal;
           const oppGoal = scoreAgainstGoal(goals, "quality_shot_pct", "opponent", shotQualityAgainst.qualityPct ?? 0).goal;
@@ -524,15 +531,13 @@ export function ReportBody({
         if (s.kind === "set_plays") {
           return (
             <div key={s.key}>
-              <SectionDivider label="Set plays" />
+              <SectionDivider label="Set plays" explain="set_plays" />
               {!setPlays.length && !motionPlays.length && !zonePlays.length && (
                 <div style={{ fontSize: 13, color: "var(--muted)", padding: "4px 0" }}>No set, motion or zone plays called in these games.</div>
               )}
-              <PlayCallTable rows={setPlays} />
-              <div style={{ height: 8 }} />
-              <PlayCallTable rows={motionPlays} />
-              <div style={{ height: 8 }} />
-              <PlayCallTable rows={zonePlays} />
+              <PlayCallTable rows={setPlays} title="Man sets" />
+              <PlayCallTable rows={motionPlays} title="Motion" />
+              <PlayCallTable rows={zonePlays} title="Zone sets" />
             </div>
           );
         }
@@ -541,23 +546,23 @@ export function ReportBody({
           if (!halfCourt.total) return null;
           return (
             <div key={s.key}>
-              <SectionDivider label="Half court (man / zone)" />
+              <SectionDivider label="Half court (man / zone)" explain="half_court_structure" />
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <SplitCard label="vs man" row={halfCourt.vsMan} unit="looks" />
-                <SplitCard label="vs zone" row={halfCourt.vsZone} unit="looks" />
+                <SplitCard explain="hc_vs_man" label="vs man" row={halfCourt.vsMan} unit="looks" />
+                <SplitCard explain="hc_vs_zone" label="vs zone" row={halfCourt.vsZone} unit="looks" />
               </div>
               <div style={{ height: 8 }} />
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
-                <SplitCard label="Man set" row={halfCourt.set} unit="looks" />
-                <SplitCard label="Motion" row={halfCourt.motion} unit="looks" />
-                <SplitCard label="Zone set" row={halfCourt.zone} unit="looks" />
-                <SplitCard label="Unscripted" row={halfCourt.unscripted} unit="looks" />
+                <SplitCard explain="hc_set" label="Man set" row={halfCourt.set} unit="looks" />
+                <SplitCard explain="hc_motion" label="Motion" row={halfCourt.motion} unit="looks" />
+                <SplitCard explain="hc_zone_set" label="Zone set" row={halfCourt.zone} unit="looks" />
+                <SplitCard explain="hc_unscripted" label="Unscripted" row={halfCourt.unscripted} unit="looks" />
               </div>
               {inbounds.total > 0 && (
                 <div style={{ marginTop: 8 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    <SplitCard label="Inbounds vs man" row={inbounds.man} unit="looks" />
-                    <SplitCard label="Inbounds vs zone" row={inbounds.zone} unit="looks" />
+                    <SplitCard explain="inb_vs_man" label="Inbounds vs man" row={inbounds.man} unit="looks" />
+                    <SplitCard explain="inb_vs_zone" label="Inbounds vs zone" row={inbounds.zone} unit="looks" />
                   </div>
                   <div style={{ fontSize: 12, color: inbounds.untagged ? "#8a6512" : "var(--muted)", marginTop: 4 }}>
                     {inbounds.tagged} of {inbounds.total} inbounds looks tagged
@@ -567,15 +572,8 @@ export function ReportBody({
               )}
               {defenseCalls.length > 0 && side !== "us" && (
                 <div style={{ marginTop: 12 }}>
-                  <div style={{ fontSize: 12, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>Our defenses</div>
-                  {defenseCalls.map((r) => (
-                    <div key={r.playCallId} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, padding: "4px 0", flexWrap: "wrap" }}>
-                      <span>{r.name} <span style={{ fontSize: 11, color: "var(--muted)" }}>{r.category === "def_press" ? "press" : r.category === "def_zone" ? "zone" : "man"}</span></span>
-                      <span style={{ color: "var(--muted)" }}>
-                        {r.looks} trip{r.looks === 1 ? "" : "s"} · {r.ppp.toFixed(2)} ppp allowed · {r.turnovers} TO forced · {r.fgm}/{r.fga} FG
-                      </span>
-                    </div>
-                  ))}
+                  <div style={{ fontSize: 12, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}><Term k="our_defenses">Our defenses</Term></div>
+                  <DefenseCallRows rows={defenseCalls} />
                 </div>
               )}
             </div>
@@ -588,12 +586,12 @@ export function ReportBody({
         }
 
         if (s.kind === "quality_conversion") {
-          if (!qualityUs.some((q) => q.attempts)) return null;
+          if (!(side === "opponent" ? qualityThem : side === "us" ? qualityUs : [...qualityUs, ...qualityThem]).some((q) => q.attempts)) return null;
           return (
             <div key={s.key}>
-              <SectionDivider label="Shot quality conversion" />
+              <SectionDivider label="Shot quality conversion" explain="quality_conversion" />
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted)", padding: "4px 0" }}>
-                <span>Grade</span>{side !== "opponent" && <span>Us (eFG%)</span>}{side !== "us" && <span>Them (eFG%)</span>}
+                <Term k="shot_grades">Grade</Term>{side !== "opponent" && <Term k="conv_efg">Us (eFG%)</Term>}{side !== "us" && <Term k="conv_efg">Them (eFG%)</Term>}
               </div>
               {qualityUs.map((q, i) => (
                 <div key={q.grade} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "6px 0", borderTop: "1px solid var(--border)" }}>
@@ -613,9 +611,9 @@ export function ReportBody({
           if (!tovBreak.us.total && !tovBreak.opponent.total) return null;
           return (
             <div key={s.key}>
-              <SectionDivider label="Turnover breakdown" />
+              <SectionDivider label="Turnover breakdown" explain="turnover_breakdown" />
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted)", padding: "4px 0" }}>
-                <span /><span>Live</span><span>Dead</span><span>Charge</span><span>Live %</span>
+                <span /><Term k="tov_live">Live</Term><Term k="tov_dead">Dead</Term><Term k="tov_charge">Charge</Term><Term k="tov_live_pct">Live %</Term>
               </div>
               {([["Us", tovBreak.us], ["Them", tovBreak.opponent]] as const).filter(([label]) => !side || (side === "us" ? label === "Us" : label === "Them")).map(([label, t]) => (
                 <div key={label} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "6px 0", borderTop: "1px solid var(--border)" }}>
@@ -630,9 +628,9 @@ export function ReportBody({
           if (periods.length < 2) return null;
           return (
             <div key={s.key}>
-              <SectionDivider label="By period" />
+              <SectionDivider label="By period" explain="period_splits" />
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted)", padding: "4px 0" }}>
-                <span>Period</span><span>Poss</span><span>Our PPP</span><span>Their PPP</span><span>Margin</span>
+                <span>Period</span><Term k="per_poss">Poss</Term><Term k="per_our_ppp">Our PPP</Term><Term k="per_their_ppp">Their PPP</Term><Term k="per_margin">Margin</Term>
               </div>
               {periods.map((p) => (
                 <div key={p.period} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "6px 0", borderTop: "1px solid var(--border)" }}>
@@ -651,11 +649,11 @@ export function ReportBody({
           if (!any) return null;
           return (
             <div key={s.key}>
-              <SectionDivider label="After their possession" />
+              <SectionDivider label="After their possession" explain="prev_possession" />
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
-                <SplitCard label="After they score" row={prev.afterScore} />
-                <SplitCard label="After they miss" row={prev.afterMiss} />
-                <SplitCard label="After their turnover" row={prev.afterTurnover} />
+                <SplitCard explain="after_score" label="After they score" row={prev.afterScore} />
+                <SplitCard explain="after_miss" label="After they miss" row={prev.afterMiss} />
+                <SplitCard explain="after_turnover" label="After their turnover" row={prev.afterTurnover} />
               </div>
             </div>
           );
@@ -665,25 +663,25 @@ export function ReportBody({
           if (!pressBreak.total) return null;
           return (
             <div key={s.key}>
-              <SectionDivider label="Press break" />
+              <SectionDivider label="Press break" explain="press_break" />
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Press possessions</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="press_trips">Press possessions</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{pressBreak.total}</div>
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>{pressBreak.ppp} ppp</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="press_ppp">{pressBreak.ppp} ppp</Term></div>
                 </div>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Press broken</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="press_broken">Press broken</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{pressBreak.broken}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>{pressBreak.brokenPct}%</div>
                 </div>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Press turnovers</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="press_tov">Press turnovers</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{pressBreak.turnovers}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>{pressBreak.turnoverPct}%</div>
                 </div>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Points off the break</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="press_points_off">Points off the break</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{pressBreak.pointsOffBreak}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>transition + FTs</div>
                 </div>
@@ -693,6 +691,7 @@ export function ReportBody({
               </div>
               {pressBreak.byType.length > 0 && (
                 <div style={{ marginTop: 8 }}>
+                  <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 2 }}><Term k="press_types">By press</Term></div>
                   {pressBreak.byType.map((r) => (
                     <div key={r.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "6px 0", borderTop: "1px solid var(--border)" }}>
                       <span>{r.name}</span>
@@ -707,46 +706,45 @@ export function ReportBody({
         if (s.kind === "oob") {
           return (
             <div key={s.key}>
-              <SectionDivider label="Set plays (BLOB / SLOB)" />
+              <SectionDivider label="Set plays (BLOB / SLOB)" explain="oob_plays" />
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <div className="stat-card">
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>BLOB</div>
                   <div style={{ fontSize: 15, fontWeight: 500 }}>
-                    {blob.scored}-for-{blob.directAttempts} direct{blob.ppp != null && <> for <strong>{blob.ppp.toFixed(2)} ppp</strong></>}
-                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · {blob.flowed} flowed to HC ({blob.scoredOnFlow} scored) · {blob.turnovers} TO{blob.total ? ` · ${blob.points} pts on ${blob.total} BLOBs` : ""}</span>
+                    <Term k="oob_direct">{blob.scored}-for-{blob.directAttempts} direct</Term>{blob.ppp != null && <> for <Term k="oob_ppp"><strong>{blob.ppp.toFixed(2)} ppp</strong></Term></>}
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · <Term k="oob_flowed">{blob.flowed} flowed to HC ({blob.scoredOnFlow} scored)</Term> · <Term k="oob_to">{blob.turnovers} TO</Term>{blob.total ? ` · ${blob.points} pts on ${blob.total} BLOBs` : ""}</span>
                   </div>
                 </div>
                 <div className="stat-card">
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>SLOB</div>
                   <div style={{ fontSize: 15, fontWeight: 500 }}>
-                    {slob.scored}-for-{slob.directAttempts} direct{slob.ppp != null && <> for <strong>{slob.ppp.toFixed(2)} ppp</strong></>}
-                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · {slob.flowed} flowed to HC ({slob.scoredOnFlow} scored) · {slob.turnovers} TO{slob.total ? ` · ${slob.points} pts on ${slob.total} SLOBs` : ""}</span>
+                    <Term k="oob_direct">{slob.scored}-for-{slob.directAttempts} direct</Term>{slob.ppp != null && <> for <Term k="oob_ppp"><strong>{slob.ppp.toFixed(2)} ppp</strong></Term></>}
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · <Term k="oob_flowed">{slob.flowed} flowed to HC ({slob.scoredOnFlow} scored)</Term> · <Term k="oob_to">{slob.turnovers} TO</Term>{slob.total ? ` · ${slob.points} pts on ${slob.total} SLOBs` : ""}</span>
                   </div>
                 </div>
               </div>
               <div style={{ height: 8 }} />
-              <PlayCallTable rows={blobPlays} />
-              <div style={{ height: 8 }} />
-              <PlayCallTable rows={slobPlays} />
+              <PlayCallTable rows={blobPlays} title="BLOB plays" />
+              <PlayCallTable rows={slobPlays} title="SLOB plays" />
             </div>
           );
         }
         if (s.kind === "streaks") {
           return (
             <div key={s.key}>
-              <SectionDivider label="Streaks" />
+              <SectionDivider label="Streaks" explain="streaks" />
               {/* Ours on top, theirs below — the same trips read from the
                   other side, so a game where nothing went wrong shows two
                   rows of zeros underneath and that's worth seeing. */}
               <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>Us</div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Scoring runs (3+)</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="scoring_runs">Scoring runs (3+)</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{streaks.scoringRuns.count}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>best run: {streaks.scoringRuns.best} straight</div>
                 </div>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Stop runs (3+)</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="stop_runs">Stop runs (3+)</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{streaks.stopRuns.count}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>best run: {streaks.stopRuns.best} straight</div>
                 </div>
@@ -754,12 +752,12 @@ export function ReportBody({
               <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>Them</div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Scoring runs (3+)</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="scoring_runs">Scoring runs (3+)</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{streaks.theirScoringRuns.count}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>best run: {streaks.theirScoringRuns.best} straight</div>
                 </div>
                 <div className="stat-card">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Stop runs (3+)</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}><Term k="stop_runs">Stop runs (3+)</Term></div>
                   <div style={{ fontSize: 20, fontWeight: 500 }}>{streaks.theirStopRuns.count}</div>
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>best run: {streaks.theirStopRuns.best} straight</div>
                 </div>
@@ -771,15 +769,15 @@ export function ReportBody({
           const defense = computeDefenseEffectiveness(possessions);
           return (
             <div key={s.key}>
-              <SectionDivider label="Defense schemes" />
+              <SectionDivider label="Defense schemes" explain="defense_schemes" />
               <DefenseSchemeRow row={defense.man} />
               <DefenseSchemeRow row={defense.zone} />
               <DefenseSchemeRow row={defense.press} />
               {inboundsD.tagged > 0 && (
                 <>
                   <div className="stat-grid" style={{ marginTop: 8 }}>
-                    <SplitCard label="Their inbounds vs our man" row={inboundsD.man} unit="looks" />
-                    <SplitCard label="Their inbounds vs our zone" row={inboundsD.zone} unit="looks" />
+                    <SplitCard explain="their_inb_vs_man" label="Their inbounds vs our man" row={inboundsD.man} unit="looks" />
+                    <SplitCard explain="their_inb_vs_zone" label="Their inbounds vs our zone" row={inboundsD.zone} unit="looks" />
                   </div>
                   <div style={{ fontSize: 12, color: inboundsD.untagged ? "#8a6512" : "var(--muted)", marginTop: 4 }}>
                     {inboundsD.tagged} of {inboundsD.total} of their inbounds looks tagged
@@ -789,14 +787,90 @@ export function ReportBody({
               )}
               {defense.press.calls > 0 && (
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-                  Press forced {defense.pressTurnovers} turnover{defense.pressTurnovers === 1 ? "" : "s"} · broke down to Man {defense.pressToMan}x, Zone {defense.pressToZone}x, transition {defense.pressToTransition}x · fouled/OOB {defense.pressToOob}x · to the line {defense.pressToFtTrip}x
+                  <Term k="def_press_line">Press forced</Term> {defense.pressTurnovers} turnover{defense.pressTurnovers === 1 ? "" : "s"} · broke down to Man {defense.pressToMan}x, Zone {defense.pressToZone}x, transition {defense.pressToTransition}x · fouled/OOB {defense.pressToOob}x · to the line {defense.pressToFtTrip}x
                 </div>
               )}
             </div>
           );
         }
+        // ---- Defense tab blocks ----
+        if (s.kind === "def_calls") {
+          const d = computeDefenseEffectiveness(possessions);
+          const manZone = defenseCalls.filter((r) => r.category !== "def_press");
+          return (
+            <div key={s.key}>
+              <ExplainScope>
+                <SectionDivider label="Man vs zone" explain="defense_schemes" />
+                {!d.man.calls && !d.zone.calls
+                  ? <div style={{ fontSize: 13, color: "var(--muted)", padding: "4px 0" }}>No man or zone looks tagged in these games.</div>
+                  : <><DefenseSchemeRow row={d.man} /><DefenseSchemeRow row={d.zone} /></>}
+              </ExplainScope>
+              <ExplainScope>
+                <SectionDivider label="Our defenses" explain="our_defenses" />
+                {manZone.length ? <DefenseCallRows rows={manZone} /> : <div style={{ fontSize: 13, color: "var(--muted)", padding: "4px 0" }}>No defense calls tagged in these games.</div>}
+              </ExplainScope>
+            </div>
+          );
+        }
+        if (s.kind === "def_oob") {
+          const tb = computeOobEffectiveness(possessions, "blob", "opponent");
+          const ts = computeOobEffectiveness(possessions, "slob", "opponent");
+          if (!tb.total && !ts.total) return (
+            <div key={s.key}><SectionDivider label="Their BLOB / SLOB" explain="their_oob" />
+              <div style={{ fontSize: 13, color: "var(--muted)", padding: "4px 0" }}>None of their inbounds plays in these games.</div></div>
+          );
+          const card = (name: string, o: typeof tb) => (
+            <div className="stat-card">
+              <div style={{ fontSize: 12, color: "var(--muted)" }}>{name}</div>
+              <div style={{ fontSize: 15, fontWeight: 500 }}>
+                <Term k="oob_direct">{o.scored}-for-{o.directAttempts} direct</Term>{o.ppp != null && <> for <Term k="oob_ppp"><strong>{o.ppp.toFixed(2)} ppp</strong></Term></>}
+                <span style={{ fontSize: 12, color: "var(--muted)" }}> · <Term k="oob_flowed">{o.flowed} flowed to HC ({o.scoredOnFlow} scored)</Term> · <Term k="oob_to">{o.turnovers} TO forced</Term>{o.total ? ` · ${o.points} pts on ${o.total}` : ""}</span>
+              </div>
+            </div>
+          );
+          return (
+            <div key={s.key}>
+              <SectionDivider label="Their BLOB / SLOB" explain="their_oob" />
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+                {card("Their BLOB", tb)}{card("Their SLOB", ts)}
+              </div>
+              {inboundsD.tagged > 0 && (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+                    <SplitCard explain="their_inb_vs_man" label="Their inbounds vs our man" row={inboundsD.man} unit="looks" />
+                    <SplitCard explain="their_inb_vs_zone" label="Their inbounds vs our zone" row={inboundsD.zone} unit="looks" />
+                  </div>
+                  <div style={{ fontSize: 12, color: inboundsD.untagged ? "#8a6512" : "var(--muted)", marginTop: 4 }}>
+                    {inboundsD.tagged} of {inboundsD.total} of their inbounds looks tagged
+                    {inboundsD.untagged > 0 && " - the rest can be tagged in the possession editor"}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        }
+        if (s.kind === "def_press") {
+          const d = computeDefenseEffectiveness(possessions);
+          const presses = defenseCalls.filter((r) => r.category === "def_press");
+          return (
+            <div key={s.key}>
+              <SectionDivider label="Our press" explain="our_press" />
+              {!d.press.calls ? (
+                <div style={{ fontSize: 13, color: "var(--muted)", padding: "4px 0" }}>No press trips in these games.</div>
+              ) : (
+                <>
+                  <DefenseSchemeRow row={d.press} />
+                  <div style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 8px" }}>
+                    <Term k="def_press_line">Press forced</Term> {d.pressTurnovers} turnover{d.pressTurnovers === 1 ? "" : "s"} · broke down to Man {d.pressToMan}x, Zone {d.pressToZone}x, transition {d.pressToTransition}x · fouled/OOB {d.pressToOob}x · to the line {d.pressToFtTrip}x
+                  </div>
+                  {presses.length > 0 && <DefenseCallRows rows={presses} />}
+                </>
+              )}
+            </div>
+          );
+        }
         return null;
-      });
+    }
   }
 
   // On an Offense / Defense tab, only that side's practice suggestions.
@@ -806,7 +880,7 @@ export function ReportBody({
   const body = (
     <>
       {side ? (
-        <SideStatRows rows={side === "us" ? usRows : oppRows} side={side} opponentName={opponentName} />
+        <SideStatRows rows={side === "us" ? usRows : oppRows} side={side} opponentName={opponentName} goals={[...(globalGoals ?? []).filter((g) => !goals.some((x) => x.stat_key === g.stat_key && x.team === g.team)), ...goals]} />
       ) : (
         <PairedStatRows usRows={usRows} oppRows={oppRows} opponentName={opponentName} variant={variant} />
       )}
@@ -900,7 +974,7 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
   const [sidePick, setSide] = useState<"us" | "them">("us");
   // Offense / Defense tabs show one team: no Us / Them switch.
   const side = only ?? sidePick;
-  const [explain, setExplain] = useState(false);
+  const ctx = useContext(ExplainCtx) as ExplainState | null;
   const r = side === "us" ? us : them;
   const maxPps = Math.max(1.5, ...r.groups.map((g) => g.pps));
   const vsAll = (g: PaintGroup) => {
@@ -942,7 +1016,7 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
         @media (max-width: 700px) { .pbm-table { display: none; } .pbm-cards { display: flex; } }
       `}</style>
       <div style={{ borderTop: "1px solid var(--border)", marginTop: 12, paddingTop: 10, marginBottom: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <button onClick={() => setExplain((v) => !v)} style={{ background: "none", border: 0, padding: 0, color: "var(--muted)", fontSize: 13, fontFamily: "inherit", cursor: "pointer", flex: 1, textAlign: "left" }}>
+        <button onClick={() => ctx?.set(ctx.active === "paint_impact" ? null : "paint_impact")} style={{ background: "none", border: 0, padding: 0, color: "var(--muted)", fontSize: 13, fontFamily: "inherit", cursor: "pointer", flex: 1, textAlign: "left" }}>
           Paint touch &amp; ball movement · {r.total} half-court looks <span style={{ fontSize: 11 }}>ⓘ</span>
         </button>
         {!only && <div style={{ display: "flex", background: "var(--surface2)", borderRadius: 10, padding: 3, gap: 2 }}>
@@ -950,11 +1024,7 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
           {tab("them", opponentName ? opponentName : "Them")}
         </div>}
       </div>
-      {explain && (
-        <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--muted)", marginBottom: 10 }}>
-          {STAT_EXPLAINERS.paint_impact?.what}
-        </div>
-      )}
+      <ExplainPanel />
 
       {!r.total ? (
         <div style={{ fontSize: 13, color: "var(--muted)", padding: "6px 0" }}>No half-court looks with a paint touch answer yet.</div>
@@ -967,7 +1037,7 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
           )}
           {/* Points per shot, all four groups at a glance */}
           <div className="stat-card" style={{ display: "grid", gridTemplateColumns: "130px minmax(0, 1fr) 40px", gap: "6px 8px", alignItems: "center", fontSize: 12, marginBottom: 10 }}>
-            <span style={{ gridColumn: "1 / -1", color: "var(--muted)" }}>Points per shot</span>
+            <span style={{ gridColumn: "1 / -1", color: "var(--muted)" }}><Term k="pts_shot">Points per shot</Term></span>
             {r.groups.map((g) => (
               <Fragment key={g.key}>
                 <span style={{ opacity: fade(g) }}>{g.label}{warn(g)}</span>
@@ -986,8 +1056,8 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
 
           {/* Wide screens: one table */}
           <div className="pbm-table" style={{ gridTemplateColumns: "190px 90px repeat(6, minmax(0, 1fr)) 60px 150px", overflowX: "auto" }}>
-            {["Group", "Looks", "FG%", "2PT%", "3PT%", "eFG%", "Pts / shot", "Pts / look", "TO%", "Shot quality"].map((h) => (
-              <span key={h} style={{ padding: "6px 8px", fontSize: 12, color: "var(--muted)" }}>{h}</span>
+            {([["Group", ""], ["Looks", "looks"], ["FG%", "fg_pct"], ["2PT%", "fg2_pct"], ["3PT%", "fg3_pct"], ["eFG%", "efg_pct"], ["Pts / shot", "pts_shot"], ["Pts / look", "pts_look"], ["TO%", "look_to_pct"], ["Shot quality", "shot_grades"]] as const).map(([h, k]) => (
+              <span key={h} style={{ padding: "6px 8px", fontSize: 12, color: "var(--muted)" }}>{k ? <Term k={k}>{h}</Term> : h}</span>
             ))}
             {[...r.groups, r.all].map((g) => {
               const isAll = g.key === "all";
@@ -1018,19 +1088,19 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
               <div key={g.key} className="stat-card" style={{ display: "flex", flexDirection: "column", gap: 10, opacity: fade(g), borderColor: r.best === g.key ? "var(--gold)" : undefined }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
                   <span style={{ fontSize: 15, fontWeight: 600 }}>{g.label}{warn(g)}</span>
-                  <span style={{ fontSize: 12, color: "var(--muted)" }}>{g.looks} looks · {Math.round(g.share)}%</span>
+                  <span style={{ fontSize: 12, color: "var(--muted)" }}><Term k="looks">{g.looks} looks</Term> · {Math.round(g.share)}%</span>
                 </div>
                 {sampleNote(g)}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}>eFG%</span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.efg}</span>{vsAll(g)}</div>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}>Pts / shot</span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.pps.toFixed(2)}</span></div>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}>Pts / look</span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.ppl.toFixed(2)}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="efg_pct">eFG%</Term></span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.efg}</span>{vsAll(g)}</div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="pts_shot">Pts / shot</Term></span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.pps.toFixed(2)}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="pts_look">Pts / look</Term></span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.ppl.toFixed(2)}</span></div>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6, fontSize: 12 }}>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}>FG%</span><span>{g.fgPct}{sub(g.fgm, g.fga)}</span></div>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}>2PT%</span><span>{g.fg2Pct}{sub(g.fg2m, g.fg2a)}</span></div>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}>3PT%</span><span>{g.fg3Pct}{sub(g.fg3m, g.fg3a)}</span></div>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}>TO%</span><span>{g.tovPct}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}><Term k="fg_pct">FG%</Term></span><span>{g.fgPct}{sub(g.fgm, g.fga)}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}><Term k="fg2_pct">2PT%</Term></span><span>{g.fg2Pct}{sub(g.fg2m, g.fg2a)}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}><Term k="fg3_pct">3PT%</Term></span><span>{g.fg3Pct}{sub(g.fg3m, g.fg3a)}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}><Term k="look_to_pct">TO%</Term></span><span>{g.tovPct}</span></div>
                 </div>
                 <QualityMix g={g} />
                 {g.qualityGraded > 0 && (
@@ -1051,12 +1121,27 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
   );
 }
 
-function SplitCard({ label, row, unit = "trips" }: { label: string; row: { trips: number; points: number; ppp: number }; unit?: "trips" | "looks" }) {
+function SplitCard({ label, row, unit = "trips", explain }: { label: string; row: { trips: number; points: number; ppp: number }; unit?: "trips" | "looks"; explain?: string }) {
   return (
     <div className="stat-card">
-      <div style={{ fontSize: 12, color: "var(--muted)" }}>{label}</div>
+      <div style={{ fontSize: 12, color: "var(--muted)" }}>{explain ? <Term k={explain}>{label}</Term> : label}</div>
       <div style={{ fontSize: 20, fontWeight: 500 }}>{row.ppp}</div>
       <div style={{ fontSize: 12, color: "var(--muted)" }}>{row.trips} {row.trips === 1 ? unit.slice(0, -1) : unit} · {row.points} pts</div>
+    </div>
+  );
+}
+
+function DefenseCallRows({ rows }: { rows: ReturnType<typeof computeDefenseCallEffectiveness> }) {
+  return (
+    <div>
+      {rows.map((r) => (
+        <div key={r.playCallId} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, padding: "4px 0", flexWrap: "wrap" }}>
+          <span>{r.name} <span style={{ fontSize: 11, color: "var(--muted)" }}>{r.category === "def_press" ? "press" : r.category === "def_zone" ? "zone" : "man"}</span></span>
+          <span style={{ color: "var(--muted)" }}>
+            <Term k="def_calls_n">{r.looks} look{r.looks === 1 ? "" : "s"}</Term> · <Term k="def_ppp">{r.ppp.toFixed(2)} ppp allowed</Term> · <Term k="def_to_forced">{r.turnovers} TO forced</Term> · <Term k="def_fg">{r.fgm}/{r.fga} FG</Term>
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1066,7 +1151,7 @@ function DefenseSchemeRow({ row }: { row: ReturnType<typeof computeDefenseEffect
   return (
     <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "6px 0", borderTop: "1px solid var(--border)" }}>
       <span>{row.label}</span>
-      <span style={{ color: "var(--muted)" }}>{row.calls} calls · {row.pointsAllowed} pts allowed · {row.stopPct}% stops · {row.ppp} ppp</span>
+      <span style={{ color: "var(--muted)" }}><Term k="def_calls_n">{row.calls} {row.label.startsWith("Press") ? "trips" : "looks"}</Term> · <Term k="def_pts_allowed">{row.pointsAllowed} pts allowed</Term> · <Term k="def_stops">{row.stopPct}% stops</Term> · <Term k="def_ppp">{row.ppp} ppp</Term></span>
     </div>
   );
 }
@@ -1139,11 +1224,67 @@ function CopyReportButton({
   );
 }
 
-function SectionDivider({ label }: { label: string }) {
+/**
+ * Tap-to-explain for everything on the report that isn't a stat row: block
+ * headings (ⓘ), column headers and card labels (dotted underline). One
+ * explanation open per block, shown under the block's heading.
+ */
+type ExplainState = { active: string | null; set: (k: string | null) => void };
+const ExplainCtx = createContext<ExplainState | null>(null);
+
+function ExplainScope({ children }: { children: React.ReactNode }) {
+  const [active, set] = useState<string | null>(null);
+  return <ExplainCtx.Provider value={{ active, set }}>{children}</ExplainCtx.Provider>;
+}
+
+function ExplainPanel() {
+  const ctx = useContext(ExplainCtx) as ExplainState | null;
+  const e = ctx?.active ? explainerFor(ctx.active) : null;
+  if (!ctx || !e) return null;
   return (
-    <div style={{ borderTop: "1px solid var(--border)", marginTop: 12, paddingTop: 10, marginBottom: 8 }}>
-      <span style={{ fontSize: 13, color: "var(--muted)" }}>{label}</span>
+    <div style={{ padding: "8px 10px", margin: "0 0 10px", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, display: "flex", gap: 8, alignItems: "flex-start" }}>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontSize: 12, color: "var(--text)", lineHeight: 1.6 }}>{e.what}</div>
+        {e.how && <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 5, fontFamily: "monospace" }}>{e.how}</div>}
+      </div>
+      <button type="button" onClick={() => ctx.set(null)} aria-label="Close"
+        style={{ background: "none", border: 0, color: "var(--muted)", cursor: "pointer", fontSize: 14, padding: 0, fontFamily: "inherit" }}>✕</button>
     </div>
+  );
+}
+
+/** A label that explains itself when tapped. Plain text outside a block or with no explanation. */
+function Term({ k, children, style }: { k: string; children: React.ReactNode; style?: CSSProperties }) {
+  const ctx = useContext(ExplainCtx) as ExplainState | null;
+  if (!ctx || !explainerFor(k)) return <span style={style}>{children}</span>;
+  const on = ctx.active === k;
+  return (
+    <span role="button" tabIndex={0}
+      onClick={(e) => { e.stopPropagation(); ctx.set(on ? null : k); }}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ctx.set(on ? null : k); } }}
+      style={{ ...style, cursor: "pointer", textDecoration: "underline dotted", textUnderlineOffset: 3, color: on ? "var(--royal)" : style?.color }}>
+      {children}
+    </span>
+  );
+}
+
+function SectionDivider({ label, explain }: { label: string; explain?: string }) {
+  const ctx = useContext(ExplainCtx) as ExplainState | null;
+  const can = !!(ctx && explain && explainerFor(explain));
+  return (
+    <>
+      <div style={{ borderTop: "1px solid var(--border)", marginTop: 12, paddingTop: 10, marginBottom: 8 }}>
+        {can ? (
+          <button type="button" onClick={() => ctx!.set(ctx!.active === explain ? null : explain!)}
+            style={{ background: "none", border: 0, padding: 0, color: "var(--muted)", fontSize: 13, fontFamily: "inherit", cursor: "pointer", textAlign: "left" }}>
+            {label} <span style={{ fontSize: 11 }}>ⓘ</span>
+          </button>
+        ) : (
+          <span style={{ fontSize: 13, color: "var(--muted)" }}>{label}</span>
+        )}
+      </div>
+      <ExplainPanel />
+    </>
   );
 }
 
@@ -1268,13 +1409,14 @@ function StatChip({ row, flagThin = false, onExplainSample }: { row: StatRow; fl
  * Offense / Defense tabs: one team's numbers, each next to its goal. Tap a
  * name to see what it means; ⚠ marks a thin sample, same as the paired rows.
  */
-function SideStatRows({ rows, side, opponentName }: { rows: StatRow[]; side: Team; opponentName?: string }) {
+function SideStatRows({ rows, side, opponentName, goals }: { rows: StatRow[]; side: Team; opponentName?: string; goals: StatGoal[] }) {
   const [explain, setExplain] = useState<string | null>(null);
   const [sample, setSample] = useState<string | null>(null);
   if (!rows.length) return null;
   const goalText = (r: StatRow) => {
     if (r.goal == null) return "no goal set";
-    return `goal ${r.goal}`;
+    const dir = goalDirection(goals, r.key, side);
+    return dir === "lower_better" ? `goal under ${r.goal}` : dir === "higher_better" ? `goal ${r.goal}+` : `goal ${r.goal}`;
   };
   return (
     <div>
@@ -1321,9 +1463,9 @@ function SingleShotQuality({ q, status, goal, against }: {
   const tone = (r?: string) => (r === "success" ? "#2f9e63" : r === "warning" ? "#c48a1f" : r === "danger" ? "#8a2f2f" : "var(--muted)");
   return (
     <div>
-      <SectionDivider label={against ? "Shot quality we gave up" : "Shot quality"} />
+      <SectionDivider label={against ? "Shot quality we gave up" : "Shot quality"} explain="shot_quality" />
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto", alignItems: "center", gap: 10, padding: "4px 0 8px" }}>
-        <span style={{ fontSize: 13 }}>Quality shots <span style={{ fontSize: 11, color: "var(--muted)" }}>(Great + Good)</span></span>
+        <span style={{ fontSize: 13 }}><Term k="quality_shot_pct">Quality shots</Term> <span style={{ fontSize: 11, color: "var(--muted)" }}>(Great + Good)</span></span>
         <span style={{ fontSize: 11, color: "var(--muted)" }}>{goal != null ? (against ? `goal under ${goal}%` : `goal ${goal}%+`) : "no goal set"}</span>
         <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
           <span style={{ fontSize: 16, fontWeight: 700 }}>{q.qualityPct != null ? `${q.qualityPct}%` : "—"}</span>
@@ -1335,17 +1477,20 @@ function SingleShotQuality({ q, status, goal, against }: {
   );
 }
 
-function PlayCallTable({ rows }: { rows: ReturnType<typeof computePlayCallEffectiveness> }) {
+function PlayCallTable({ rows, title }: { rows: ReturnType<typeof computePlayCallEffectiveness>; title?: string }) {
   // Only plays that were actually run in these games (the lists are
   // filtered where they're built; this is the safety net).
   rows = rows.filter((r) => r.calls > 0);
   if (!rows.length) return null;
   return (
-    <div>
+    <div style={{ marginBottom: 8 }}>
+      {title && <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5, margin: "4px 0 2px" }}>{title}</div>}
       {rows.map((r) => (
-        <div key={r.playCallId} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "4px 0" }}>
+        <div key={r.playCallId} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, padding: "4px 0", flexWrap: "wrap" }}>
           <span>{r.name}</span>
-          <span style={{ color: "var(--muted)" }}>{r.calls} call{r.calls === 1 ? "" : "s"} · {r.conversionPct}% · {r.ppp} ppp</span>
+          <span style={{ color: "var(--muted)" }}>
+            <Term k="play_calls">{r.calls} call{r.calls === 1 ? "" : "s"}</Term> · <Term k="play_scored">{r.conversionPct}% scored</Term> · <Term k="play_ppp">{r.ppp} ppp</Term>
+          </span>
         </div>
       ))}
     </div>
@@ -1376,7 +1521,7 @@ function ShotQualityPair({ us, them, usStatus, oppStatus, usGoal, oppGoal, oppon
 
   return (
     <div>
-      <SectionDivider label="Shot quality" />
+      <SectionDivider label="Shot quality" explain="shot_quality" />
       <div
         onClick={() => setOpen((o) => !o)}
         className="gs-paired"
@@ -1445,10 +1590,10 @@ function ShotQualityBar({ breakdown }: { breakdown: { great: number; good: numbe
         <div style={{ width: `${breakdown.tough}%`, background: "#8a2f2f" }} />
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
-        <span>Great {breakdown.great}%</span>
-        <span>Good {breakdown.good}%</span>
-        <span>Live {breakdown.live}%</span>
-        <span>Tough {breakdown.tough}%</span>
+        <Term k="shot_grades">Great {breakdown.great}%</Term>
+        <Term k="shot_grades">Good {breakdown.good}%</Term>
+        <Term k="shot_grades">Live {breakdown.live}%</Term>
+        <Term k="shot_grades">Tough {breakdown.tough}%</Term>
       </div>
     </div>
   );

@@ -4,7 +4,9 @@
 //   All      -- everything, us and them side by side (the report as it was)
 //   Offense  -- our numbers against our goals, one part of the game per tab:
 //               All · Transition · Half court · Calls · Specials
-//   Defense  -- (next push) the same five tabs, about what they did against us
+//   Defense  -- their numbers against us, against the Opponent goals:
+//               All · Transition · Half court · Calls (our man / zone calls)
+//               · Specials (their BLOB / SLOB, our press)
 //
 // Every stat lives in exactly one tab. Transition and Half court look at
 // just those trips; a few numbers that need every trip (Transition % of
@@ -16,7 +18,7 @@
 import { useMemo, useState } from "react";
 import { ReportBody, type BoxScore, type ReportVariant } from "./GameReport";
 import type { Possession, PlayCall, StatGoal, StatDef, Team } from "../../lib/gameStats";
-import { REPORT_TABS, contextGoals, type ReportSide, type ReportTabKey, type ReportView } from "../../lib/reportTabs";
+import { REPORT_TABS, TAB_ONLY_STATS, contextGoals, type ReportSide, type ReportTabKey, type ReportView } from "../../lib/reportTabs";
 
 interface Props {
   possessions: Possession[];
@@ -39,7 +41,7 @@ interface Props {
 const SIDES: { key: ReportSide; label: string }[] = [
   { key: "all", label: "All" },
   { key: "offense", label: "Offense" },
-  // Defense joins in the next push.
+  { key: "defense", label: "Defense" },
 ];
 const TABS: { key: ReportTabKey; label: string }[] = [
   { key: "all", label: "All" },
@@ -65,7 +67,7 @@ export default function ReportTabs(props: Props) {
   });
 
   const team: Team = view.side === "defense" ? "opponent" : "us";
-  const byKey = useMemo(() => new Map(statOrder.map((s) => [s.key, s])), [statOrder]);
+  const byKey = useMemo(() => new Map([...statOrder, ...TAB_ONLY_STATS].map((s) => [s.key, s])), [statOrder]);
   const gameCount = new Set(possessions.map((p) => p.game_id)).size;
 
   const section = (key: Exclude<ReportTabKey, "all">, bare: boolean) => {

@@ -423,7 +423,9 @@ export async function upsertStatGoal(
 // report (full game, season, custom report) -- not on a quarter/half
 // in-game report. A stat's `kind` decides how ReportBody renders that row;
 // `kind: "number"` rows are the only ones with goal-based coloring.
-export type StatKind = "number" | "shot_quality" | "set_plays" | "oob" | "streaks" | "defense_schemes" | "press_break" | "half_court_structure" | "paint_impact" | "quality_conversion" | "turnover_breakdown" | "period_splits" | "prev_possession";
+export type StatKind = "number" | "shot_quality" | "set_plays" | "oob" | "streaks" | "defense_schemes" | "press_break" | "half_court_structure" | "paint_impact" | "quality_conversion" | "turnover_breakdown" | "period_splits" | "prev_possession"
+  // Defense tab blocks (report tabs only, never in the report order list).
+  | "def_calls" | "def_oob" | "def_press";
 
 export interface StatDef {
   key: string;
@@ -1388,6 +1390,15 @@ function goalFor(goals: StatGoal[], key: string, team: Team) {
  * Prefers a team-specific goal; falls back to inverting the "us" goal for
  * the opponent side, same as everywhere else.
  */
+/** Which way a goal points for this team (an Opponent goal left blank inverts ours). */
+export function goalDirection(goals: StatGoal[], key: string, team: Team): "higher_better" | "lower_better" | null {
+  const own = goalFor(goals, key, "us");
+  const teamGoal = team === "us" ? own : goalFor(goals, key, "opponent");
+  if (teamGoal) return teamGoal.direction;
+  if (team === "opponent" && own) return own.direction === "higher_better" ? "lower_better" : "higher_better";
+  return null;
+}
+
 export function scoreAgainstGoal(goals: StatGoal[], key: string, team: Team, value: number): { goal: number | null; role: "success" | "warning" | "danger" | null } {
   const ownGoal = goalFor(goals, key, "us");
   const teamGoal = team === "us" ? ownGoal : goalFor(goals, key, "opponent");
@@ -1757,8 +1768,8 @@ export function computeDefenseCallEffectiveness(possessions: Possession[], playC
  * afterwards), or turned it over right off the action. Putbacks after an
  * inbounds miss aren't inbounds plays, so they're left out here.
  */
-export function computeOobEffectiveness(possessions: Possession[], type: "blob" | "slob") {
-  const looks = countedLooks(possessions, "us").filter((r) => r.look.type === type && !r.look.putback);
+export function computeOobEffectiveness(possessions: Possession[], type: "blob" | "slob", team: Team = "us") {
+  const looks = countedLooks(possessions, team).filter((r) => r.look.type === type && !r.look.putback);
   const directShots = looks.filter((r) => r.look.oob_result === "direct_shot");
   const scored = directShots.filter((r) => r.look.points > 0).length;
   const flowedLooks = looks.filter((r) => r.look.end === "flowed");
