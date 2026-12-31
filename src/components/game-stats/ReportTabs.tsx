@@ -13,10 +13,12 @@
 // looks, pts/look by look type, points off live turnovers, "after their
 // possession") are still worked out from all of them. Each tab can carry
 // its own goals ("transition:efg_pct" in stat_goals); stats with no goal of
-// their own show plain. Print prints the tab you're on.
+// their own show plain. Practice focus is a tab of its own (PracticeFocusTab).
+// Print prints the tab you're on.
 
 import { useMemo, useState } from "react";
 import { ReportBody, type BoxScore, type ReportVariant } from "./GameReport";
+import PracticeFocusTab from "./PracticeFocusTab";
 import type { Possession, PlayCall, StatGoal, StatDef, Team } from "../../lib/gameStats";
 import { REPORT_TABS, TAB_ONLY_STATS, contextGoals, type ReportSide, type ReportTabKey, type ReportView } from "../../lib/reportTabs";
 
@@ -42,6 +44,7 @@ const SIDES: { key: ReportSide; label: string }[] = [
   { key: "all", label: "All" },
   { key: "offense", label: "Offense" },
   { key: "defense", label: "Defense" },
+  { key: "focus", label: "Practice focus" },
 ];
 const TABS: { key: ReportTabKey; label: string }[] = [
   { key: "all", label: "All" },
@@ -93,7 +96,7 @@ export default function ReportTabs(props: Props) {
         perGame={perGame}
         onPerGame={setPerGame}
         bare={bare}
-        focus={key === "transition" || key === "half_court"}
+        focus={false}
         heading={bare ? t.label : undefined}
       />
     );
@@ -106,7 +109,7 @@ export default function ReportTabs(props: Props) {
           <button key={x.key} type="button" onClick={() => setView({ side: x.key, tab: view.tab })} style={pill(view.side === x.key, true)}>{x.label}</button>
         ))}
       </div>
-      {view.side !== "all" && (
+      {(view.side === "offense" || view.side === "defense") && (
         <div className="gs-no-print" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
           {TABS.map((x) => (
             <button key={x.key} type="button" onClick={() => setView({ side: view.side, tab: x.key })} style={pill(view.tab === x.key)}>{x.label}</button>
@@ -114,8 +117,10 @@ export default function ReportTabs(props: Props) {
         </div>
       )}
 
-      {view.side === "all" ? (
-        <ReportBody possessions={possessions} playCalls={playCalls} goals={goals} statOrder={statOrder} variant={variant}
+      {view.side === "focus" ? (
+        <PracticeFocusTab possessions={possessions} playCalls={playCalls} goals={goals} canManage={canManage} title={title} />
+      ) : view.side === "all" ? (
+        <ReportBody possessions={possessions} playCalls={playCalls} goals={goals} statOrder={statOrder} variant={variant} focus={false}
           title={title} opponentName={opponentName} isPractice={isPractice} canManage={canManage} boxScore={boxScore}
           perGame={perGame} onPerGame={setPerGame} />
       ) : view.tab === "all" ? (

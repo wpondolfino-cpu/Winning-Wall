@@ -4,7 +4,7 @@
 
 import type { StatGoal, StatDef } from "./gameStats";
 
-export type ReportSide = "all" | "offense" | "defense";
+export type ReportSide = "all" | "offense" | "defense" | "focus";
 export type ReportTabKey = "all" | "transition" | "half_court" | "calls" | "specials";
 export interface ReportView { side: ReportSide; tab: ReportTabKey }
 
@@ -78,6 +78,12 @@ export function contextGoals(goals: StatGoal[], tab: ReportTabKey): StatGoal[] {
     ...goals.filter((g) => ALREADY_CONTEXTUAL.has(g.stat_key)),
     ...goals.filter((g) => g.stat_key.startsWith(prefix)).map((g) => ({ ...g, stat_key: g.stat_key.slice(prefix.length) })),
   ];
+}
+
+/** Only a part's own goals ("transition:efg_pct" -> efg_pct), for the Practice focus tab. */
+export function partGoals(goals: StatGoal[], tab: "transition" | "half_court"): StatGoal[] {
+  const prefix = `${tab}:`;
+  return goals.filter((g) => g.stat_key.startsWith(prefix)).map((g) => ({ ...g, stat_key: g.stat_key.slice(prefix.length) }));
 }
 
 /** The goals you can set per tab (Goals tab, "Goals by part of the game"). */

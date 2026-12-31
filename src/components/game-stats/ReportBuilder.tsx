@@ -134,7 +134,7 @@ export default function ReportBuilder({ season, userId, initial, onSaved }: Prop
 
   async function confirmSave() {
     const isWholeSeason = selectedIds.length === pool.length;
-    const viewLabel = view.side === "all" ? "All" : `${view.side === "offense" ? "Offense" : "Defense"}${view.tab === "all" ? "" : ` · ${({ transition: "Transition", half_court: "Half court", calls: "Calls", specials: "Specials" } as const)[view.tab]}`}`;
+    const viewLabel = view.side === "all" ? "All" : view.side === "focus" ? "Practice focus" : `${view.side === "offense" ? "Offense" : "Defense"}${view.tab === "all" ? "" : ` · ${({ transition: "Transition", half_court: "Half court", calls: "Calls", specials: "Specials" } as const)[view.tab]}`}`;
     const label = savingLabel?.trim() || `${gameLabel} · ${viewLabel}`;
     const { error } = await saveReport({
       label,

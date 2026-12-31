@@ -565,7 +565,7 @@ export const STAT_EXPLAINERS: Record<string, { what: string; how: string }> = {
   ppp: { what: "Points per possession overall. Every other PPP row on this report is a slice of this one.", how: "points / possessions" },
   second_chance_ppp: { what: "Points per offensive rebound. Says whether the boards you win actually turn into points, which the raw second-chance points total can't.", how: "points scored after an OREB / offensive rebounds" },
   possessions: { what: "Trips counted. Technical and flagrant free throws are left out, since those aren't possessions. End-of-game free throw trips (the other team fouling on purpose late) are counted, so a fouling stretch doesn't leave them with more trips than us. When there are any, the line under the number says how many: \"incl. 3 EOG FT trips\" means 3 of the possessions were end-of-game free throw trips.", how: "count" },
-  paint_impact: { what: "Whether getting a paint touch, swinging it to both sides, doing both, or doing neither leads to better shots. Every half-court look lands in exactly one of the four groups, so they can be compared head to head. Rebounded misses count as attempts. Transition, putbacks and inbounds plays are left out, since the question isn't asked on them. A group with fewer than 15 shots gets an amber warning mark -- too few to lean on yet.", how: "per group: FG%, 2PT%, 3PT%, eFG% = (FGM + 0.5 x 3PM) / FGA, points per shot = FG points / FGA, points per look = all points / looks, TO% = turnovers / looks, shot quality mix of the graded shots" },
+  paint_impact: { what: "Whether getting a paint touch, swinging it to both sides, doing both, or doing neither leads to better shots. Every half-court look lands in exactly one of the four groups, so they can be compared head to head. Rebounded misses count as attempts. Transition, putbacks and inbounds plays are left out, since the question isn't asked on them. The bars and the highlighted best group use points per look, since it counts turnovers and free throws. A group with fewer than 15 looks gets an amber warning mark -- too few to lean on yet.", how: "per group: FG%, 2PT%, 3PT%, eFG% = (FGM + 0.5 x 3PM) / FGA, points per shot = FG points / FGA, points per look = all points / looks, TO% = turnovers / looks, shot quality mix of the graded shots" },
   quality_conversion: { what: "How each grade of shot actually converted, including misses that were rebounded. Two readings: whether the team finishes the shots it generates, and whether the grading itself is calibrated -- if great shots come back below your good shots, the grading is drifting.", how: "eFG% within each shot quality grade" },
   turnover_breakdown: { what: "Turnovers split by type. Live-ball giveaways are the expensive ones because they run the other way; dead balls and charges don't.", how: "count by turnover type" },
   period_splits: { what: "PPP for and against, and possessions, by period. Where a game was actually won or lost, and the number behind a habit like slow third quarters.", how: "points / possessions, per period" },
@@ -2016,7 +2016,8 @@ export function computePaintBallMovement(possessions: Possession[], team: Team) 
       tovPct: pct(turnovers, rows.length),
       quality: { great: q("great"), good: q("good"), live: q("live"), tough: q("tough") },
       qualityGraded: graded.length,
-      thin: fga < PAINT_THIN_SHOTS,
+      // Judged on looks now that the chart leads with points per look.
+      thin: rows.length < PAINT_THIN_SHOTS,
     };
   };
 
@@ -2030,9 +2031,10 @@ export function computePaintBallMovement(possessions: Possession[], team: Team) 
   ];
   const all = build("all", "All half-court", looks);
 
-  // The group with the best points per shot, among groups with enough shots.
+  // The group with the best points per look (turnovers and free throws
+  // count), among groups with enough looks.
   const trusted = groups.filter((g) => !g.thin);
-  const best = trusted.length ? trusted.reduce((a, b) => (b.pps > a.pps ? b : a)).key : null;
+  const best = trusted.length ? trusted.reduce((a, b) => (b.ppl > a.ppl ? b : a)).key : null;
 
   return { total, groups, all, best };
 }

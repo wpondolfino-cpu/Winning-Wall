@@ -20,6 +20,10 @@ export interface SuggestionItem {
   streak: number;
   /** The stat is a percentage: show "44%" against "goal 70%". */
   percent?: boolean;
+  /** Which part of the game it was judged on (Practice focus tab): "Season", "Transition", "Half court". */
+  scope?: string;
+  /** A lower-is-better stat held to zero: reads "held to 0" (its ratio is capped, not infinite). */
+  heldToZero?: boolean;
 }
 
 export interface PracticeSuggestions {
@@ -50,7 +54,10 @@ function buildCandidates(rows: StatRow[], goals: StatGoal[], team: "us" | "oppon
       // An Opponent goal left blank runs the other way from ours, same as
       // the report's coloring (scoreAgainstGoal).
       const direction = goalDirection(goals, r.key, team) ?? "higher_better";
-      const ratio = direction === "higher_better" ? r.value / (r.goal as number) : (r.goal as number) / r.value;
+      // Lower-is-better held to 0 would divide by zero ("Infinity% over"):
+      // it's capped, and shown as "held to 0".
+      const heldToZero = direction === "lower_better" && r.value === 0;
+      const ratio = direction === "higher_better" ? r.value / (r.goal as number) : heldToZero ? 3 : (r.goal as number) / r.value;
       const sample = sampleFromRaw(r.raw);
       const minSample = g?.min_sample_size ?? null;
       const eligible = !(minSample != null && sample != null && sample < minSample);
@@ -59,7 +66,7 @@ function buildCandidates(rows: StatRow[], goals: StatGoal[], team: "us" | "oppon
         value: r.value, goal: r.goal as number, ratio, raw: r.raw,
         // A rate with a made/attempted line under it is a percentage.
         percent: !!r.raw && /\d+\s*\/\s*\d+/.test(r.raw) && !r.display,
-        note: g?.note ?? null, streak: 0, eligible,
+        note: g?.note ?? null, streak: 0, eligible, heldToZero,
       };
     });
 }
@@ -84,7 +91,7 @@ function pickTopTwoEachSide(items: Candidate[], direction: "worst" | "best"): Su
  * where it hit the goal ends the run; a game with too little of it to judge
  * (under the goal's minimum sample) is skipped rather than counted.
  */
-async function gamesInARow(flagged: SuggestionItem[], possessions: Possession[], goals: StatGoal[]): Promise<Map<string, number>> {
+async function gamesInARow(flagged: SuggestionItem[], possessions: Possession[], goals: StatGoal[], trip?: string): Promise<Map<string, number>> {
   const inReport = [...new Set(possessions.map(p => p.game_id))];
   const { data: reportGames } = await supabase.from("games").select("id, game_date, game_type").in("id", inReport);
   const rg = (reportGames ?? []) as { id: string; game_date: string; game_type: string }[];
@@ -98,7 +105,8 @@ async function gamesInARow(flagged: SuggestionItem[], possessions: Possession[],
   if (!games.length) return new Map();
   const { data: poss } = await supabase.from("possessions").select("*").in("game_id", games.map(g => g.id));
   const byGame = new Map<string, Possession[]>();
-  ((poss ?? []) as Possession[]).forEach(p => { const l = byGame.get(p.game_id); l ? l.push(p) : byGame.set(p.game_id, [p]); });
+  // A transition goal is judged on each game's transition trips only, etc.
+  ((poss ?? []) as Possession[]).filter(p => !trip || p.possession_type === trip).forEach(p => { const l = byGame.get(p.game_id); l ? l.push(p) : byGame.set(p.game_id, [p]); });
 
   const counts = new Map<string, number>();
   const running = new Set(flagged.map(f => `${f.team}:${f.stat_key}`));
@@ -137,5 +145,50 @@ export async function computePracticeSuggestions(usStats: StatRow[], oppStats: S
     } catch { /* no streak shown */ }
   }
 
+  return { weaknesses, strengths };
+}
+
+/**
+ * Practice focus tab: one list per side, each stat judged on the part of
+ * the game it belongs to. The season pool reads every trip against the
+ * season goals; a Transition / Half court pool reads only those trips,
+ * only the stats that tab shows, and only that part's own goals -- so a
+ * half-court page can't flag "Transition % 0%". Up to 2 work-ons and 2
+ * doing-wells per side; a number from too few to lean on is left out.
+ */
+export interface FocusPool {
+  scope: string;
+  us: StatRow[];
+  opponent: StatRow[];
+  goals: StatGoal[];
+  /** Only these stat keys (null = all). */
+  keys: string[] | null;
+  /** possession_type for the games-in-a-row check. */
+  trip?: string;
+}
+
+export async function computeFocus(pools: FocusPool[], possessions: Possession[]): Promise<PracticeSuggestions> {
+  const tagged: { c: Candidate; pool: FocusPool }[] = [];
+  for (const pool of pools) {
+    const keep = (r: StatRow) => (!pool.keys || pool.keys.includes(r.key)) && !(r.sampleN != null && r.sampleMin != null && r.sampleN < r.sampleMin);
+    for (const team of ["us", "opponent"] as const) {
+      buildCandidates(pool[team].filter(keep), pool.goals, team)
+        .filter(c => c.eligible && Number.isFinite(c.ratio))
+        .forEach(c => tagged.push({ c: { ...c, scope: pool.scope }, pool }));
+    }
+  }
+  const weaknesses = pickTopTwoEachSide(tagged.map(t => t.c).filter(c => c.ratio < 1), "worst");
+  const strengths = pickTopTwoEachSide(tagged.map(t => t.c).filter(c => c.ratio > 1), "best");
+
+  if (weaknesses.length && possessions.length) {
+    for (const pool of pools) {
+      const mine = weaknesses.filter(w => w.scope === pool.scope);
+      if (!mine.length) continue;
+      try {
+        const streaks = await gamesInARow(mine, possessions, pool.goals, pool.trip);
+        mine.forEach(w => { w.streak = streaks.get(`${w.team}:${w.stat_key}`) ?? 1; });
+      } catch { /* no streak shown */ }
+    }
+  }
   return { weaknesses, strengths };
 }

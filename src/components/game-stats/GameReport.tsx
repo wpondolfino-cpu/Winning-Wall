@@ -976,13 +976,13 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
   const side = only ?? sidePick;
   const ctx = useContext(ExplainCtx) as ExplainState | null;
   const r = side === "us" ? us : them;
-  const maxPps = Math.max(1.5, ...r.groups.map((g) => g.pps));
+  const maxPpl = Math.max(1.5, ...r.groups.map((g) => g.ppl));
   const vsAll = (g: PaintGroup) => {
     if (g.thin || r.all.thin) return null;
-    const d = Math.round((g.efg - r.all.efg) * 10) / 10;
+    const d = Math.round((g.ppl - r.all.ppl) * 100) / 100;
     // For "them" a higher eFG is worse for us, so the colour flips.
     const good = side === "us" ? d >= 0 : d <= 0;
-    return <span style={{ fontSize: 11, color: good ? "#6fd3a0" : "#e07b6e" }}>{d >= 0 ? "+" : "−"}{Math.abs(d)} vs all</span>;
+    return <span style={{ fontSize: 11, color: good ? "#6fd3a0" : "#e07b6e" }}>{d >= 0 ? "+" : "−"}{Math.abs(d).toFixed(2)} vs all</span>;
   };
   // Same convention as the rest of the built reports: an amber ⚠ on a
   // number from too few to lean on (explained once at the top, tap it for
@@ -996,7 +996,7 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
   ) : null;
   const sampleNote = (g: PaintGroup) => sampleOpen === g.key ? (
     <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--amber-text)", padding: "4px 0" }}>
-      From <b>{g.fga}</b> shot{g.fga === 1 ? "" : "s"}. Reads reliably from about <b>{PAINT_THIN_SHOTS}</b>{g.fga >= PAINT_THIN_SHOTS * 0.6 ? " — close; another game or two should do it." : " — run it over more games."}
+      From <b>{g.looks}</b> look{g.looks === 1 ? "" : "s"}. Reads reliably from about <b>{PAINT_THIN_SHOTS}</b>{g.looks >= PAINT_THIN_SHOTS * 0.6 ? " — close; another game or two should do it." : " — run it over more games."}
     </div>
   ) : null;
   const tab = (key: "us" | "them", label: string) => (
@@ -1032,26 +1032,26 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
         <>
           {anyThin && (
             <div style={{ fontSize: 11, color: "var(--amber-text)", marginBottom: 8, lineHeight: 1.5 }}>
-              ⚠ marks a group with too few shots to lean on. Tap it to see how many, and how close it is to reading reliably.
+              ⚠ marks a group with too few looks to lean on. Tap it to see how many, and how close it is to reading reliably.
             </div>
           )}
           {/* Points per shot, all four groups at a glance */}
           <div className="stat-card" style={{ display: "grid", gridTemplateColumns: "130px minmax(0, 1fr) 40px", gap: "6px 8px", alignItems: "center", fontSize: 12, marginBottom: 10 }}>
-            <span style={{ gridColumn: "1 / -1", color: "var(--muted)" }}><Term k="pts_shot">Points per shot</Term></span>
+            <span style={{ gridColumn: "1 / -1", color: "var(--muted)" }}><Term k="pts_look">Points per look</Term></span>
             {r.groups.map((g) => (
               <Fragment key={g.key}>
                 <span style={{ opacity: fade(g) }}>{g.label}{warn(g)}</span>
                 <div style={{ height: 14, background: "var(--surface)", borderRadius: 4, opacity: fade(g) }}>
-                  <div style={{ width: `${Math.min(100, (g.pps / maxPps) * 100)}%`, height: 14, borderRadius: 4, background: r.best === g.key ? "var(--gold)" : "var(--royal-light)" }} />
+                  <div style={{ width: `${Math.min(100, (g.ppl / maxPpl) * 100)}%`, height: 14, borderRadius: 4, background: r.best === g.key ? "var(--gold)" : "var(--royal-light)" }} />
                 </div>
-                <span style={{ textAlign: "right", fontWeight: 600, opacity: fade(g) }}>{g.pps.toFixed(2)}</span>
+                <span style={{ textAlign: "right", fontWeight: 600, opacity: fade(g) }}>{g.ppl.toFixed(2)}</span>
               </Fragment>
             ))}
             <span style={{ color: "var(--muted)" }}>All half-court</span>
             <div style={{ height: 14, background: "var(--surface)", borderRadius: 4 }}>
-              <div style={{ width: `${Math.min(100, (r.all.pps / maxPps) * 100)}%`, height: 14, borderRadius: 4, border: "1px dashed var(--muted)", boxSizing: "border-box" }} />
+              <div style={{ width: `${Math.min(100, (r.all.ppl / maxPpl) * 100)}%`, height: 14, borderRadius: 4, border: "1px dashed var(--muted)", boxSizing: "border-box" }} />
             </div>
-            <span style={{ textAlign: "right", color: "var(--muted)" }}>{r.all.pps.toFixed(2)}</span>
+            <span style={{ textAlign: "right", color: "var(--muted)" }}>{r.all.ppl.toFixed(2)}</span>
           </div>
 
           {/* Wide screens: one table */}
@@ -1070,9 +1070,9 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
                   <span style={st}>{g.fgPct}{sub(g.fgm, g.fga)}</span>
                   <span style={st}>{g.fg2Pct}{sub(g.fg2m, g.fg2a)}</span>
                   <span style={st}>{g.fg3Pct}{sub(g.fg3m, g.fg3a)}</span>
-                  <span style={{ ...st, fontWeight: 600 }}>{g.efg}</span>
-                  <span style={{ ...st, fontWeight: 600 }}>{g.pps.toFixed(2)}</span>
-                  <span style={st}>{g.ppl.toFixed(2)}</span>
+                  <span style={st}>{g.efg}</span>
+                  <span style={st}>{g.pps.toFixed(2)}</span>
+                  <span style={{ ...st, fontWeight: 600 }}>{g.ppl.toFixed(2)}</span>
                   <span style={st}>{g.tovPct}</span>
                   <span style={{ ...st, display: "flex", alignItems: "center" }}><span style={{ flex: 1 }}><QualityMix g={g} /></span></span>
                 </Fragment>
@@ -1092,9 +1092,9 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
                 </div>
                 {sampleNote(g)}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="efg_pct">eFG%</Term></span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.efg}</span>{vsAll(g)}</div>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="pts_shot">Pts / shot</Term></span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.pps.toFixed(2)}</span></div>
-                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="pts_look">Pts / look</Term></span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.ppl.toFixed(2)}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="pts_look">Pts / look</Term></span><span style={{ fontSize: 20, fontWeight: 600 }}>{g.ppl.toFixed(2)}</span>{vsAll(g)}</div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="pts_shot">Pts / shot</Term></span><span style={{ fontSize: 20 }}>{g.pps.toFixed(2)}</span></div>
+                  <div style={{ display: "flex", flexDirection: "column" }}><span style={{ fontSize: 11, color: "var(--muted)" }}><Term k="efg_pct">eFG%</Term></span><span style={{ fontSize: 20 }}>{g.efg}</span></div>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6, fontSize: 12 }}>
                   <div style={{ display: "flex", flexDirection: "column" }}><span style={{ color: "var(--muted)" }}><Term k="fg_pct">FG%</Term></span><span>{g.fgPct}{sub(g.fgm, g.fga)}</span></div>
@@ -1112,7 +1112,7 @@ function PaintBallMovementBlock({ us, them, opponentName, only }: { us: PaintRes
             ))}
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "10px 14px", border: "1px dashed var(--border)", borderRadius: 12, fontSize: 13 }}>
               <span style={{ fontWeight: 600 }}>All half-court</span>
-              <span style={{ color: "var(--muted)" }}>eFG {r.all.efg} · {r.all.pps.toFixed(2)} pts/shot · FG {r.all.fgm}/{r.all.fga} · TO {r.all.tovPct}%</span>
+              <span style={{ color: "var(--muted)" }}>{r.all.ppl.toFixed(2)} pts/look · eFG {r.all.efg} · {r.all.pps.toFixed(2)} pts/shot · FG {r.all.fgm}/{r.all.fga} · TO {r.all.tovPct}%</span>
             </div>
           </div>
         </>
