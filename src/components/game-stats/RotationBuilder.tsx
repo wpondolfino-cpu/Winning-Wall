@@ -332,7 +332,8 @@ function FivePicker({ players, selected, onToggle, onCommit, onCancel, name }: {
       </div>
 
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <button onClick={onCommit} disabled={selected.length !== 5} className="btn-primary" style={{ ...btn, width: "auto", opacity: selected.length === 5 ? 1 : 0.45 }}>
+        <button onClick={onCommit} disabled={selected.length !== 5} className="btn-primary"
+          style={{ ...btn, width: "auto", background: "var(--royal, #2550D4)", border: "1px solid var(--royal, #2550D4)", color: "#fff", fontWeight: 700, opacity: selected.length === 5 ? 1 : 0.45 }}>
           Confirm
         </button>
         <button onClick={onCancel} style={btn}>Cancel</button>
@@ -350,7 +351,9 @@ function chip(kind: "on" | "bench" | "callup"): React.CSSProperties {
     fontSize: 13, padding: "5px 9px", borderRadius: 6, cursor: "pointer",
     userSelect: "none", border: "1px solid transparent",
   };
-  if (kind === "on") return { ...base, background: "#16305c", color: "var(--tx-cfe0ff)" };
+  // Solid royal with white text: readable in light and dark (the old navy
+  // fill kept dark-mode text colors, so in light mode it was blue on navy).
+  if (kind === "on") return { ...base, background: "var(--royal, #2550D4)", color: "#fff", fontWeight: 600 };
   if (kind === "callup") return { ...base, background: "var(--surface)", borderColor: "#7a5a20", color: "var(--tx-e0b464)" };
   return { ...base, background: "var(--surface)", borderColor: "var(--border)", color: "var(--muted)" };
 }
