@@ -71,14 +71,14 @@ function buildCandidates(rows: StatRow[], goals: StatGoal[], team: "us" | "oppon
     });
 }
 
-function pickTopTwoEachSide(items: Candidate[], direction: "worst" | "best"): SuggestionItem[] {
+function pickTopTwoEachSide(items: Candidate[], direction: "worst" | "best", n = 2): SuggestionItem[] {
   const offense = items.filter(i => i.side === "offense").sort((a, b) => direction === "worst" ? a.ratio - b.ratio : b.ratio - a.ratio);
   const defense = items.filter(i => i.side === "defense").sort((a, b) => direction === "worst" ? a.ratio - b.ratio : b.ratio - a.ratio);
 
   function withTies(sorted: Candidate[]): Candidate[] {
-    if (sorted.length <= 2) return sorted;
-    const cutoff = sorted[1].ratio;
-    return sorted.filter((c, i) => i < 2 || c.ratio === cutoff);
+    if (sorted.length <= n) return sorted;
+    const cutoff = sorted[n - 1].ratio;
+    return sorted.filter((c, i) => i < n || c.ratio === cutoff);
   }
 
   return [...withTies(offense), ...withTies(defense)];
@@ -153,9 +153,12 @@ export async function computePracticeSuggestions(usStats: StatRow[], oppStats: S
  * the game it belongs to. The season pool reads every trip against the
  * season goals; a Transition / Half court pool reads only those trips,
  * only the stats that tab shows, and only that part's own goals -- so a
- * half-court page can't flag "Transition % 0%". Up to 2 work-ons and 2
+ * half-court page can't flag "Transition % 0%". Up to 3 work-ons and 3
  * doing-wells per side; a number from too few to lean on is left out.
  */
+/** Practice focus tab: how many work-ons and doing-wells per list. */
+export const FOCUS_PER_LIST = 3;
+
 export interface FocusPool {
   scope: string;
   us: StatRow[];
@@ -177,8 +180,8 @@ export async function computeFocus(pools: FocusPool[], possessions: Possession[]
         .forEach(c => tagged.push({ c: { ...c, scope: pool.scope }, pool }));
     }
   }
-  const weaknesses = pickTopTwoEachSide(tagged.map(t => t.c).filter(c => c.ratio < 1), "worst");
-  const strengths = pickTopTwoEachSide(tagged.map(t => t.c).filter(c => c.ratio > 1), "best");
+  const weaknesses = pickTopTwoEachSide(tagged.map(t => t.c).filter(c => c.ratio < 1), "worst", FOCUS_PER_LIST);
+  const strengths = pickTopTwoEachSide(tagged.map(t => t.c).filter(c => c.ratio > 1), "best", FOCUS_PER_LIST);
 
   if (weaknesses.length && possessions.length) {
     for (const pool of pools) {

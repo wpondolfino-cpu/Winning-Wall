@@ -1,10 +1,10 @@
 // src/components/game-stats/PracticeFocusTab.tsx
 // The report's Practice focus tab. Per side (offense, defense):
-//   - up to 2 stats to work on and 2 doing well, each judged on its own
+//   - up to 3 stats to work on and 3 doing well, each judged on its own
 //     part of the game (season numbers on every trip against season goals;
 //     transition / half-court numbers on those trips against that part's
 //     goals) -- see computeFocus.
-//   - up to 2 calls to work on and 2 doing well: each call against the
+//   - up to 3 calls to work on and 3 doing well: each call against the
 //     average of its own kind (half-court calls, inbounds plays, our
 //     half-court defenses, our presses), once it's been run CALL_MIN_RUNS
 //     times.
@@ -18,7 +18,7 @@ import {
   type PlayCall,
   type StatGoal,
 } from "../../lib/gameStats";
-import { computeFocus, type PracticeSuggestions, type FocusPool } from "../../lib/practiceSuggestions";
+import { computeFocus, FOCUS_PER_LIST, type PracticeSuggestions, type FocusPool } from "../../lib/practiceSuggestions";
 import { REPORT_TABS, partGoals } from "../../lib/reportTabs";
 import { SuggestionCard } from "./PracticeSuggestionsPanel";
 
@@ -55,8 +55,8 @@ function groupCalls(rows: { id: string; name: string; kind: string; ppp: number;
 
 function pick(items: CallItem[]) {
   return {
-    work: items.filter((c) => c.edge < 0).sort((a, b) => a.edge - b.edge).slice(0, 2),
-    well: items.filter((c) => c.edge > 0).sort((a, b) => b.edge - a.edge).slice(0, 2),
+    work: items.filter((c) => c.edge < 0).sort((a, b) => a.edge - b.edge).slice(0, FOCUS_PER_LIST),
+    well: items.filter((c) => c.edge > 0).sort((a, b) => b.edge - a.edge).slice(0, FOCUS_PER_LIST),
   };
 }
 
@@ -84,7 +84,6 @@ function CallCard({ c }: { c: CallItem }) {
     <div style={{ background: "var(--surface2)", borderRadius: 10, padding: "10px 12px", marginBottom: 8 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{c.name} <span style={{ fontSize: 11, fontWeight: 400, color: "var(--muted)" }}>{c.kind}</span></span>
-        <span style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase" }}>Calls</span>
       </div>
       <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
         {c.value.toFixed(2)} {c.defense ? "ppp allowed" : "pts/look"} on {c.runs} {c.defense ? "looks" : "runs"} · {c.avgLabel} {c.avg.toFixed(2)}
@@ -134,24 +133,38 @@ export default function PracticeFocusTab({ possessions, playCalls, goals, canMan
   const side = (team: "us" | "opponent", label: string, c: ReturnType<typeof pick>) => {
     const work = stats?.weaknesses.filter((w) => w.team === team) ?? [];
     const well = stats?.strengths.filter((w) => w.team === team) ?? [];
-    const none = !work.length && !well.length && !c.work.length && !c.well.length;
+    const sub = (text: string) => <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)", margin: "4px 0 8px" }}>{text}</div>;
+    const lists = (workEls: React.ReactNode[], wellEls: React.ReactNode[], empty: string) => (
+      <div style={{ marginBottom: 16 }}>
+        {!workEls.length && !wellEls.length && <div style={{ fontSize: 13, color: "var(--muted)" }}>{empty}</div>}
+        {workEls.length > 0 && (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 11, color: "var(--tx-ff9b9b)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Work on</div>
+            {workEls}
+          </div>
+        )}
+        {wellEls.length > 0 && (
+          <div>
+            <div style={{ fontSize: 11, color: "var(--tx-a3d060)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Doing well</div>
+            {wellEls}
+          </div>
+        )}
+      </div>
+    );
     return (
       <div style={{ marginBottom: 18 }}>
         <div style={{ fontSize: 15, fontWeight: 700, margin: "6px 0 10px", paddingBottom: 4, borderBottom: "2px solid var(--royal)" }}>{label}</div>
-        {none && <div style={{ fontSize: 13, color: "var(--muted)" }}>Nothing to flag yet — set goals in the Goals tab, or add games.</div>}
-        {(work.length > 0 || c.work.length > 0) && (
-          <div style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 11, color: "var(--tx-ff9b9b)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Work on</div>
-            {work.map((w) => <SuggestionCard key={`${w.scope}:${w.stat_key}`} item={w} showNote={!!canManage} />)}
-            {c.work.map((x) => <CallCard key={x.id} c={x} />)}
-          </div>
+        {sub("Stats")}
+        {lists(
+          work.map((w) => <SuggestionCard key={`${w.scope}:${w.stat_key}`} item={w} showNote={!!canManage} />),
+          well.map((w) => <SuggestionCard key={`${w.scope}:${w.stat_key}`} item={w} showNote={false} />),
+          "Nothing to flag yet — set goals in the Goals tab, or add games.",
         )}
-        {(well.length > 0 || c.well.length > 0) && (
-          <div>
-            <div style={{ fontSize: 11, color: "var(--tx-a3d060)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>Doing well</div>
-            {well.map((w) => <SuggestionCard key={`${w.scope}:${w.stat_key}`} item={w} showNote={false} />)}
-            {c.well.map((x) => <CallCard key={x.id} c={x} />)}
-          </div>
+        {sub("Calls")}
+        {lists(
+          c.work.map((x) => <CallCard key={x.id} c={x} />),
+          c.well.map((x) => <CallCard key={x.id} c={x} />),
+          `No calls run ${CALL_MIN_RUNS}+ times yet to compare.`,
         )}
       </div>
     );
