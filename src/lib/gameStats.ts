@@ -467,7 +467,7 @@ export const STAT_SECTIONS: { key: StatSection; label: string }[] = [
 
 export const STAT_SECTION_OF: Record<string, StatSection> = {
   efg_pct: "shooting", fg2_pct: "shooting", fg3_pct: "shooting", ft_pct: "shooting",
-  ft_rate: "shooting", ts_pct: "shooting", three_rate: "shooting",
+  ft_rate: "shooting", ts_pct: "shooting", three_rate: "shooting", total_shots: "shooting",
   paint_touch_single: "paint", paint_touch_both: "paint", paint_impact: "paint",
   shot_quality: "quality", quality_shot_pct: "quality", quality_conversion: "quality",
   transition_pct: "play_types", transition_ppp: "play_types", halfcourt_ppp: "play_types",
@@ -493,7 +493,7 @@ export function statInSections(key: string, sections: StatSection[] | null | und
  * Everything else is already a rate (per shot, per trip, per look) and
  * reads the same either way.
  */
-export const COUNT_STAT_KEYS = new Set(["possessions", "extra_possessions", "points_off_live_to", "second_chance_points"]);
+export const COUNT_STAT_KEYS = new Set(["possessions", "extra_possessions", "points_off_live_to", "second_chance_points", "total_shots"]);
 
 export const DEFAULT_STAT_ORDER: StatDef[] = [
   { key: "efg_pct", label: "eFG%", kind: "number", inGame: true, defaultDirection: "higher_better" },
@@ -530,6 +530,7 @@ export const DEFAULT_STAT_ORDER: StatDef[] = [
   // too small for any of them to mean anything.
   { key: "ts_pct", label: "True shooting %", kind: "number", inGame: false, builderOnly: true, defaultDirection: "higher_better" },
   { key: "three_rate", label: "3PT rate %", kind: "number", inGame: false, builderOnly: true },
+  { key: "total_shots", label: "Total shots", kind: "number", inGame: false, builderOnly: true },
   { key: "ppp", label: "PPP", kind: "number", inGame: false, builderOnly: true, defaultDirection: "higher_better" },
   { key: "second_chance_ppp", label: "Second chance PPP", kind: "number", inGame: false, builderOnly: true, defaultDirection: "higher_better" },
   { key: "possessions", label: "Possessions", kind: "number", inGame: false, builderOnly: true },
@@ -569,6 +570,7 @@ export const STAT_EXPLAINERS: Record<string, { what: string; how: string }> = {
   prev_possession: { what: "How the offense responds to what just happened at the other end. Whether a bucket against you turns into two.", how: "PPP on trips following their score, their miss, or their turnover" },
   half_court_structure: { what: "What we ran in the half court, and by extension what we ran it against. A zone set is also the record that they were in a zone, so man is everything else. Every set is counted each time it's run, including after an offensive rebound, and only gets the points scored in it.", how: "points / looks, per structure" },
   quality_shot_pct: { what: "Share of shots graded great or good, including misses that were rebounded, so graded shots line up with attempts. On the defensive side this is the shots we allowed, so lower is better.", how: "(great + good) / graded shots" },
+  total_shots: { what: "Every shot taken: field goal attempts plus free throw attempts. A two-shot foul counts as two. The line under the number splits it: FGA + FTA.", how: "FGA + FTA" },
   extra_possessions: { what: "Net extra chances created, the possession-count version of winning the margins.", how: "(our OREB + their turnovers) - (their OREB + our turnovers)" },
   points_off_live_to: { what: "Points scored on possessions that followed a live-ball turnover.", how: "sum of points after live turnovers" },
   second_chance_points: { what: "Points scored after an offensive rebound on the same trip -- putbacks, sets run after the board, and free throws.", how: "sum of points following an OREB" },
@@ -1500,6 +1502,8 @@ export function computeTeamStats(possessions: Possession[], team: Team, goals: S
     { key: "fg3_pct", label: "3PT FG%", value: round1(fg3Pct), raw: `${made3}/${fga3Count}`, sampleN: fga3Count, sampleMin: 40 },
     { key: "ts_pct", label: "True shooting %", value: round1(tsPct), sampleN: fgaCount, sampleMin: 90 },
     { key: "three_rate", label: "3PT rate %", value: round1(threeRate), raw: `${fga3Count}/${fgaCount}`, sampleN: fgaCount, sampleMin: 90 },
+    // A count, like Possessions: no thin-sample flag.
+    { key: "total_shots", label: "Total shots", value: fgaCount + ftAttempted, raw: `${fgaCount} FGA + ${ftAttempted} FTA` },
     { key: "ppp", label: "PPP", value: round2(ppp), display: ppp.toFixed(2), sampleN: trips.length, sampleMin: 100 },
     { key: "second_chance_ppp", label: "Second chance PPP", value: round2(secondChancePpp), display: secondChancePpp.toFixed(2), sampleN: orebFg, sampleMin: 20 },
     // Possessions IS the sample, so flagging it would be circular.
@@ -1745,7 +1749,12 @@ export function computeOobEffectiveness(possessions: Possession[], type: "blob" 
   const pointsAfter = (r: LookRow) => looksOf(r.trip).slice(r.index + 1).reduce((s, l) => s + l.points, 0);
   const scoredOnFlow = flowedLooks.filter((r) => pointsAfter(r) > 0).length;
   const turnovers = looks.filter((r) => r.look.oob_result === "turnover").length;
-  return { total: looks.length, directAttempts: directShots.length, scored, flowed: flowedLooks.length, scoredOnFlow, turnovers };
+  // Points per inbounds look, direct only: a look that flowed into a set
+  // scores nothing itself (the set gets those points), same as the lineup
+  // report's BLOB / SLOB pts/look and the per-call table.
+  const points = looks.reduce((s, r) => s + r.look.points, 0);
+  const ppp = looks.length ? points / looks.length : null;
+  return { total: looks.length, directAttempts: directShots.length, scored, flowed: flowedLooks.length, scoredOnFlow, turnovers, points, ppp };
 }
 
 export interface PressTypeRow {

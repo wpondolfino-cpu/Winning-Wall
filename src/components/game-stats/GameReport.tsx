@@ -708,15 +708,15 @@ export function ReportBody({
                 <div className="stat-card">
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>BLOB</div>
                   <div style={{ fontSize: 15, fontWeight: 500 }}>
-                    {blob.scored}-for-{blob.directAttempts} direct
-                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · {blob.flowed} flowed to HC ({blob.scoredOnFlow} scored) · {blob.turnovers} TO</span>
+                    {blob.scored}-for-{blob.directAttempts} direct{blob.ppp != null && <> for <strong>{blob.ppp.toFixed(2)} ppp</strong></>}
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · {blob.flowed} flowed to HC ({blob.scoredOnFlow} scored) · {blob.turnovers} TO{blob.total ? ` · ${blob.points} pts on ${blob.total} BLOBs` : ""}</span>
                   </div>
                 </div>
                 <div className="stat-card">
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>SLOB</div>
                   <div style={{ fontSize: 15, fontWeight: 500 }}>
-                    {slob.scored}-for-{slob.directAttempts} direct
-                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · {slob.flowed} flowed to HC ({slob.scoredOnFlow} scored) · {slob.turnovers} TO</span>
+                    {slob.scored}-for-{slob.directAttempts} direct{slob.ppp != null && <> for <strong>{slob.ppp.toFixed(2)} ppp</strong></>}
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}> · {slob.flowed} flowed to HC ({slob.scoredOnFlow} scored) · {slob.turnovers} TO{slob.total ? ` · ${slob.points} pts on ${slob.total} SLOBs` : ""}</span>
                   </div>
                 </div>
               </div>
